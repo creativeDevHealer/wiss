@@ -1,0 +1,134 @@
+import "server-only";
+import { claim, complete, fail, type QueueName } from "../jobs";
+// [ops] a span per job (session_id, workspace_id attributes), job metrics, redacted failure logs. §19.1
+import { traceJob } from "../metrics";
+import { errorFields, log } from "../log";
+import { failSession } from "../sessions";
+import type { HandlerMap, Payload } from "./types";
+import { captureHandlers } from "./capture";
+import { transcribeHandlers } from "./transcribe";
+import { understandHandlers } from "./understand";
+import { deliverHandlers } from "./deliver";
+import { exportHandlers } from "./export";
+import { billingHandlers } from "./billing";
+import { calendarHandlers, scanDispatchDue } from "./calendar";
+import { lifecycleHandlers } from "./lifecycle";
+import { retentionHandlers } from "./retention";
+import { integrationHandlers } from "./integrations";
+import { accountHandlers } from "./account";
+import { remindersHandlers } from "./reminders";
+// [pipeline] FR-ASR-006 vocabulary harvest.
+import { vocabularyHandlers } from "./vocabulary";
+
+/**
+ * Job handlers. §17
+ *
+ * Two rules hold everywhere in this file:
+ *
+ *   Every handler is idempotent. Delivery is at-least-once, so a handler that
+ *   is not safe to run twice is a bug. Guarded transitions (§7.1) and the
+ *   ledger's partial unique index (§14.2) are what make that cheap.
+ *
+ *   Every dead letter reaches a user-visible failure state. §17.4 is explicit
+ *   that a dead letter which does not is a bug in the handler, not an
+ *   acceptable outcome — so `HANDLERS` declares the failure code each queue
+ *   maps to, and the runner applies it.
+ */
+
+/**
+ * Each queue's handler and the session failure code its dead letters map to.
+ *
+ * §17.4: "A dead letter that never reaches a user-visible failure state is a bug
+ * in the handler, not an acceptable outcome." Declaring the code here means the
+ * runner enforces that rather than each handler remembering to.
+ *
+ * Order matters: runOnce round-robins in this order, so capture comes first.
+ */
+const HANDLERS: HandlerMap = {
+  ...captureHandlers,
+  ...transcribeHandlers,
+  ...understandHandlers,
+  ...deliverHandlers,
+  ...exportHandlers,
+  ...billingHandlers,
+  ...calendarHandlers,
+  ...lifecycleHandlers,
+  ...retentionHandlers,
+  ...integrationHandlers,
+  ...accountHandlers,
+  ...remindersHandlers,
+  ...vocabularyHandlers,
+};
+
+const WORKER_ID = `w-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+
+export interface RunReport {
+  queue: string;
+  job_id: number;
+  outcome: "ok" | "retry" | "dead";
+  detail?: unknown;
+}
+
+/**
+ * Drains up to `budget` jobs across every queue, once.
+ *
+ * Round-robin rather than queue-at-a-time, so a deep `understand.embed` backlog
+ * cannot starve `capture.dispatch` — where the meeting is starting now.
+ */
+export async function runOnce(budget = 25): Promise<RunReport[]> {
+  const reports: RunReport[] = [];
+  const queues = Object.keys(HANDLERS) as QueueName[];
+
+  let processed = 0;
+  let madeProgress = true;
+
+  while (processed < budget && madeProgress) {
+    madeProgress = false;
+    for (const queue of queues) {
+      if (processed >= budget) break;
+      const job = await claim(queue, WORKER_ID);
+      if (!job) continue;
+
+      madeProgress = true;
+      processed++;
+      const handler = HANDLERS[queue];
+
+      try {
+        const detail = await traceJob(queue, job, () => handler.run(job.payload as Payload, job));
+        await complete(job.id);
+        reports.push({ queue, job_id: job.id, outcome: "ok", detail });
+      } catch (err) {
+        const deadLettered = await fail(job, err);
+        if (deadLettered) {
+          const sessionId = (job.payload as Payload).session_id;
+          if (sessionId && handler.deadLetterCode) {
+            await failSession(
+              sessionId,
+              handler.deadLetterCode,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+          log.error("dead letter", { queue, job_id: job.id, session_id: sessionId ?? null, err: errorFields(err) });
+        }
+        reports.push({
+          queue,
+          job_id: job.id,
+          outcome: deadLettered ? "dead" : "retry",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  // The dispatch scanner rides the capture_scan cadence rather than its own
+  // schedule row, so a minute's tick always checks both.
+  if (queues.length) {
+    await scanDispatchDue({}, { id: 0, queue: "", payload: {}, idempotency_key: "", attempts: 0, max_attempts: 1 }).catch(
+      (err) => console.error("[dispatch_scan]", err),
+    );
+  }
+
+  return reports;
+}
+
+export { HANDLERS };

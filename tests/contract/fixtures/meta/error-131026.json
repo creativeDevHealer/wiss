@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "(#131026) Message undeliverable",
+    "type": "OAuthException",
+    "code": 131026,
+    "error_data": { "messaging_product": "whatsapp", "details": "Message Undeliverable." },
+    "fbtrace_id": "D0eF2gH4iJ6kL8mN0oP2qR4"
+  }
+}

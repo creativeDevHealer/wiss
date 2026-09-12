@@ -1,0 +1,687 @@
+import "server-only";
+import { withService, withServiceTx } from "../db";
+import { enqueue, idempotencyKey, QUEUES } from "../jobs";
+import { failSession, transition, type SessionRow } from "../sessions";
+import { availableForSession } from "../quota";
+import { BUCKETS, getObject, getVerified, objectKey, putObject, removeObjects } from "../storage";
+import { bot, BotError, type BotState } from "../adapters/bot";
+import { MediaError, processForIngest } from "../media";
+import { notify } from "../notify";
+import { env } from "../env";
+import { sha256 } from "../crypto";
+import { ProblemError } from "../problem";
+import { chunkKey, MAX_UPLOAD_BYTES } from "../api/capture";
+import type { Handler, HandlerMap } from "./types";
+
+/**
+ * Capture: bot dispatch, bot status, the recording grace window, and ingest —
+ * the durability boundary. §7, §8
+ *
+ * Two paths report what the bot is doing, and both end in applyBotState():
+ *   capture.bot_event   a signed provider webhook (the fast path, §15.4);
+ *   capture_scan        a poll every 30 s (the fallback when a webhook is lost).
+ * Neither trusts the event itself for state: both ask the provider for the
+ * meeting's current status and apply it with guarded transitions, so a late or
+ * duplicated event is a no-op rather than a regression (§7.1, [ADR-08]).
+ */
+
+type SessionWithPlan = SessionRow & { plan_cap: number; features: Record<string, boolean> | null };
+
+const IN_MEETING = ["joining", "waiting_room", "capturing"] as const;
+
+// ---------------------------------------------------------------------------
+// capture.dispatch — send a bot to a meeting. §8.2
+// ---------------------------------------------------------------------------
+const dispatchBot: Handler = async (payload) => {
+  const sessionId = payload.session_id!;
+
+  const session = await withService((db) =>
+    // Tenant predicate: the primary key. §5.3 rule 3.
+    db.maybe<SessionRow>("select * from app.sessions where id = $1", [sessionId]),
+  );
+  if (!session) return { skipped: "session_gone" };
+  if (session.status !== "scheduled" && session.status !== "dispatching") {
+    // Someone else moved it — cancelled, or already joining. Never re-dispatch
+    // a session past dispatching: that is how a meeting gets two bots.
+    return { skipped: session.status };
+  }
+  if (!session.join_url) {
+    await failSession(sessionId, "invalid_join_url", "bot session without a join url");
+    return { failed: "invalid_join_url" };
+  }
+
+  if (session.status === "scheduled") {
+    // Tenant predicate: the session's primary key from the job payload.
+    const moved = await withServiceTx((db) => transition(db, sessionId, "scheduled", "dispatching"));
+    if (!moved) return { skipped: "moved" };
+  }
+
+  let dispatched;
+  try {
+    // A retry after a timeout reaches the provider again; its 409 is adopted
+    // in the adapter, so the retry finds the bot the first attempt created.
+    dispatched = await bot().dispatch({
+      joinUrl: session.join_url,
+      displayName: env.botDisplayName,
+      sessionId,
+      language: session.language,
+    });
+  } catch (err) {
+    if (err instanceof BotError && !err.retryable) {
+      // The link is wrong, or the platform is unsupported: retrying cannot
+      // change either, so fail now rather than burning the budget while the
+      // meeting runs without us.
+      await failSession(sessionId, err.failureCode, err.message);
+      return { failed: err.failureCode };
+    }
+    if (err instanceof ProblemError && err.code === "not_configured") {
+      await failSession(sessionId, "internal_error", "meeting bots are not configured in this deployment");
+      return { failed: "not_configured" };
+    }
+    throw err; // retried; the dead letter maps to dispatch_timeout
+  }
+
+  // Tenant predicate: the session's primary key from the job payload.
+  const joined = await withServiceTx((db) =>
+    transition(db, sessionId, "dispatching", "joining", { external_bot_id: dispatched.externalBotId }),
+  );
+  if (!joined) {
+    // Cancelled while the request was in flight. The bot must not stay behind.
+    await bot().leave(dispatched.externalBotId).catch(() => {});
+    return { skipped: "cancelled_during_dispatch" };
+  }
+  return { external_bot_id: dispatched.externalBotId, adopted: dispatched.adopted };
+};
+
+// ---------------------------------------------------------------------------
+// Applying the provider's state
+// ---------------------------------------------------------------------------
+
+/** FR-CAP-042: the in-meeting announcement, when the account wants it and the provider can. */
+async function announceJoin(session: SessionRow): Promise<string> {
+  if (!bot().supportsAnnounce || !session.external_bot_id) return "unsupported";
+  const pref = await withService((db) =>
+    // Tenant predicate: the session owner's own preferences row.
+    db.maybe<{ announce: boolean | null }>(
+      "select announce_on_join as announce from app.user_preferences where user_id = $1",
+      [session.owner_user_id],
+    ),
+  );
+  if (pref?.announce === false) return "declined";
+  const name = env.botDisplayName;
+  const text =
+    session.language === "en"
+      ? `${name} is recording and transcribing this meeting. Participants who do not consent can ask for it to be stopped.`
+      : `${name} מקליט ומתמלל את הפגישה הזו. מי שאינו מסכים יכול לבקש לעצור את ההקלטה.`;
+  const result = await bot().announce(session.external_bot_id, text);
+  return result.sent ? "sent" : (result.reason ?? "failed");
+}
+
+/**
+ * One provider state, applied to one session. Idempotent: every transition is
+ * guarded, and a notification is sent only by the call that won it.
+ */
+export async function applyBotState(session: SessionWithPlan, state: BotState): Promise<string> {
+  switch (state.state) {
+    case "joining":
+      return "joining";
+
+    case "waiting_room": {
+      if (session.status !== "joining") return session.status;
+      // Tenant predicate: the session id from the row being applied.
+      const moved = await withServiceTx((db) => transition(db, session.id, "joining", "waiting_room"));
+      if (moved) {
+        // FR-CAP-012: the user may be the one who can admit it.
+        await notify(session.owner_user_id, {
+          kind: "joined",
+          title: "bot.waiting_room",
+          body: state.needsHelp ? "needs_help" : session.title,
+          sessionId: session.id,
+          workspaceId: session.workspace_id,
+        });
+      }
+      return "waiting_room";
+    }
+
+    case "capturing": {
+      if (session.status !== "joining" && session.status !== "waiting_room") return session.status;
+      // Tenant predicate: the session id from the row being applied.
+      const moved = await withServiceTx((db) =>
+        transition(db, session.id, ["joining", "waiting_room"], "capturing", {
+          started_at: state.startedAt ? new Date(state.startedAt) : new Date(),
+        }),
+      );
+      if (moved) {
+        // "Joined" is said when it is true — at admission, not at dispatch.
+        await notify(session.owner_user_id, {
+          kind: "joined",
+          title: "bot.joined",
+          body: session.title,
+          sessionId: session.id,
+          workspaceId: session.workspace_id,
+        });
+        await announceJoin(moved).catch((err) => console.warn(`[capture] announce ${session.id}:`, (err as Error).message));
+      }
+      return "capturing";
+    }
+
+    case "done":
+      return finalizeBotCapture(session, { provenance: state.provenance ?? null });
+
+    case "failed":
+      await failSession(session.id, state.code, state.detail);
+      return `failed:${state.code}`;
+  }
+}
+
+const MIME_EXT: Record<string, string> = {
+  "audio/webm": "webm",
+  "video/webm": "webm",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "video/mp4": "mp4",
+  "audio/ogg": "ogg",
+  "audio/flac": "flac",
+};
+
+/** Snapshots the provider's transcript and participants into media-raw, durable before the provider purges them. */
+async function snapshotProvider(
+  session: SessionRow,
+  provenance: Record<string, unknown> | null,
+): Promise<{ key: string; segments: number } | null> {
+  const id = session.external_bot_id!;
+  const [transcript, participants] = await Promise.all([
+    bot()
+      .transcript(id)
+      .catch((err) => {
+        console.warn(`[capture] transcript ${session.id}:`, (err as Error).message);
+        return null;
+      }),
+    bot()
+      .participants(id)
+      .catch(() => []),
+  ]);
+  if (!transcript?.segments.length && !participants.length) return null;
+  const body = Buffer.from(
+    JSON.stringify({
+      provider: bot().name,
+      fetched_at: new Date().toISOString(),
+      provenance,
+      started_at: transcript?.startedAt ?? null,
+      ended_at: transcript?.endedAt ?? null,
+      segments: transcript?.segments ?? [],
+      participants,
+    }),
+  );
+  const stored = await putObject(
+    BUCKETS.raw,
+    objectKey(session.workspace_id, session.id, "provider-transcript", "json"),
+    body,
+    "application/json",
+  );
+  return { key: stored.key, segments: transcript?.segments.length ?? 0 };
+}
+
+/**
+ * The provider says the meeting is over. §8.2 bot.done → captured.
+ *
+ * "Done" is not "recording ready": the recording is collected when it exists,
+ * and waited for (BOT_RECORDING_GRACE_SECONDS from the first "done") while it
+ * is still being produced. If none arrives, the provider's own segments — with
+ * their speaker names — become the transcript of record, so a completed
+ * meeting is never lost; transcript_provenance says which happened.
+ */
+export async function finalizeBotCapture(
+  session: SessionRow,
+  options: { force?: boolean; provenance?: Record<string, unknown> | null } = {},
+): Promise<string> {
+  if (!(IN_MEETING as readonly string[]).includes(session.status) || !session.external_bot_id) return session.status;
+
+  let completedAt = session.provider_completed_at ? new Date(session.provider_completed_at) : null;
+  if (!completedAt) {
+    completedAt = new Date();
+    await withService((db) =>
+      // Tenant predicate: the session's primary key.
+      db.query(
+        "update app.sessions set provider_completed_at = coalesce(provider_completed_at, now()) where id = $1",
+        [session.id],
+      ),
+    );
+  }
+
+  const recording = await bot().fetchRecording(session.external_bot_id);
+  const graceOver = options.force || Date.now() - completedAt.getTime() > env.botRecordingGraceSeconds * 1000;
+  if (recording.state !== "ready" && !graceOver) return `awaiting_recording:${recording.state}`;
+
+  const snapshot = await snapshotProvider(session, options.provenance ?? null).catch((err) => {
+    console.warn(`[capture] snapshot ${session.id}:`, (err as Error).message);
+    return null;
+  });
+  const provider = bot().name;
+
+  if (recording.state === "ready") {
+    // Media first, state second. Principle 1: nothing advances past capture
+    // until the bytes are durable.
+    const mime = recording.mime.split(";")[0].trim().toLowerCase();
+    const ext = MIME_EXT[mime] ?? "bin";
+    const stored = await putObject(BUCKETS.raw, objectKey(session.workspace_id, session.id, "capture", ext), recording.body, mime);
+    // Tenant predicate: the session id and workspace from the row being finalised.
+    const moved = await withServiceTx(async (db) => {
+      const row = await transition(db, session.id, [...IN_MEETING], "captured", {
+        media_key: stored.key,
+        media_bytes: stored.bytes,
+        media_sha256: stored.sha256,
+        ended_at: new Date(),
+        has_video: mime.startsWith("video/"),
+        provider_transcript_key: snapshot?.key,
+        transcript_provenance: {
+          source: "asr",
+          provider,
+          recording_id: recording.recordingId,
+          service_provenance: options.provenance ?? null,
+        },
+      });
+      if (row) {
+        await enqueue(
+          db,
+          QUEUES.ingestFinalise,
+          { session_id: session.id, workspace_id: session.workspace_id },
+          { key: idempotencyKey(QUEUES.ingestFinalise, [session.id, stored.sha256]) },
+        );
+      }
+      return row;
+    });
+    return moved ? "captured" : "moved";
+  }
+
+  if (!snapshot || snapshot.segments === 0) {
+    await failSession(session.id, "media_empty", `no recording (${recording.state}) and no provider transcript`);
+    return "failed:media_empty";
+  }
+
+  // Tenant predicate: the session id and workspace from the row being finalised.
+  const moved = await withServiceTx(async (db) => {
+    const row = await transition(db, session.id, [...IN_MEETING], "captured", {
+      ended_at: new Date(),
+      provider_transcript_key: snapshot.key,
+      transcript_provenance: {
+        source: "provider_transcript",
+        provider,
+        reason: recording.state === "pending" ? "recording_not_ready" : "no_recording",
+        service_provenance: options.provenance ?? null,
+      },
+    });
+    if (row) {
+      await enqueue(
+        db,
+        QUEUES.ingestFinalise,
+        { session_id: session.id, workspace_id: session.workspace_id },
+        { key: idempotencyKey(QUEUES.ingestFinalise, [session.id, "provider", snapshot.key]) },
+      );
+    }
+    return row;
+  });
+  return moved ? "captured:provider_transcript" : "moved";
+}
+
+/** Asks the bot to leave, once. The recording grace window then runs from the provider's "done". */
+async function requestLeave(session: SessionRow, reason: string): Promise<string> {
+  await bot().leave(session.external_bot_id!);
+  await withService((db) =>
+    // Tenant predicate: the session's primary key.
+    db.query("update app.sessions set leave_requested_at = coalesce(leave_requested_at, now()) where id = $1", [session.id]),
+  );
+  console.log(JSON.stringify({ level: "info", msg: "bot leave requested", session_id: session.id, reason }));
+  return `leaving:${reason}`;
+}
+
+/**
+ * FR-CAP-008 while capturing: leave at the plan's hard cap, and leave after
+ * BOT_IDLE_LEAVE_SECONDS without new speech. The provider already leaves when
+ * the bot is alone; silence with people still present is this check's case.
+ */
+async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
+  if (session.leave_requested_at) return "leaving";
+  const now = Date.now();
+  const started = new Date(session.started_at ?? session.status_changed_at).getTime();
+  if (now - started > session.plan_cap * 1000) return requestLeave(session, "hard_cap");
+
+  const transcript = await bot()
+    .transcript(session.external_bot_id!)
+    .catch(() => null);
+  if (!transcript) return "capturing";
+  const lastEnd = transcript.segments.reduce((max, s) => Math.max(max, s.end_ms), 0);
+  if (lastEnd > (session.provider_last_segment_end_ms ?? -1)) {
+    await withService((db) =>
+      // Tenant predicate: the session's primary key.
+      db.query(
+        "update app.sessions set provider_last_segment_end_ms = $2, provider_last_segment_at = now() where id = $1",
+        [session.id, lastEnd],
+      ),
+    );
+    return "capturing";
+  }
+  const quietSince = new Date(session.provider_last_segment_at ?? session.started_at ?? session.status_changed_at).getTime();
+  if (now - quietSince > env.botIdleLeaveSeconds * 1000) return requestLeave(session, "idle");
+  return "capturing";
+}
+
+// ---------------------------------------------------------------------------
+// maintenance.capture_scan — the polling fallback
+// ---------------------------------------------------------------------------
+const scanCaptures: Handler = async () => {
+  // tenancy: exempt — bot polling sweep across all workspaces; each row carries its own tenant.
+  const active = await withService((db) =>
+    db.query<SessionWithPlan>(
+      `select s.*, p.max_session_seconds as plan_cap, p.features
+         from app.sessions s
+         join app.workspaces w on w.id = s.workspace_id
+         join app.plans p on p.code = w.plan_code
+        where s.external_bot_id is not null
+          and s.deleted_at is null
+          and s.status in ('joining','waiting_room','capturing')
+        order by s.status_changed_at
+        limit 50`,
+    ),
+  );
+
+  const results: string[] = [];
+  for (const session of active.rows) {
+    try {
+      const state = await bot().status(session.external_bot_id!);
+      let outcome = await applyBotState(session, state);
+      if (state.state === "capturing" && session.status === "capturing" && !state.ending) {
+        outcome = await enforceCaptureLimits(session);
+      }
+      results.push(`${session.id}:${outcome}`);
+    } catch (err) {
+      // One bot's failure must not stop the scan for the rest.
+      console.error(`[capture_scan] ${session.id}`, err instanceof Error ? err.message : err);
+    }
+  }
+  return { scanned: active.rows.length, results };
+};
+
+// ---------------------------------------------------------------------------
+// capture.bot_event — a signed provider webhook, applied. §8.2, §15.4
+// ---------------------------------------------------------------------------
+function meetingIdOf(payload: Record<string, unknown>): string | null {
+  const data = (payload.data ?? {}) as Record<string, unknown>;
+  const meeting = (payload.meeting ?? data.meeting ?? {}) as Record<string, unknown>;
+  const candidate = meeting.id ?? payload.meeting_id ?? data.meeting_id ?? data.id;
+  if (candidate === undefined || candidate === null) return null;
+  const id = String(candidate);
+  return /^[\w-]{1,64}$/.test(id) ? id : null;
+}
+
+const handleBotEvent: Handler = async (payload) => {
+  const eventId = String(payload.webhook_event_id ?? "");
+  const event = await withService((db) =>
+    // Tenant predicate: the webhook event's primary key; it names no tenant until resolved below.
+    db.maybe<{ id: string; payload: Record<string, unknown>; applied_at: Date | null }>(
+      "select id, payload, applied_at from app.webhook_events where id = $1 and provider = 'vexa'",
+      [eventId],
+    ),
+  );
+  if (!event) return { skipped: "event_gone" };
+  if (event.applied_at) return { skipped: "applied" };
+
+  const markApplied = (error: string | null) =>
+    withService((db) =>
+      // Tenant predicate: the webhook event's primary key.
+      db.query("update app.webhook_events set applied_at = now(), apply_error = $2 where id = $1", [event.id, error]),
+    );
+
+  const meetingId = meetingIdOf(event.payload);
+  if (!meetingId) {
+    await markApplied("no meeting id in payload");
+    return { skipped: "no_meeting_id" };
+  }
+
+  const session = await withService((db) =>
+    // tenancy: exempt — resolving which tenant a provider event belongs to; the prefix names exactly one bot handle.
+    db.maybe<SessionWithPlan>(
+      `select s.*, p.max_session_seconds as plan_cap, p.features
+         from app.sessions s
+         join app.workspaces w on w.id = s.workspace_id
+         join app.plans p on p.code = w.plan_code
+        where s.external_bot_id like $1 and s.deleted_at is null
+        order by s.created_at desc limit 1`,
+      [`vexa:${meetingId.replace(/[_%\\]/g, "\\$&")}:%`],
+    ),
+  );
+  if (!session) {
+    await markApplied("no session for meeting");
+    return { skipped: "no_session" };
+  }
+
+  // The event says something changed; the provider says what is true now.
+  const state = await bot().status(session.external_bot_id!);
+  const data = (event.payload.data ?? {}) as Record<string, unknown>;
+  const meeting = (event.payload.meeting ?? data.meeting ?? {}) as Record<string, unknown>;
+  const eventProvenance = (meeting.service_provenance ?? data.service_provenance ?? null) as Record<string, unknown> | null;
+  const outcome = await applyBotState(
+    session,
+    state.state === "done" ? { ...state, provenance: state.provenance ?? eventProvenance } : state,
+  );
+  await markApplied(null);
+  return { session_id: session.id, outcome };
+};
+
+// ---------------------------------------------------------------------------
+// ingest.finalise — the durability boundary. §8.5
+//
+//   1  assemble the raw artefact (browser chunks) or take the stored one
+//   2  write to media-raw; compute sha256
+//   3  update media_key, media_bytes, media_sha256
+//      ── from here the capture is recoverable; everything after is re-runnable ──
+//   4  probe: duration, audio present, video present
+//   5  transcode → mono 16 kHz FLAC → media-canonical
+//   6  transcode → compressed playback → media-playback (video only with `video`)
+//   7  an upload longer than the quota left is refused (§8.4)
+//   8  status → transcribing; enqueue asr
+//
+// Quota is not consumed here. A session is charged once, when a usable
+// transcript exists, at the probed duration (workers/transcribe.ts).
+// ---------------------------------------------------------------------------
+function notFound(err: unknown): boolean {
+  return /\b404\b|not.?found|no such|ENOENT/i.test(err instanceof Error ? err.message : String(err));
+}
+
+async function assembleChunks(session: SessionRow): Promise<{ key: string; sha256: string; bytes: number } | "empty"> {
+  const expected = session.chunk_count ?? session.chunks_signed;
+  const parts: Buffer[] = [];
+  const keys: string[] = [];
+  let missing = 0;
+  for (let seq = 0; seq < expected; seq++) {
+    const key = chunkKey(session.workspace_id, session.id, seq, session.chunk_mime);
+    try {
+      const part = await getObject(BUCKETS.raw, key);
+      if (part.length) {
+        parts.push(part);
+        keys.push(key);
+      }
+    } catch (err) {
+      // A chunk that never arrived is a gap; anything else is a storage fault,
+      // and proceeding would bake the gap in before deleting the chunks.
+      if (!notFound(err)) throw err;
+      missing++;
+    }
+  }
+  if (!parts.length) return "empty";
+  const mime = session.chunk_mime ?? "audio/webm";
+  const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+  const stored = await putObject(BUCKETS.raw, objectKey(session.workspace_id, session.id, "capture", ext), Buffer.concat(parts), mime);
+  await withService((db) =>
+    // Tenant predicate: the session's primary key.
+    db.query("update app.sessions set media_key = $2, media_bytes = $3, media_sha256 = $4 where id = $1", [
+      session.id,
+      stored.key,
+      stored.bytes,
+      stored.sha256,
+    ]),
+  );
+  // The assembled file is durable; the pieces are now redundant.
+  await removeObjects(BUCKETS.raw, keys).catch((err) => console.warn(`[ingest] chunk cleanup ${session.id}:`, (err as Error).message));
+  if (missing) console.warn(`[ingest] ${session.id}: ${missing} of ${expected} chunks never reached storage`);
+  return { key: stored.key, sha256: stored.sha256, bytes: stored.bytes };
+}
+
+const finaliseIngest: Handler = async (payload) => {
+  const sessionId = payload.session_id!;
+
+  // Tenant predicate: the session's primary key from the job payload.
+  const session = await withService((db) =>
+    db.maybe<SessionWithPlan>(
+      `select s.*, p.max_session_seconds as plan_cap, p.features
+         from app.sessions s
+         join app.workspaces w on w.id = s.workspace_id
+         join app.plans p on p.code = w.plan_code
+        where s.id = $1`,
+      [sessionId],
+    ),
+  );
+  if (!session) return { skipped: "session_gone" };
+  if (session.status !== "captured") return { skipped: session.status };
+
+  let mediaKey = session.media_key;
+  let digest = session.media_sha256;
+
+  // §8.3: a browser recording arrives as chunks.
+  if (!mediaKey && session.source === "browser" && (session.chunk_count ?? session.chunks_signed) > 0) {
+    const assembled = await assembleChunks(session);
+    if (assembled === "empty") {
+      await failSession(sessionId, "media_empty", "no recording chunks reached storage");
+      return { failed: "media_empty" };
+    }
+    mediaKey = assembled.key;
+    digest = assembled.sha256;
+  }
+
+  // A bot meeting whose provider never produced a recording: its own
+  // transcript is the record, and there is nothing to probe or transcode.
+  if (!mediaKey) {
+    if (session.provider_transcript_key) {
+      // Tenant predicate: the session's primary key and its workspace.
+      await withServiceTx(async (db) => {
+        const moved = await transition(db, sessionId, "captured", "transcribing");
+        if (moved) {
+          await enqueue(
+            db,
+            QUEUES.asrBatch,
+            { session_id: sessionId, workspace_id: session.workspace_id },
+            { key: idempotencyKey(QUEUES.asrBatch, [sessionId, "provider", session.provider_transcript_key]) },
+          );
+        }
+      });
+      return { transcript_source: "provider" };
+    }
+    await failSession(sessionId, "media_empty", "no media at ingest");
+    return { failed: "media_empty" };
+  }
+
+  let media: Buffer;
+  try {
+    // §6.4: the digest taken at capture is verified before anything reads the bytes.
+    media = await getVerified(BUCKETS.raw, mediaKey, digest);
+  } catch (err) {
+    if (notFound(err)) {
+      await failSession(sessionId, "media_empty", "the upload never reached storage");
+      return { failed: "media_empty" };
+    }
+    throw err; // transient storage fault: retried hardest of any queue
+  }
+  if (media.length === 0) {
+    await failSession(sessionId, "media_empty", "zero-length object");
+    return { failed: "media_empty" };
+  }
+  if (session.source === "upload" && media.length > MAX_UPLOAD_BYTES) {
+    await failSession(sessionId, "media_too_large", `${media.length} bytes`);
+    return { failed: "media_too_large" };
+  }
+  digest ??= sha256(media);
+
+  const allowVideo = !!session.features?.video;
+  let processed;
+  try {
+    processed = await processForIngest(media, { allowVideo });
+  } catch (err) {
+    if (err instanceof MediaError) {
+      // A missing transcoder is a deployment fault, not the recording's: retry.
+      if (err.code === "transcoder_missing") throw err;
+      await failSession(sessionId, err.code, err.message);
+      return { failed: err.code };
+    }
+    throw err;
+  }
+  const duration = processed.probe.durationSeconds;
+  if (duration <= 0) {
+    await failSession(sessionId, "media_empty", "zero duration");
+    return { failed: "media_empty" };
+  }
+
+  // §8.4: the probed duration is authoritative. An upload that does not fit is
+  // refused with the top-up path; a bot or browser capture already happened
+  // and is allowed to overdraw up to the plan cap (§14.3).
+  if (session.source === "upload") {
+    // Tenant predicate: the session's own workspace and id.
+    const available = await withService((db) => availableForSession(db, session.workspace_id, sessionId));
+    if (duration > available) {
+      await failSession(sessionId, "quota_exceeded", `probed ${duration}s; ${available}s available`);
+      return { failed: "quota_exceeded" };
+    }
+  }
+
+  const canonical = await putObject(
+    BUCKETS.canonical,
+    objectKey(session.workspace_id, sessionId, "audio-16k", "flac"),
+    processed.canonical.body,
+    processed.canonical.mime,
+  );
+  const videoKept = processed.playback.mime.startsWith("video/");
+  const playback = await putObject(
+    BUCKETS.playback,
+    objectKey(session.workspace_id, sessionId, videoKept ? "video" : "audio", processed.playback.ext),
+    processed.playback.body,
+    processed.playback.mime,
+  );
+
+  // Tenant predicate: the session's primary key; the job carries its workspace.
+  await withServiceTx(async (db) => {
+    await db.query(
+      `update app.sessions
+          set media_key = $2, media_bytes = $3, media_sha256 = $4,
+              canonical_key = $5, playback_key = $6, has_video = $7,
+              duration_seconds = $8, billable_seconds = $8
+        where id = $1`,
+      [sessionId, mediaKey, media.length, digest, canonical.key, playback.key, videoKept, duration],
+    );
+    const moved = await transition(db, sessionId, "captured", "transcribing");
+    if (moved) {
+      await enqueue(
+        db,
+        QUEUES.asrBatch,
+        { session_id: sessionId, workspace_id: session.workspace_id },
+        // Re-runs on new media, not on retry. §17.3
+        { key: idempotencyKey(QUEUES.asrBatch, [sessionId, digest]) },
+      );
+    }
+  });
+
+  return {
+    bytes: media.length,
+    duration_seconds: duration,
+    sha256: digest.slice(0, 12),
+    had_video: processed.probe.hasVideo,
+    video_kept: videoKept,
+  };
+};
+
+export const captureHandlers: HandlerMap = {
+  [QUEUES.captureDispatch]: { run: dispatchBot, deadLetterCode: "dispatch_timeout" },
+  [QUEUES.captureScan]: { run: scanCaptures },
+  [QUEUES.captureBotEvent]: { run: handleBotEvent },
+  [QUEUES.ingestFinalise]: { run: finaliseIngest, deadLetterCode: "media_unreadable" },
+};

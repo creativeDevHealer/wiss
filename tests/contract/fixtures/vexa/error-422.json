@@ -1,0 +1,10 @@
+{
+  "detail": [
+    {
+      "type": "value_error",
+      "loc": ["body", "native_meeting_id"],
+      "msg": "Value error, Invalid Google Meet ID format. Expected 'abc-defg-hij'.",
+      "input": "abc-defg-hij"
+    }
+  ]
+}

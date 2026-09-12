@@ -1,0 +1,20 @@
+{
+  "id": 4211,
+  "user_id": 17,
+  "platform": "google_meet",
+  "native_meeting_id": "abc-defg-hij",
+  "constructed_meeting_url": "https://meet.google.com/abc-defg-hij",
+  "status": "active",
+  "bot_container_id": "vexa-bot-4211-7f3a9c",
+  "start_time": "2026-09-12T08:01:12.000000",
+  "end_time": null,
+  "data": {
+    "status_transition": [
+      { "from": "requested", "to": "joining", "timestamp": "2026-09-12T08:00:05.000000", "source": "bot_callback" },
+      { "from": "joining", "to": "awaiting_admission", "timestamp": "2026-09-12T08:00:31.000000", "source": "bot_callback" },
+      { "from": "awaiting_admission", "to": "active", "timestamp": "2026-09-12T08:01:12.000000", "source": "bot_callback" }
+    ]
+  },
+  "created_at": "2026-09-12T08:00:00.000000",
+  "updated_at": "2026-09-12T08:01:12.000000"
+}

@@ -1,0 +1,310 @@
+import "server-only";
+import { withService, withWorkspace } from "../db";
+import { enqueue, idempotencyKey, QUEUES, type JobRow } from "../jobs";
+import { failSession, transition, type SessionRow } from "../sessions";
+import { consume as consumeQuota } from "../quota";
+import { BUCKETS, getObject, getVerified } from "../storage";
+import {
+  asr,
+  asrFallback,
+  AsrError,
+  assignSpeakersByOverlap,
+  groupIntoUtterances,
+  isFallbackWorthy,
+  type AsrOptions,
+  type AsrResult,
+  type AsrSegment,
+} from "../adapters/asr";
+import type { ProviderParticipant, ProviderSegment } from "../adapters/bot";
+import { MediaError, toCanonical } from "../media";
+import { normaliseForStorage } from "../hebrew";
+import { calendarAttendees, mergeRoster, writeParticipants } from "../participants";
+import { vocabularyForSession } from "../vocabulary";
+import { notify } from "../notify";
+import { SUMMARY_PROMPT_VERSION } from "../prompts";
+import type { FailureCode } from "../problem";
+import type { Handler, HandlerMap } from "./types";
+
+/**
+ * Transcription: batch ASR, speaker attribution, participants. §9
+ *
+ *   media   ← media-canonical (mono 16 kHz FLAC, written at ingest)
+ *   vocab   ← custom vocabulary (plans with custom_vocab)
+ *             ∪ participant names ∪ workspace name and product nouns   §9.2
+ *   result  ← recogniser.transcribe(media, language, diarize ← speaker_id, vocab)
+ *             — or §24's secondary recogniser when the primary is out
+ *   speakers← the bot provider's attribution, by time overlap         §9.3
+ *   insert utterances (paragraphs; seq in time order), participants (C15)
+ *   status → transcribed; enqueue summarise + embed
+ *   consume quota — once, now that a usable transcript exists, at the
+ *   probed duration (FR-BIL-007)
+ *
+ * A bot meeting whose provider never produced a recording skips the recogniser:
+ * the provider's own segments, with their speaker names, are the transcript of
+ * record, and transcript_provenance says so.
+ */
+
+interface ProviderSnapshot {
+  provider?: string;
+  segments?: ProviderSegment[];
+  participants?: ProviderParticipant[];
+}
+
+type TranscribeSession = SessionRow & {
+  features: Record<string, boolean> | null;
+  speaker_id: boolean | null;
+  auto_summarise: boolean | null;
+};
+
+type Recognised = { result: AsrResult; fallbackFrom: string | null } | { failure: FailureCode; detail: string };
+
+/** Primary recogniser; the secondary when the primary is out (§24). Retryable errors throw. */
+async function recognise(audio: Buffer, options: AsrOptions, job: JobRow): Promise<Recognised> {
+  const primary = asr();
+  try {
+    return { result: await primary.transcribe(audio, options), fallbackFrom: null };
+  } catch (err) {
+    const fallback = asrFallback();
+    const lastAttempt = job.attempts >= job.max_attempts;
+    const hardDown = err instanceof AsrError && !err.retryable && err.code === "asr_failed";
+    if (fallback && isFallbackWorthy(err) && (lastAttempt || hardDown)) {
+      console.warn(`[asr] ${primary.name} failed (${(err as Error).message}); trying ${fallback.name}`);
+      try {
+        return { result: await fallback.transcribe(audio, options), fallbackFrom: primary.name };
+      } catch (fallbackErr) {
+        return classify(fallbackErr);
+      }
+    }
+    return classify(err);
+  }
+}
+
+function classify(err: unknown): Recognised {
+  if (err instanceof AsrError && !err.retryable) return { failure: err.code, detail: err.message };
+  if (err instanceof MediaError && err.code !== "transcoder_missing") return { failure: err.code, detail: err.message };
+  throw err; // retryable: the queue's backoff rides it; the dead letter maps to asr_failed
+}
+
+const transcribe: Handler = async (payload, job) => {
+  const sessionId = payload.session_id!;
+
+  // Tenant predicate: the session's primary key from the job payload.
+  const session = await withService((db) =>
+    db.maybe<TranscribeSession>(
+      `select s.*, p.features, pr.speaker_id, pr.auto_summarise
+         from app.sessions s
+         join app.workspaces w on w.id = s.workspace_id
+         join app.plans p on p.code = w.plan_code
+         left join app.user_preferences pr on pr.user_id = s.owner_user_id
+        where s.id = $1`,
+      [sessionId],
+    ),
+  );
+  if (!session) return { skipped: "session_gone" };
+  if (session.status !== "transcribing") return { skipped: session.status };
+
+  // What the bot provider saw: speaker names, the participant list, and — when
+  // no recording came — the transcript of record.
+  let snapshot: ProviderSnapshot | null = null;
+  if (session.provider_transcript_key) {
+    try {
+      snapshot = JSON.parse((await getObject(BUCKETS.raw, session.provider_transcript_key)).toString("utf8")) as ProviderSnapshot;
+    } catch (err) {
+      if (!session.media_key) throw err; // it is the only source; retry
+      console.warn(`[asr] ${sessionId}: provider snapshot unreadable:`, (err as Error).message);
+    }
+  }
+
+  // FR-ASR-011 / settings: the speaker-identification switch is the diarize flag.
+  const diarize = session.speaker_id !== false;
+  let result: AsrResult;
+  const provenance: Record<string, unknown> = { ...(session.transcript_provenance ?? {}) };
+
+  if (!session.media_key) {
+    const segments: AsrSegment[] = (snapshot?.segments ?? [])
+      .map((s) => ({
+        start_ms: s.start_ms,
+        end_ms: Math.max(s.start_ms, s.end_ms),
+        text: normaliseForStorage(s.text),
+        speaker_label: diarize ? s.speaker : null,
+        confidence: s.confidence ?? null,
+      }))
+      .filter((s) => s.text.length > 0);
+    if (!segments.length) {
+      await failSession(sessionId, "media_empty", "no recording and no provider transcript");
+      return { failed: "media_empty" };
+    }
+    result = {
+      language: session.language,
+      duration_seconds: Math.round(Math.max(...segments.map((s) => s.end_ms)) / 1000),
+      segments,
+      model: `provider/${snapshot?.provider ?? "bot"}`,
+      diarized: segments.some((s) => s.speaker_label !== null),
+    };
+    provenance.source = "provider_transcript";
+  } else {
+    // §9.2: names are where Hebrew recognisers fail most visibly.
+    // Tenant predicate: workspace_id on every statement (vocabulary, calendar event, assistant profile are the session's own).
+    const vocabulary = await withWorkspace(session.workspace_id, async (db) => {
+      const cal = await calendarAttendees(db, session);
+      const names = [
+        ...(snapshot?.participants ?? []).map((p) => p.name),
+        ...cal.attendees.map((a) => a.name ?? ""),
+        ...(snapshot?.segments ?? []).map((s) => s.speaker ?? ""),
+      ].filter(Boolean);
+      return vocabularyForSession(db, session, { includeCustom: !!session.features?.custom_vocab, names });
+    });
+
+    // The canonical copy is what the recogniser reads. Sessions ingested before
+    // canonical copies existed are transcoded here from the verified original.
+    let audio: Buffer;
+    try {
+      audio = session.canonical_key
+        ? await getObject(BUCKETS.canonical, session.canonical_key)
+        : (await toCanonical(await getVerified(BUCKETS.raw, session.media_key, session.media_sha256))).body;
+    } catch (err) {
+      if (err instanceof MediaError && err.code !== "transcoder_missing") {
+        await failSession(sessionId, err.code, err.message);
+        return { failed: err.code };
+      }
+      throw err;
+    }
+
+    const recognised = await recognise(
+      audio,
+      { language: session.language, filename: `${sessionId}.flac`, mime: "audio/flac", diarize, vocabulary },
+      job,
+    );
+    if ("failure" in recognised) {
+      await failSession(sessionId, recognised.failure, recognised.detail);
+      return { failed: recognised.failure };
+    }
+    result = recognised.result;
+    provenance.source = provenance.source ?? "asr";
+    provenance.recogniser = result.model;
+    provenance.vocabulary_terms = vocabulary.length;
+    if (recognised.fallbackFrom) provenance.fallback_from = recognised.fallbackFrom;
+
+    // §9.3 provider attribution: the bot knows who spoke when.
+    if (diarize && snapshot?.segments?.length) {
+      const named = assignSpeakersByOverlap(
+        result.segments,
+        snapshot.segments.map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, speaker: s.speaker })),
+      );
+      if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
+      provenance.speaker_attribution = named.mapped > 0 ? "provider" : result.diarized ? "recogniser" : "none";
+    } else {
+      provenance.speaker_attribution = result.diarized ? "recogniser" : "none";
+    }
+  }
+
+  if (!diarize) result = { ...result, segments: result.segments.map((s) => ({ ...s, speaker_label: null })), diarized: false };
+
+  // FR-ASR-016: paragraphs, not a line per recogniser segment.
+  const utterances = groupIntoUtterances(result.segments);
+  if (!utterances.length) {
+    await failSession(sessionId, "media_empty", "recogniser returned no speech");
+    return { failed: "media_empty" };
+  }
+  const durationSeconds = session.duration_seconds ?? result.duration_seconds;
+
+  // Tenant predicate: session_id and workspace_id on child rows; the session by primary key.
+  await withWorkspace(session.workspace_id, async (db) => {
+    // Replacing rather than appending: a re-transcription after a recogniser
+    // change must not leave both versions interleaved.
+    await db.query("delete from app.utterances where session_id = $1 and workspace_id = $2", [
+      sessionId,
+      session.workspace_id,
+    ]);
+
+    // C15: speakers, the provider's participants and the invitation's
+    // attendees, matched to workspace members by email.
+    const cal = await calendarAttendees(db, session);
+    const roster = mergeRoster(snapshot?.participants ?? [], cal.attendees);
+    const labels = [...new Set(utterances.map((u) => u.speaker_label).filter((l): l is string => !!l))];
+    const participantByLabel = await writeParticipants(db, session, labels, roster);
+
+    // One statement per 500 rows rather than one per row: a two-hour meeting
+    // is thousands of utterances.
+    for (let start = 0; start < utterances.length; start += 500) {
+      const batch = utterances.slice(start, start + 500);
+      await db.query(
+        `insert into app.utterances
+           (session_id, workspace_id, seq, speaker_label, participant_id, start_ms, end_ms, text, confidence)
+         select $1, $2, u.seq, u.speaker_label, u.participant_id, u.start_ms, u.end_ms, u.text, u.confidence
+           from unnest($3::int[], $4::text[], $5::char(26)[], $6::int[], $7::int[], $8::text[], $9::real[])
+             as u(seq, speaker_label, participant_id, start_ms, end_ms, text, confidence)`,
+        [
+          sessionId,
+          session.workspace_id,
+          batch.map((_, i) => start + i),
+          batch.map((u) => u.speaker_label),
+          batch.map((u) => (u.speaker_label ? (participantByLabel.get(u.speaker_label) ?? null) : null)),
+          batch.map((u) => u.start_ms),
+          batch.map((u) => u.end_ms),
+          batch.map((u) => u.text),
+          batch.map((u) => u.confidence),
+        ],
+      );
+    }
+
+    await db.query(
+      `update app.sessions
+          set duration_seconds = coalesce(duration_seconds, $2),
+              billable_seconds = coalesce(billable_seconds, $2),
+              diarized = $3,
+              transcript_provenance = $4
+        where id = $1 and workspace_id = $5`,
+      [sessionId, durationSeconds, result.diarized, JSON.stringify(provenance), session.workspace_id],
+    );
+
+    await transition(db, sessionId, "transcribing", "transcribed");
+
+    if (session.auto_summarise !== false) {
+      await transition(db, sessionId, "transcribed", "summarising");
+      await enqueue(
+        db,
+        QUEUES.summarise,
+        { session_id: sessionId, workspace_id: session.workspace_id },
+        // C19: the prompt version is in the key, so an improved prompt permits
+        // a fresh run and a retry of the same one collapses.
+        { key: idempotencyKey(QUEUES.summarise, [sessionId, SUMMARY_PROMPT_VERSION, "auto"]) },
+      );
+    } else {
+      await transition(db, sessionId, "transcribed", "ready");
+    }
+
+    await enqueue(
+      db,
+      QUEUES.embed,
+      { session_id: sessionId, workspace_id: session.workspace_id },
+      { key: idempotencyKey(QUEUES.embed, ["session", sessionId, session.media_sha256 ?? session.provider_transcript_key]) },
+    );
+  });
+
+  // FR-BIL-007: the one charge, now that a usable transcript exists, at the
+  // probed duration. consume() is exactly-once, so a redelivery writes nothing.
+  await consumeQuota(session.workspace_id, sessionId, durationSeconds);
+
+  if (session.auto_summarise === false) {
+    await notify(session.owner_user_id, {
+      kind: "ready",
+      title: "session.transcribed",
+      body: session.title,
+      sessionId,
+      workspaceId: session.workspace_id,
+    });
+  }
+
+  return {
+    utterances: utterances.length,
+    diarized: result.diarized,
+    model: result.model,
+    source: provenance.source,
+    duration_seconds: durationSeconds,
+  };
+};
+
+export const transcribeHandlers: HandlerMap = {
+  [QUEUES.asrBatch]: { run: transcribe, deadLetterCode: "asr_failed" },
+};

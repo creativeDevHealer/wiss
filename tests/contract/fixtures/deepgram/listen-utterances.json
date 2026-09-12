@@ -1,0 +1,119 @@
+{
+  "metadata": {
+    "transaction_key": "deprecated",
+    "request_id": "5c1f2a3e-8d4b-4e6f-9a7c-1b2d3e4f5a6b",
+    "sha256": "8f1d0c0b6a3e2f4d5c6b7a8f9e0d1c2b3a4f5e6d7c8b9a0f1e2d3c4b5a6f7e8d",
+    "created": "2026-09-12T08:14:03.512Z",
+    "duration": 12.48,
+    "channels": 1,
+    "models": ["2187e11a-3532-4498-b076-81fa530bdd49"],
+    "model_info": {
+      "2187e11a-3532-4498-b076-81fa530bdd49": { "name": "general-nova-3", "version": "2025-04-17.21547", "arch": "nova-3" }
+    }
+  },
+  "results": {
+    "channels": [
+      {
+        "alternatives": [
+          {
+            "transcript": "שלום לכולם, נתחיל בסקירה של הרבעון. המספרים של Q3 נראים טוב. אני אשלח סיכום אחרי הפגישה.",
+            "confidence": 0.96,
+            "words": [
+              { "word": "שלום", "start": 0.08, "end": 0.42, "confidence": 0.99, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "שלום" },
+              { "word": "לכולם", "start": 0.42, "end": 0.9, "confidence": 0.98, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "לכולם," },
+              { "word": "נתחיל", "start": 1.1, "end": 1.52, "confidence": 0.97, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "נתחיל" },
+              { "word": "בסקירה", "start": 1.52, "end": 2.1, "confidence": 0.95, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "בסקירה" },
+              { "word": "של", "start": 2.1, "end": 2.3, "confidence": 0.99, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "של" },
+              { "word": "הרבעון", "start": 2.3, "end": 3.6, "confidence": 0.96, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "הרבעון." },
+              { "word": "המספרים", "start": 3.9, "end": 4.6, "confidence": 0.93, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "המספרים" },
+              { "word": "של", "start": 4.6, "end": 4.8, "confidence": 0.98, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "של" },
+              { "word": "q3", "start": 4.8, "end": 5.3, "confidence": 0.78, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "Q3" },
+              { "word": "נראים", "start": 5.5, "end": 6.1, "confidence": 0.94, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "נראים" },
+              { "word": "טוב", "start": 6.1, "end": 7.44, "confidence": 0.92, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "טוב." },
+              { "word": "אני", "start": 8.02, "end": 8.3, "confidence": 0.97, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "אני" },
+              { "word": "אשלח", "start": 8.3, "end": 8.9, "confidence": 0.95, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "אשלח" },
+              { "word": "סיכום", "start": 8.9, "end": 9.6, "confidence": 0.96, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "סיכום" },
+              { "word": "אחרי", "start": 9.8, "end": 10.4, "confidence": 0.93, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "אחרי" },
+              { "word": "הפגישה", "start": 10.4, "end": 12.3, "confidence": 0.9, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "הפגישה." }
+            ],
+            "paragraphs": {
+              "transcript": "\nSpeaker 0: שלום לכולם, נתחיל בסקירה של הרבעון. המספרים של Q3 נראים טוב.\n\nSpeaker 1: אני אשלח סיכום אחרי הפגישה.",
+              "paragraphs": [
+                {
+                  "sentences": [
+                    { "text": "שלום לכולם, נתחיל בסקירה של הרבעון.", "start": 0.08, "end": 3.6 },
+                    { "text": "המספרים של Q3 נראים טוב.", "start": 3.9, "end": 7.44 }
+                  ],
+                  "speaker": 0,
+                  "num_words": 11,
+                  "start": 0.08,
+                  "end": 7.44
+                },
+                {
+                  "sentences": [{ "text": "אני אשלח סיכום אחרי הפגישה.", "start": 8.02, "end": 12.3 }],
+                  "speaker": 1,
+                  "num_words": 5,
+                  "start": 8.02,
+                  "end": 12.3
+                }
+              ]
+            }
+          }
+        ],
+        "detected_language": "he",
+        "language_confidence": 0.99
+      }
+    ],
+    "utterances": [
+      {
+        "start": 0.08,
+        "end": 3.6,
+        "confidence": 0.97,
+        "channel": 0,
+        "transcript": "שלום לכולם, נתחיל בסקירה של הרבעון.",
+        "words": [
+          { "word": "שלום", "start": 0.08, "end": 0.42, "confidence": 0.99, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "שלום" },
+          { "word": "לכולם", "start": 0.42, "end": 0.9, "confidence": 0.98, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "לכולם," },
+          { "word": "נתחיל", "start": 1.1, "end": 1.52, "confidence": 0.97, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "נתחיל" },
+          { "word": "בסקירה", "start": 1.52, "end": 2.1, "confidence": 0.95, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "בסקירה" },
+          { "word": "של", "start": 2.1, "end": 2.3, "confidence": 0.99, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "של" },
+          { "word": "הרבעון", "start": 2.3, "end": 3.6, "confidence": 0.96, "speaker": 0, "speaker_confidence": 0.87, "punctuated_word": "הרבעון." }
+        ],
+        "speaker": 0,
+        "id": "0d8b7a4e-2f61-4c3a-9e5d-7b1c2a3f4e5d"
+      },
+      {
+        "start": 3.9,
+        "end": 7.44,
+        "confidence": 0.91,
+        "channel": 0,
+        "transcript": "המספרים של Q3 נראים טוב.",
+        "words": [
+          { "word": "המספרים", "start": 3.9, "end": 4.6, "confidence": 0.93, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "המספרים" },
+          { "word": "של", "start": 4.6, "end": 4.8, "confidence": 0.98, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "של" },
+          { "word": "q3", "start": 4.8, "end": 5.3, "confidence": 0.78, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "Q3" },
+          { "word": "נראים", "start": 5.5, "end": 6.1, "confidence": 0.94, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "נראים" },
+          { "word": "טוב", "start": 6.1, "end": 7.44, "confidence": 0.92, "speaker": 0, "speaker_confidence": 0.81, "punctuated_word": "טוב." }
+        ],
+        "speaker": 0,
+        "id": "9a3c5e7f-1b2d-4f6a-8c0e-2d4f6a8c0e1b"
+      },
+      {
+        "start": 8.02,
+        "end": 12.3,
+        "confidence": 0.94,
+        "channel": 0,
+        "transcript": "אני אשלח סיכום אחרי הפגישה.",
+        "words": [
+          { "word": "אני", "start": 8.02, "end": 8.3, "confidence": 0.97, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "אני" },
+          { "word": "אשלח", "start": 8.3, "end": 8.9, "confidence": 0.95, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "אשלח" },
+          { "word": "סיכום", "start": 8.9, "end": 9.6, "confidence": 0.96, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "סיכום" },
+          { "word": "אחרי", "start": 9.8, "end": 10.4, "confidence": 0.93, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "אחרי" },
+          { "word": "הפגישה", "start": 10.4, "end": 12.3, "confidence": 0.9, "speaker": 1, "speaker_confidence": 0.9, "punctuated_word": "הפגישה." }
+        ],
+        "speaker": 1,
+        "id": "4e6a8c0e-3b5d-4f7a-9c1e-5a7c9e1b3d5f"
+      }
+    ]
+  }
+}

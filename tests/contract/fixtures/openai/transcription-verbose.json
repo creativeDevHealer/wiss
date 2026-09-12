@@ -1,0 +1,56 @@
+{
+  "task": "transcribe",
+  "language": "hebrew",
+  "duration": 12.46,
+  "text": "שָׁלוֹם לכולם , נתחיל בסקירה של הרבעון. ‏המספרים של Q3 נראים טוב תודה רבה. אשלח סיכום אחרי הפגישה.",
+  "segments": [
+    {
+      "id": 0,
+      "seek": 0,
+      "start": 0.0,
+      "end": 3.84,
+      "text": " שָׁלוֹם לכולם , נתחיל בסקירה של הרבעון.",
+      "tokens": [50364, 7911, 3050, 11, 42410, 5872, 13, 50556],
+      "temperature": 0.0,
+      "avg_logprob": -0.105,
+      "compression_ratio": 1.21,
+      "no_speech_prob": 0.012
+    },
+    {
+      "id": 1,
+      "seek": 0,
+      "start": 3.84,
+      "end": 7.2,
+      "text": " ‏המספרים של Q3 נראים טוב",
+      "tokens": [50556, 18234, 8120, 1159, 18, 29321, 50724],
+      "temperature": 0.0,
+      "avg_logprob": -0.3567,
+      "compression_ratio": 1.21,
+      "no_speech_prob": 0.021
+    },
+    {
+      "id": 2,
+      "seek": 720,
+      "start": 7.2,
+      "end": 9.0,
+      "text": " תודה רבה.",
+      "tokens": [50364, 21404, 13, 50454],
+      "temperature": 0.0,
+      "avg_logprob": -1.204,
+      "compression_ratio": 0.8,
+      "no_speech_prob": 0.968
+    },
+    {
+      "id": 3,
+      "seek": 900,
+      "start": 9.0,
+      "end": 12.46,
+      "text": " אשלח סיכום אחרי הפגישה.",
+      "tokens": [50364, 6853, 30132, 7154, 21938, 13, 50537],
+      "temperature": 0.0,
+      "avg_logprob": -0.0513,
+      "compression_ratio": 1.1,
+      "no_speech_prob": 0.03
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "metadata": {
+    "transaction_key": "deprecated",
+    "request_id": "7e2a4c6e-9b1d-4f3a-8c5e-0d2f4a6c8e0b",
+    "sha256": "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b",
+    "created": "2026-09-12T08:20:41.004Z",
+    "duration": 3.1,
+    "channels": 1,
+    "models": ["2187e11a-3532-4498-b076-81fa530bdd49"],
+    "model_info": {
+      "2187e11a-3532-4498-b076-81fa530bdd49": { "name": "general-nova-3", "version": "2025-04-17.21547", "arch": "nova-3" }
+    }
+  },
+  "results": {
+    "channels": [
+      {
+        "alternatives": [
+          {
+            "transcript": "שלום לכולם, נתחיל תודה.",
+            "confidence": 0.95,
+            "words": [
+              { "word": "שלום", "start": 0.08, "end": 0.4, "confidence": 0.98, "speaker": 0, "speaker_confidence": 0.8, "punctuated_word": "שלום" },
+              { "word": "לכולם", "start": 0.45, "end": 0.9, "confidence": 0.95, "speaker": 0, "speaker_confidence": 0.8, "punctuated_word": "לכולם," },
+              { "word": "נתחיל", "start": 2.0, "end": 2.4, "confidence": 0.93, "speaker": 0, "speaker_confidence": 0.8, "punctuated_word": "נתחיל" },
+              { "word": "תודה", "start": 2.6, "end": 3.0, "confidence": 0.97, "speaker": 1, "speaker_confidence": 0.76, "punctuated_word": "תודה." }
+            ]
+          }
+        ],
+        "detected_language": "he",
+        "language_confidence": 0.98
+      }
+    ]
+  }
+}

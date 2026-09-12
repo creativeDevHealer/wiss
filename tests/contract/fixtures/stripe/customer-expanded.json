@@ -1,0 +1,39 @@
+{
+  "id": "cus_Qa1b2C3d4E5f6G",
+  "object": "customer",
+  "address": null,
+  "balance": 0,
+  "created": 1757660400,
+  "currency": "ils",
+  "default_source": null,
+  "delinquent": false,
+  "email": "dana@example.com",
+  "invoice_prefix": "A1B2C3D4",
+  "invoice_settings": {
+    "custom_fields": null,
+    "default_payment_method": {
+      "id": "pm_1Q2w3E4r5T6y7U8iVisa",
+      "object": "payment_method",
+      "billing_details": { "email": "dana@example.com", "name": "דנה כהן" },
+      "card": {
+        "brand": "visa",
+        "checks": { "address_line1_check": null, "address_postal_code_check": null, "cvc_check": "pass" },
+        "country": "IL",
+        "exp_month": 12,
+        "exp_year": 2029,
+        "funding": "credit",
+        "last4": "4242"
+      },
+      "created": 1757660500,
+      "customer": "cus_Qa1b2C3d4E5f6G",
+      "livemode": false,
+      "type": "card"
+    },
+    "footer": null,
+    "rendering_options": null
+  },
+  "livemode": false,
+  "metadata": { "workspace_id": "01J9ZK3M4N5P6Q7R8S9T0V1W2X" },
+  "name": "דנה כהן",
+  "preferred_locales": ["he"]
+}

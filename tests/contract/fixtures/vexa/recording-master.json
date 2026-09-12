@@ -1,0 +1,7 @@
+{
+  "recording_id": 88,
+  "type": "audio",
+  "format": "webm",
+  "raw_url": "https://vexa-recordings.s3.eu-central-1.amazonaws.com/recordings/17/88/master.webm?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=3600&X-Amz-Signature=0f1e2d3c4b5a",
+  "expires_in": 3600
+}

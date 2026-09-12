@@ -1,0 +1,186 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ApiError, api } from "@/lib/store";
+
+/**
+ * Live partial transcript during a browser recording. FR-CAP-024, FR-RTA-001.
+ *
+ * A second recorder on the same stream, restarted every SLICE_MS, so each slice
+ * is a file the recogniser can read on its own — a MediaRecorder's later
+ * timeslices are not decodable without the first. Each slice goes to
+ * POST /sessions/:id/live and comes back as text a few seconds later.
+ *
+ * The live text is a preview, for the person recording and for the assistant.
+ * The transcript the meeting keeps is made from the full recording afterwards,
+ * by the same pipeline as an upload, so nothing here needs to be perfect — a
+ * dropped slice costs a line of preview, not a line of the record.
+ *
+ * Meeting audio goes only to the server's recogniser, a disclosed
+ * sub-processor, and never to a browser vendor's speech service.
+ */
+
+const SLICE_MS = 10_000;
+/** Below this a slice is silence or a stub container; not worth a request. */
+const MIN_BYTES = 4_000;
+
+export interface LiveLine {
+  id: string;
+  startMs: number;
+  text: string;
+  /** The speaker the bot provider heard, where it knows; browser slices carry none. */
+  speaker?: string | null;
+}
+
+export type LiveState = "off" | "listening" | "unavailable" | "not_in_plan";
+
+export function useLiveTranscript({
+  stream,
+  sessionId,
+  enabled,
+  paused,
+}: {
+  stream: MediaStream | null;
+  sessionId: string | null;
+  enabled: boolean;
+  paused: boolean;
+}) {
+  const [lines, setLines] = useState<LiveLine[]>([]);
+  const [state, setState] = useState<LiveState>("off");
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+
+  useEffect(() => {
+    if (!stream || !sessionId || !enabled) return;
+    let stopped = false;
+    let recorder: MediaRecorder | null = null;
+    let timer: number | undefined;
+    const startedAt = Date.now();
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+    setState("listening");
+
+    async function send(blob: Blob, offsetMs: number) {
+      try {
+        const res = await api<{ segments: { start_ms: number; text: string }[] }>(
+          `/sessions/${sessionId}/live?offset_ms=${offsetMs}`,
+          { method: "POST", body: blob, headers: { "content-type": blob.type || "audio/webm" } },
+        );
+        if (stopped) return;
+        const fresh = res.segments
+          .filter((s) => s.text.trim())
+          .map((s, i) => ({ id: `${offsetMs}-${i}`, startMs: s.start_ms, text: s.text.trim() }));
+        if (fresh.length) {
+          setLines((prev) => [...prev, ...fresh].sort((a, b) => a.startMs - b.startMs).slice(-200));
+        }
+      } catch (err) {
+        if (stopped) return;
+        if (err instanceof ApiError && err.code === "plan_required") {
+          stopped = true;
+          setState("not_in_plan");
+          recorder?.state === "recording" && recorder.stop();
+        } else if (err instanceof ApiError && err.code === "not_configured") {
+          stopped = true;
+          setState("unavailable");
+          recorder?.state === "recording" && recorder.stop();
+        }
+        // Anything else — a rate limit, a slow network — costs this slice only.
+      }
+    }
+
+    function cycle() {
+      if (stopped) return;
+      const offsetMs = Date.now() - startedAt;
+      const parts: Blob[] = [];
+      const r = new MediaRecorder(stream!, mime ? { mimeType: mime } : undefined);
+      recorder = r;
+      r.ondataavailable = (e) => {
+        if (e.data.size > 0) parts.push(e.data);
+      };
+      r.onstop = () => {
+        const blob = new Blob(parts, { type: r.mimeType || mime || "audio/webm" });
+        // The next slice starts before this one is sent, so there is no gap
+        // while the request is in flight.
+        if (!stopped) cycle();
+        if (blob.size >= MIN_BYTES && !pausedRef.current) void send(blob, offsetMs);
+      };
+      r.start();
+      timer = window.setTimeout(() => r.state === "recording" && r.stop(), SLICE_MS);
+    }
+
+    cycle();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      if (recorder && recorder.state === "recording") recorder.stop();
+      setState("off");
+    };
+  }, [stream, sessionId, enabled]);
+
+  return { lines, state, reset: () => setLines([]) };
+}
+
+export type SessionLiveState = "idle" | "loading" | "live" | "error";
+
+/**
+ * The live transcript of any session being captured — contract C1.
+ *
+ * Polls GET /sessions/:id/live?after_ms=N: the bot provider's running
+ * transcript for a bot meeting, the recent slices for a browser recording. A
+ * provider segment is revised as it completes (same start, longer text), so
+ * lines are keyed by start and replaced, not appended twice. The text is a
+ * preview; the transcript of record replaces it once the meeting is processed.
+ */
+export function useSessionLiveTranscript(sessionId: string | null, enabled: boolean, intervalMs = 3000) {
+  const [lines, setLines] = useState<LiveLine[]>([]);
+  const [status, setStatus] = useState<string | null>(null);
+  const [state, setState] = useState<SessionLiveState>("idle");
+  const afterRef = useRef(0);
+
+  useEffect(() => {
+    if (!sessionId || !enabled) {
+      setState("idle");
+      return;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+    afterRef.current = 0;
+    setLines([]);
+    setState("loading");
+
+    async function poll() {
+      try {
+        const res = await api<{
+          status: string;
+          segments: { start_ms: number; end_ms: number; text: string; speaker: string | null }[];
+        }>(`/sessions/${sessionId}/live?after_ms=${Math.max(0, afterRef.current - 30_000)}`);
+        if (cancelled) return;
+        setStatus(res.status);
+        setState("live");
+        if (res.segments.length) {
+          afterRef.current = Math.max(afterRef.current, ...res.segments.map((s) => s.end_ms));
+          setLines((prev) => {
+            const byId = new Map(prev.map((l) => [l.id, l]));
+            for (const s of res.segments) {
+              const id = `live-${s.start_ms}`;
+              byId.set(id, { id, startMs: s.start_ms, text: s.text, speaker: s.speaker });
+            }
+            return [...byId.values()].sort((a, b) => a.startMs - b.startMs).slice(-300);
+          });
+        }
+        // Past capture there is nothing more to hear.
+        if (!["joining", "waiting_room", "capturing"].includes(res.status)) return;
+      } catch {
+        if (!cancelled) setState("error");
+      }
+      if (!cancelled) timer = window.setTimeout(poll, intervalMs);
+    }
+
+    void poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sessionId, enabled, intervalMs]);
+
+  return { lines, status, state };
+}

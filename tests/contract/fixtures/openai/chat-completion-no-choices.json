@@ -1,0 +1,13 @@
+{
+  "id": "chatcmpl-C4fzCq0Rr1Ss2Tt3Uu4Vv5Ww6Xx",
+  "object": "chat.completion",
+  "created": 1757660403,
+  "model": "gpt-4.1-mini-2025-04-14",
+  "choices": [],
+  "usage": {
+    "prompt_tokens": 412,
+    "completion_tokens": 0,
+    "total_tokens": 412
+  },
+  "system_fingerprint": "fp_6f2eabb9a5"
+}

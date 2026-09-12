@@ -1,0 +1,5 @@
+{
+  "messaging_product": "whatsapp",
+  "contacts": [{ "input": "972501234567", "wa_id": "972501234567" }],
+  "messages": [{ "id": "wamid.HBgMOTcyNTAxMjM0NTY3FQIAERgSQzE0RDI3N0I0QkQ3RkE5QjE2AA==", "message_status": "accepted" }]
+}

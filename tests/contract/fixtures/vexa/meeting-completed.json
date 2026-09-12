@@ -1,0 +1,41 @@
+{
+  "id": 4211,
+  "user_id": 17,
+  "platform": "google_meet",
+  "native_meeting_id": "abc-defg-hij",
+  "constructed_meeting_url": "https://meet.google.com/abc-defg-hij",
+  "status": "completed",
+  "bot_container_id": null,
+  "start_time": "2026-09-12T08:01:12.000000",
+  "end_time": "2026-09-12T08:47:55.000000",
+  "data": {
+    "completion_reason": "stopped",
+    "service_provenance": {
+      "bot_outcome": "served",
+      "bot_image": "vexa-bot:0.12.3",
+      "transcription_service": "whisperlive"
+    },
+    "status_transition": [
+      { "from": "active", "to": "stopping", "timestamp": "2026-09-12T08:47:50.000000", "source": "user" },
+      { "from": "stopping", "to": "completed", "timestamp": "2026-09-12T08:47:55.000000", "source": "bot_callback", "reason": "stopped" }
+    ],
+    "recordings": [
+      {
+        "id": 88,
+        "meeting_id": 4211,
+        "user_id": 17,
+        "session_uid": "a8f1c2e4-5b7d-4e9f-8a1c-3e5f7a9c1e3b",
+        "source": "bot",
+        "status": "completed",
+        "created_at": "2026-09-12T08:47:58.000000",
+        "completed_at": "2026-09-12T08:48:40.000000",
+        "media_files": [
+          { "id": 5, "type": "video", "format": "webm", "content_type": "video/webm", "file_size_bytes": 184320000, "duration_seconds": 2803.2 },
+          { "id": 6, "type": "audio", "format": "webm", "content_type": "audio/webm", "file_size_bytes": 22425600, "duration_seconds": 2803.2 }
+        ]
+      }
+    ]
+  },
+  "created_at": "2026-09-12T08:00:00.000000",
+  "updated_at": "2026-09-12T08:48:40.000000"
+}

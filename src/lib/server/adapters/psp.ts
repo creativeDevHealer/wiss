@@ -1,0 +1,566 @@
+import "server-only";
+import { env } from "../env";
+import { hmacHex, safeEqual } from "../crypto";
+import { problem } from "../problem";
+import { PspError, stripe } from "../stripe";
+
+/**
+ * The payment processor, behind one interface. ADR-07, FR-BIL-014.
+ *
+ * Every charge, subscription change, refund and hosted page goes through
+ * `psp()`. Card data never reaches this application: checkout and card
+ * management happen on the processor's hosted pages, and off-session charges
+ * reference a payment method the processor already stores.
+ *
+ * FR-BIL-014 asks, for the Israeli market, for a local processor supporting ILS
+ * and Israeli cards. Stripe is implemented here, in ILS. Which local processor
+ * to add is a commercial decision; adding it means implementing this interface
+ * against that processor's published API — nothing outside this file changes.
+ * PSP_PROVIDER selects the adapter, and an unimplemented name reports "not
+ * configured" rather than pretending.
+ *
+ * Webhooks are normalised into a small set of domain events (`PspEvent`), so
+ * the code that applies them (api/billing.ts) never reads a Stripe object.
+ */
+
+export interface PspSubscriptionItem {
+  id: string;
+  priceId: string | null;
+  quantity: number;
+}
+
+export interface PspSubscription {
+  id: string;
+  customerId: string | null;
+  /** trialing | active | past_due | canceled | unpaid | incomplete | incomplete_expired | paused */
+  status: string;
+  /** Unix seconds. */
+  currentPeriodEnd: number | null;
+  cancelAtPeriodEnd: boolean;
+  /** Unix seconds; null when the subscription has no trial. */
+  trialEnd: number | null;
+  metadata: Record<string, string>;
+  items: PspSubscriptionItem[];
+}
+
+export interface PspPaymentMethod {
+  id: string;
+  brand: string | null;
+  last4: string | null;
+  expMonth: number | null;
+  expYear: number | null;
+}
+
+export interface PspCheckout {
+  id: string;
+  url: string;
+}
+
+export type PspEvent =
+  | {
+      type: "checkout.completed";
+      mode: string;
+      checkoutId: string;
+      customerId: string | null;
+      subscriptionId: string | null;
+      paymentRef: string | null;
+      amountTotal: number | null;
+      currency: string | null;
+      clientReferenceId: string | null;
+      metadata: Record<string, string>;
+    }
+  | { type: "subscription.changed"; subscription: PspSubscription }
+  | { type: "subscription.deleted"; subscription: PspSubscription }
+  | { type: "subscription.trial_will_end"; subscription: PspSubscription }
+  | {
+      type: "invoice.paid";
+      invoiceId: string;
+      customerId: string | null;
+      subscriptionId: string | null;
+      paymentRef: string | null;
+      amountPaid: number;
+      currency: string;
+      billingReason: string | null;
+      description: string | null;
+      metadata: Record<string, string>;
+    }
+  | {
+      type: "invoice.payment_failed";
+      invoiceId: string;
+      customerId: string | null;
+      subscriptionId: string | null;
+      metadata: Record<string, string>;
+    }
+  | {
+      type: "payment.succeeded";
+      paymentRef: string;
+      customerId: string | null;
+      amount: number;
+      currency: string;
+      metadata: Record<string, string>;
+    }
+  | {
+      type: "payment.refunded";
+      paymentRef: string | null;
+      customerId: string | null;
+      /** Total refunded on the payment so far, not this refund alone. */
+      amountRefunded: number;
+      latestRefundId: string | null;
+      metadata: Record<string, string>;
+    }
+  | { type: "ignored"; providerType: string };
+
+export interface PaymentProvider {
+  readonly name: string;
+  readonly configured: boolean;
+
+  /** A hosted page that starts a subscription; card entry happens there. */
+  createSubscriptionCheckout(input: {
+    priceId: string;
+    customerId: string | null;
+    customerEmail: string;
+    /**
+     * Unix seconds at which a card-gated trial ends and the first charge falls,
+     * or null for no trial. An exact instant rather than a day count, so the
+     * date stated beside the card form is the date charged (FR-BIL-016).
+     */
+    trialEnd: number | null;
+    successUrl: string;
+    cancelUrl: string;
+    clientReferenceId: string;
+    metadata: Record<string, string>;
+    /** Shown beside the pay button on the hosted page — the exact charge and date (FR-BIL-016). */
+    submitMessage: string | null;
+    idempotencyKey: string;
+  }): Promise<PspCheckout>;
+
+  /** A hosted page for a one-off purchase (top-up hours). */
+  createPaymentCheckout(input: {
+    unitAmountAgorot: number;
+    quantity: number;
+    currency: string;
+    productName: string;
+    description: string;
+    customerId: string | null;
+    customerEmail: string;
+    /** Keep the card for later off-session charges (auto-recharge). */
+    saveCard: boolean;
+    successUrl: string;
+    cancelUrl: string;
+    clientReferenceId: string;
+    metadata: Record<string, string>;
+    submitMessage: string | null;
+    idempotencyKey: string;
+  }): Promise<PspCheckout>;
+
+  /** The processor's hosted page for cards and billing details. */
+  createPortalSession(customerId: string, returnUrl: string): Promise<{ url: string }>;
+
+  /** null when the processor has no such subscription. */
+  getSubscription(id: string): Promise<PspSubscription | null>;
+  listSubscriptions(status: string, startingAfter: string | null): Promise<{ data: PspSubscription[]; hasMore: boolean }>;
+  updateSubscription(
+    id: string,
+    input: {
+      cancelAtPeriodEnd?: boolean;
+      items?: { id?: string; priceId?: string; quantity?: number; deleted?: boolean }[];
+      metadata?: Record<string, string>;
+      proration?: "create_prorations" | "always_invoice" | "none";
+    },
+    idempotencyKey?: string,
+  ): Promise<PspSubscription>;
+  cancelSubscriptionNow(id: string, idempotencyKey: string): Promise<PspSubscription>;
+
+  /** The stored card an off-session charge would use, or null when there is none. */
+  defaultPaymentMethod(customerId: string): Promise<PspPaymentMethod | null>;
+  chargeOffSession(input: {
+    customerId: string;
+    paymentMethodId: string;
+    amountAgorot: number;
+    currency: string;
+    description: string;
+    metadata: Record<string, string>;
+    idempotencyKey: string;
+  }): Promise<{ paymentRef: string; status: string }>;
+  refund(input: {
+    paymentRef: string;
+    amountAgorot: number;
+    metadata: Record<string, string>;
+    idempotencyKey: string;
+  }): Promise<{ id: string; amountAgorot: number; status: string }>;
+
+  verifyWebhook(raw: string, headers: Headers): boolean;
+  /** The envelope of a verified webhook body, or null when it is not one. */
+  parseWebhook(raw: string): { id: string; type: string; created: number } | null;
+  normalizeEvent(type: string, payload: unknown): PspEvent;
+}
+
+// ---------------------------------------------------------------------------
+// Stripe
+// ---------------------------------------------------------------------------
+
+type Obj = Record<string, unknown>;
+
+const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+/** A field that is either an id or an expanded object carrying one. */
+const idOf = (v: unknown): string | null =>
+  typeof v === "string" ? v : v && typeof v === "object" ? str((v as Obj).id) : null;
+const meta = (v: unknown): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (v && typeof v === "object") {
+    for (const [k, val] of Object.entries(v as Obj)) if (typeof val === "string") out[k] = val;
+  }
+  return out;
+};
+
+function toSubscription(o: Obj): PspSubscription {
+  const items = ((o.items as Obj | undefined)?.data as Obj[] | undefined) ?? [];
+  // Newer API versions moved the period end from the subscription onto its items.
+  const periodEnd = num(o.current_period_end) ?? num(items[0]?.current_period_end) ?? null;
+  return {
+    id: str(o.id) ?? "",
+    customerId: idOf(o.customer),
+    status: str(o.status) ?? "incomplete",
+    currentPeriodEnd: periodEnd,
+    // A portal cancellation in newer versions sets cancel_at instead of the flag.
+    cancelAtPeriodEnd: o.cancel_at_period_end === true || num(o.cancel_at) !== null,
+    trialEnd: num(o.trial_end),
+    metadata: meta(o.metadata),
+    items: items.map((i) => ({
+      id: str(i.id) ?? "",
+      priceId: idOf(i.price),
+      quantity: num(i.quantity) ?? 1,
+    })),
+  };
+}
+
+/** Stripe's `t=…,v1=…` scheme over `${timestamp}.${body}`, with a replay window. */
+export function verifyStripeSignature(
+  payload: string,
+  header: string,
+  secret: string,
+  toleranceSeconds = 300,
+): boolean {
+  const parts = new Map<string, string[]>();
+  for (const piece of header.split(",")) {
+    const [k, ...v] = piece.split("=");
+    const key = k.trim();
+    parts.set(key, [...(parts.get(key) ?? []), v.join("=")]);
+  }
+  const timestamp = Number(parts.get("t")?.[0]);
+  if (!Number.isFinite(timestamp)) return false;
+  if (Math.abs(Date.now() / 1000 - timestamp) > toleranceSeconds) return false;
+  const expected = hmacHex(secret, `${timestamp}.${payload}`);
+  // Stripe may send several v1 signatures during a secret rotation.
+  return (parts.get("v1") ?? []).some((sig) => safeEqual(expected, sig));
+}
+
+function withMetadata(prefix: string, metadata: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(metadata)) out[`${prefix}[${k}]`] = v;
+  return out;
+}
+
+function stripeProvider(): PaymentProvider {
+  return {
+    name: "stripe",
+    get configured() {
+      return !!env.pspSecretKey;
+    },
+
+    async createSubscriptionCheckout(input) {
+      const form: Record<string, string> = {
+        mode: "subscription",
+        "line_items[0][price]": input.priceId,
+        "line_items[0][quantity]": "1",
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        client_reference_id: input.clientReferenceId,
+        // Card required even for a trial: a card-gated trial is what FR-BIL-016 describes.
+        payment_method_collection: "always",
+        ...withMetadata("metadata", input.metadata),
+        // Copied onto the subscription, so its later events say which workspace
+        // they belong to.
+        ...withMetadata("subscription_data[metadata]", input.metadata),
+        ...(input.customerId ? { customer: input.customerId } : { customer_email: input.customerEmail }),
+      };
+      if (input.trialEnd) {
+        form["subscription_data[trial_end]"] = String(input.trialEnd);
+        form["subscription_data[trial_settings][end_behavior][missing_payment_method]"] = "cancel";
+      }
+      if (input.submitMessage) form["custom_text[submit][message]"] = input.submitMessage.slice(0, 1200);
+      const session = await stripe<{ id: string; url: string }>("checkout/sessions", {
+        form,
+        idempotencyKey: input.idempotencyKey,
+      });
+      return { id: session.id, url: session.url };
+    },
+
+    async createPaymentCheckout(input) {
+      const form: Record<string, string> = {
+        mode: "payment",
+        "line_items[0][price_data][currency]": input.currency.toLowerCase(),
+        "line_items[0][price_data][unit_amount]": String(input.unitAmountAgorot),
+        "line_items[0][price_data][product_data][name]": input.productName,
+        "line_items[0][price_data][product_data][description]": input.description,
+        "line_items[0][quantity]": String(input.quantity),
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        client_reference_id: input.clientReferenceId,
+        ...withMetadata("metadata", input.metadata),
+        // The payment itself carries the workspace too, so payment events resolve.
+        ...withMetadata("payment_intent_data[metadata]", input.metadata),
+        ...(input.customerId
+          ? { customer: input.customerId }
+          : { customer_email: input.customerEmail, customer_creation: "always" }),
+      };
+      if (input.saveCard) form["payment_intent_data[setup_future_usage]"] = "off_session";
+      if (input.submitMessage) form["custom_text[submit][message]"] = input.submitMessage.slice(0, 1200);
+      const session = await stripe<{ id: string; url: string }>("checkout/sessions", {
+        form,
+        idempotencyKey: input.idempotencyKey,
+      });
+      return { id: session.id, url: session.url };
+    },
+
+    async createPortalSession(customerId, returnUrl) {
+      const session = await stripe<{ url: string }>("billing_portal/sessions", {
+        form: { customer: customerId, return_url: returnUrl },
+      });
+      return { url: session.url };
+    },
+
+    async getSubscription(id) {
+      try {
+        return toSubscription(await stripe<Obj>(`subscriptions/${encodeURIComponent(id)}`));
+      } catch (err) {
+        if (err instanceof PspError && err.httpStatus === 404) return null;
+        throw err;
+      }
+    },
+
+    async listSubscriptions(status, startingAfter) {
+      const qs = new URLSearchParams({ status, limit: "100" });
+      if (startingAfter) qs.set("starting_after", startingAfter);
+      const page = await stripe<{ data: Obj[]; has_more: boolean }>(`subscriptions?${qs.toString()}`);
+      return { data: page.data.map(toSubscription), hasMore: page.has_more };
+    },
+
+    async updateSubscription(id, input, idempotencyKey) {
+      const form: Record<string, string> = {};
+      if (input.cancelAtPeriodEnd !== undefined) form.cancel_at_period_end = String(input.cancelAtPeriodEnd);
+      (input.items ?? []).forEach((item, i) => {
+        if (item.id) form[`items[${i}][id]`] = item.id;
+        if (item.priceId) form[`items[${i}][price]`] = item.priceId;
+        if (item.quantity !== undefined) form[`items[${i}][quantity]`] = String(item.quantity);
+        if (item.deleted) form[`items[${i}][deleted]`] = "true";
+      });
+      Object.assign(form, withMetadata("metadata", input.metadata ?? {}));
+      if (input.proration) form.proration_behavior = input.proration;
+      return toSubscription(
+        await stripe<Obj>(`subscriptions/${encodeURIComponent(id)}`, { form, idempotencyKey }),
+      );
+    },
+
+    async cancelSubscriptionNow(id, idempotencyKey) {
+      return toSubscription(
+        await stripe<Obj>(`subscriptions/${encodeURIComponent(id)}`, { method: "DELETE", idempotencyKey }),
+      );
+    },
+
+    async defaultPaymentMethod(customerId) {
+      const card = (pm: Obj | null): PspPaymentMethod | null => {
+        if (!pm || typeof pm !== "object") return null;
+        const c = (pm.card ?? {}) as Obj;
+        return {
+          id: str(pm.id) ?? "",
+          brand: str(c.brand),
+          last4: str(c.last4),
+          expMonth: num(c.exp_month),
+          expYear: num(c.exp_year),
+        };
+      };
+      const customer = await stripe<Obj>(
+        `customers/${encodeURIComponent(customerId)}?expand[]=invoice_settings.default_payment_method`,
+      );
+      if (customer.deleted === true) return null;
+      const preferred = card(((customer.invoice_settings ?? {}) as Obj).default_payment_method as Obj | null);
+      if (preferred?.id) return preferred;
+      const listed = await stripe<{ data: Obj[] }>(
+        `customers/${encodeURIComponent(customerId)}/payment_methods?type=card&limit=1`,
+      );
+      return card(listed.data[0] ?? null);
+    },
+
+    async chargeOffSession(input) {
+      const intent = await stripe<Obj>("payment_intents", {
+        form: {
+          amount: String(input.amountAgorot),
+          currency: input.currency.toLowerCase(),
+          customer: input.customerId,
+          payment_method: input.paymentMethodId,
+          off_session: "true",
+          confirm: "true",
+          description: input.description,
+          ...withMetadata("metadata", input.metadata),
+        },
+        idempotencyKey: input.idempotencyKey,
+      });
+      return { paymentRef: str(intent.id) ?? "", status: str(intent.status) ?? "unknown" };
+    },
+
+    async refund(input) {
+      const refund = await stripe<Obj>("refunds", {
+        form: {
+          payment_intent: input.paymentRef,
+          amount: String(input.amountAgorot),
+          reason: "requested_by_customer",
+          ...withMetadata("metadata", input.metadata),
+        },
+        idempotencyKey: input.idempotencyKey,
+      });
+      return { id: str(refund.id) ?? "", amountAgorot: num(refund.amount) ?? 0, status: str(refund.status) ?? "unknown" };
+    },
+
+    verifyWebhook(raw, headers) {
+      if (!env.pspWebhookSecret) return false;
+      return verifyStripeSignature(raw, headers.get("stripe-signature") ?? "", env.pspWebhookSecret);
+    },
+
+    parseWebhook(raw) {
+      try {
+        const event = JSON.parse(raw) as Obj;
+        const id = str(event.id);
+        const type = str(event.type);
+        const created = num(event.created);
+        return id && type && created !== null ? { id, type, created } : null;
+      } catch {
+        return null;
+      }
+    },
+
+    normalizeEvent(type, payload) {
+      const o = (((payload as Obj)?.data as Obj | undefined)?.object ?? {}) as Obj;
+      switch (type) {
+        case "checkout.session.completed":
+          return {
+            type: "checkout.completed",
+            mode: str(o.mode) ?? "payment",
+            checkoutId: str(o.id) ?? "",
+            customerId: idOf(o.customer),
+            subscriptionId: idOf(o.subscription),
+            paymentRef: idOf(o.payment_intent),
+            amountTotal: num(o.amount_total),
+            currency: str(o.currency),
+            clientReferenceId: str(o.client_reference_id),
+            metadata: meta(o.metadata),
+          };
+        case "customer.subscription.created":
+        case "customer.subscription.updated":
+          return { type: "subscription.changed", subscription: toSubscription(o) };
+        case "customer.subscription.deleted":
+          return { type: "subscription.deleted", subscription: toSubscription(o) };
+        case "customer.subscription.trial_will_end":
+          return { type: "subscription.trial_will_end", subscription: toSubscription(o) };
+        case "invoice.paid":
+        case "invoice.payment_succeeded": {
+          // The subscription and its metadata sit on the invoice itself in older
+          // versions and under `parent` in newer ones; the payment likewise.
+          const parent = ((o.parent as Obj | undefined)?.subscription_details ?? {}) as Obj;
+          const payments = ((o.payments as Obj | undefined)?.data as Obj[] | undefined) ?? [];
+          const firstPayment = (payments[0]?.payment ?? {}) as Obj;
+          const lines = ((o.lines as Obj | undefined)?.data as Obj[] | undefined) ?? [];
+          return {
+            type: "invoice.paid",
+            invoiceId: str(o.id) ?? "",
+            customerId: idOf(o.customer),
+            subscriptionId: idOf(o.subscription) ?? idOf(parent.subscription),
+            paymentRef: idOf(o.payment_intent) ?? idOf(firstPayment.payment_intent) ?? idOf(o.charge),
+            amountPaid: num(o.amount_paid) ?? 0,
+            currency: str(o.currency) ?? "ils",
+            billingReason: str(o.billing_reason),
+            description: str(lines[0]?.description),
+            metadata: {
+              ...meta(parent.metadata),
+              ...meta((o.subscription_details as Obj | undefined)?.metadata),
+              ...meta(o.metadata),
+            },
+          };
+        }
+        case "invoice.payment_failed": {
+          const parent = ((o.parent as Obj | undefined)?.subscription_details ?? {}) as Obj;
+          return {
+            type: "invoice.payment_failed",
+            invoiceId: str(o.id) ?? "",
+            customerId: idOf(o.customer),
+            subscriptionId: idOf(o.subscription) ?? idOf(parent.subscription),
+            metadata: {
+              ...meta(parent.metadata),
+              ...meta((o.subscription_details as Obj | undefined)?.metadata),
+              ...meta(o.metadata),
+            },
+          };
+        }
+        case "payment_intent.succeeded":
+          return {
+            type: "payment.succeeded",
+            paymentRef: str(o.id) ?? "",
+            customerId: idOf(o.customer),
+            amount: num(o.amount_received) ?? num(o.amount) ?? 0,
+            currency: str(o.currency) ?? "ils",
+            metadata: meta(o.metadata),
+          };
+        case "charge.refunded": {
+          const refunds = ((o.refunds as Obj | undefined)?.data as Obj[] | undefined) ?? [];
+          return {
+            type: "payment.refunded",
+            paymentRef: idOf(o.payment_intent) ?? str(o.id),
+            customerId: idOf(o.customer),
+            amountRefunded: num(o.amount_refunded) ?? 0,
+            latestRefundId: str(refunds[0]?.id),
+            metadata: meta(o.metadata),
+          };
+        }
+        default:
+          return { type: "ignored", providerType: type };
+      }
+    },
+  };
+}
+
+/**
+ * A processor named in PSP_PROVIDER that has no adapter here. Every call
+ * reports "not configured" by name — never a silent fallback to another one.
+ */
+function unimplementedProvider(name: string): PaymentProvider {
+  const refuse = async (): Promise<never> => {
+    throw problem.notConfigured(`Payment processor "${name}" (PSP_PROVIDER) has no adapter`);
+  };
+  return {
+    name,
+    configured: false,
+    createSubscriptionCheckout: refuse,
+    createPaymentCheckout: refuse,
+    createPortalSession: refuse,
+    getSubscription: refuse,
+    listSubscriptions: refuse,
+    updateSubscription: refuse,
+    cancelSubscriptionNow: refuse,
+    defaultPaymentMethod: refuse,
+    chargeOffSession: refuse,
+    refund: refuse,
+    verifyWebhook: () => false,
+    parseWebhook: () => null,
+    normalizeEvent: (type) => ({ type: "ignored", providerType: type }),
+  };
+}
+
+export function psp(): PaymentProvider {
+  return env.pspProvider === "stripe" ? stripeProvider() : unimplementedProvider(env.pspProvider);
+}
+
+/** The provider name stored against webhook events. */
+export function pspName(): string {
+  return env.pspProvider;
+}

@@ -1,0 +1,17 @@
+node_modules
+.next
+out
+build
+.DS_Store
+*.pem
+.env*
+!.env.example
+next-env.d.ts
+tsconfig.tsbuildinfo
+# Local storage driver and other development state (STORAGE_DRIVER=local).
+.data/
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+tests/e2e/.auth/

@@ -1,0 +1,189 @@
+# Alert rules. §19.3 (and the §19.2 objectives as tickets)
+#
+# Prometheus rule groups for the series served by GET /api/v1/metrics
+# (Bearer CRON_SECRET; src/lib/server/api/metrics.ts). Scrape every instance:
+#   - job_name: wiss
+#     scheme: https
+#     metrics_path: /api/v1/metrics
+#     authorization: { type: Bearer, credentials_file: /etc/prometheus/wiss_cron_secret }
+#
+# The database-derived gauges are the same on every instance, so rules take
+# max() over them; the in-process counters are summed across instances.
+# Severity "page" wakes someone; "alert" goes to the on-call channel; "ticket"
+# is an objective drifting and is handled in working hours.
+#
+# Each rule names the runbook section in docs/runbooks.md that answers it.
+
+groups:
+  # --------------------------------------------------------------------------
+  # Page
+  # --------------------------------------------------------------------------
+  - name: wiss-page
+    rules:
+      - alert: MissedDispatch
+        # An event with join intent passed its start with no session. The one
+        # irreversible failure: the meeting will not happen again (NFR-023).
+        expr: max(wiss_missed_dispatches) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $value }} calendar meeting(s) started without a bot being dispatched"
+          runbook: docs/runbooks.md#missed-dispatch
+
+      - alert: IngestFailure
+        # A capture may be lost — the only alert that violates design principle 1.
+        expr: max(wiss_ingest_failures) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "Ingest dead letters or captures stuck before ingest: {{ $value }}"
+          runbook: docs/runbooks.md#ingest-failure
+
+      - alert: CaptureSuccessLow
+        # Bot provider or platform-side breakage.
+        expr: min(wiss_capture_success_ratio{window="30m"}) < 0.95
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Capture success {{ $value | humanizePercentage }} over 30 minutes (page below 95%)"
+          runbook: docs/runbooks.md#bot-provider-outage
+
+      - alert: NullPriceServed
+        # Should be impossible (FR-BIL-011). If it fires, checkout is broken.
+        expr: |
+          max(wiss_null_price_served_1h) > 0
+          or max(wiss_plans_without_price) > 0
+          or sum(increase(wiss_null_price_served_total[15m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "A purchasable plan has no price, or one was served without it"
+          runbook: docs/runbooks.md#null-price
+
+      - alert: RlsBypassInApiPath
+        # Static (scripts/check-tenancy.mjs in CI) and runtime (this) assertion.
+        # Treated as a security incident.
+        expr: max(wiss_api_role_bypasses_rls) > 0 or max(wiss_api_readable_tables_without_rls) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "The API role can bypass RLS or read a table without policies"
+          runbook: docs/runbooks.md#rls-bypass
+
+  # --------------------------------------------------------------------------
+  # Alert
+  # --------------------------------------------------------------------------
+  - name: wiss-alert
+    rules:
+      - alert: QueueDepthRising
+        # Workers cannot keep up; the latency objective is at risk.
+        expr: |
+          sum by (queue) (deriv(wiss_queue_ready_jobs[15m])) > 0
+          and sum by (queue) (max_over_time(wiss_queue_ready_jobs[15m])) > 5
+        for: 15m
+        labels: { severity: alert }
+        annotations:
+          summary: "Queue {{ $labels.queue }} has been growing for 15 minutes"
+          runbook: docs/runbooks.md#queue-backlog
+
+      - alert: DeadLetters
+        # Something exhausted its retries; a user is affected.
+        expr: max(wiss_dead_letters) > 0
+        labels: { severity: alert }
+        annotations:
+          summary: "{{ $value }} dead letter(s) awaiting replay"
+          runbook: docs/runbooks.md#dead-letters-in-general
+
+      - alert: ProviderErrorRate
+        # Per provider, so a failover decision is informed.
+        expr: |
+          sum by (provider) (rate(wiss_provider_calls_total{outcome="error"}[15m]))
+            / sum by (provider) (rate(wiss_provider_calls_total[15m])) > 0.05
+          and sum by (provider) (increase(wiss_provider_calls_total[15m])) >= 20
+        for: 10m
+        labels: { severity: alert }
+        annotations:
+          summary: "{{ $labels.provider }} error rate {{ $value | humanizePercentage }} (alert above 5%)"
+          runbook: docs/runbooks.md#provider-errors
+
+      - alert: SchemaValidationFailures
+        # Model drift or a bad prompt deploy.
+        expr: |
+          max(wiss_schema_validation_failure_ratio) > 0.02
+          or (sum(rate(wiss_llm_validation_total{kind="schema",result="fail"}[1h]))
+                / sum(rate(wiss_llm_validation_total{kind="schema"}[1h])) > 0.02)
+        for: 15m
+        labels: { severity: alert }
+        annotations:
+          summary: "Summary schema-validation failures above 2%"
+          runbook: docs/runbooks.md#llm-output-degrading
+
+      - alert: CitationValidationFailures
+        # Grounding is degrading — the trust property is eroding.
+        expr: |
+          max(wiss_citation_validation_failure_ratio) > 0.01
+          or (sum(rate(wiss_llm_validation_total{kind="citation",result="fail"}[1h]))
+                / sum(rate(wiss_llm_validation_total{kind="citation"}[1h])) > 0.01)
+        for: 15m
+        labels: { severity: alert }
+        annotations:
+          summary: "Citation-validation failures above 1%"
+          runbook: docs/runbooks.md#llm-output-degrading
+
+      - alert: MetricsDatabaseDown
+        expr: min(wiss_metrics_database_up) < 1
+        for: 5m
+        labels: { severity: alert }
+        annotations:
+          summary: "The metrics endpoint cannot compute the database indicators"
+          runbook: docs/runbooks.md#metrics
+
+  # --------------------------------------------------------------------------
+  # §19.2 objectives — tickets
+  # --------------------------------------------------------------------------
+  - name: wiss-objectives
+    rules:
+      - alert: CaptureSuccessBelowObjective
+        expr: min(wiss_capture_success_ratio{window="24h"}) < 0.98
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Capture success below 98% over 24 h" }
+
+      - alert: JoinPunctualityBelowObjective
+        expr: min(wiss_join_punctuality_ratio) < 0.95
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Bots late to meetings: punctuality below 95% (7 days)" }
+
+      - alert: PipelineLatencyAboveObjective
+        expr: max(wiss_pipeline_latency_p95_seconds) > 600
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Meeting end to ready, p95, above 10 minutes" }
+
+      - alert: TranscriptionRatioAboveObjective
+        expr: max(wiss_transcription_ratio_p95) > 0.15
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "ASR wall time above 0.15 × media duration (p95)" }
+
+      - alert: AssistantLatencyAboveObjective
+        expr: max(wiss_assistant_latency_p95_ms) > 3000
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Assistant suggestions slower than 3 s (p95)" }
+
+      - alert: DeliverySuccessBelowObjective
+        expr: min(wiss_delivery_success_ratio) < 0.99
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Summary delivery success below 99% (24 h)" }
+
+      - alert: ApiReadLatencyAboveObjective
+        expr: max(wiss_api_read_latency_p95_ms) > 400
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Read-endpoint p95 above 400 ms on an instance" }
+
+      - alert: CaptureAvailabilityBelowObjective
+        # NFR-025: 99.9% for capture.
+        expr: min(wiss_capture_availability_ratio) < 0.999
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "Capture-path availability below 99.9% on an instance" }

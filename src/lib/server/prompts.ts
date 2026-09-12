@@ -1,0 +1,806 @@
+import "server-only";
+
+/**
+ * Prompts. §10.1
+ *
+ * Versioned artefacts, not strings scattered through handlers. Every generated
+ * row records the `prompt_version` and the exact model that produced it, so a
+ * regression is attributable and a re-run is reproducible. Bumping a version
+ * here also changes the job idempotency key (§17.3), which is what lets an
+ * improved prompt regenerate naturally without a manual cache flush.
+ *
+ * Rendering is pure — `render()` has no I/O and no clock — so a prompt is
+ * unit-testable against a fixture.
+ *
+ * The schemas live beside the prompts that produce them so the generator and
+ * the validator cannot drift apart. §10.2 — and since the validator now runs
+ * locally too (adapters/llm.ts), a schema here is enforced whether or not the
+ * provider honours it.
+ */
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+export type Vars = Record<string, string | number | null | undefined>;
+
+/** `{{name}}` substitution. An undeclared variable is an error, not an empty string. */
+export function render(template: string, vars: Vars): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
+    if (!(name in vars)) {
+      throw new Error(`Prompt references {{${name}}}, which was not supplied.`);
+    }
+    const value = vars[name];
+    return value === null || value === undefined ? "" : String(value);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Shared fragments
+// ---------------------------------------------------------------------------
+
+/**
+ * The grounding contract. Principle 3: every model output is grounded and
+ * attributable, and the citation field is required rather than optional at
+ * every level — that is what makes grounding enforceable.
+ */
+const GROUNDING = `
+Every statement you produce must be supported by the transcript given to you.
+
+Each utterance in the transcript is prefixed with its id in square brackets and
+then the speaker's name, like [01J8ZQ4X7K3M9P2R5T6V8W0Y1Z] Dana: ... Whenever you
+assert something, cite the ids of the utterances that support it in the
+"citations" array for that item.
+
+Rules, in priority order:
+
+1. Never state anything the transcript does not support. If the participants did
+   not decide something, there is no decision. An empty array is a correct answer.
+2. Cite only ids that appear verbatim in the transcript above. Do not invent,
+   abbreviate, or reformat an id.
+3. Prefer the smallest set of citations that actually supports the claim.
+4. Do not summarise from general knowledge about the subject matter. The reader's
+   entire premise is that they do not remember this meeting; an invented detail is
+   undetectable to them.
+5. Refer to people by the names shown in the transcript.
+`.trim();
+
+/** Style. Hebrew-first, and the register a working document needs. */
+const STYLE = `
+Write in the same language the meeting was conducted in ({{language_name}}).
+
+Be concise and concrete. Prefer the participants' own words for terms of art,
+product names and figures. No preamble, no "in this meeting", no restating the
+title. Do not use marketing register.
+
+Write numbers as digits. Keep Latin product names in Latin script even inside a
+Hebrew sentence — do not transliterate them.
+`.trim();
+
+// ---------------------------------------------------------------------------
+// Schemas. §10.2 — requested from the provider and enforced locally.
+// ---------------------------------------------------------------------------
+const CITATIONS = { type: "array", items: { type: "string" }, minItems: 1 } as const;
+
+const CITED_BLOCK = {
+  type: "object",
+  required: ["text", "citations"],
+  additionalProperties: false,
+  properties: {
+    text: { type: "string", maxLength: 300 },
+    citations: CITATIONS,
+  },
+} as const;
+
+/** A standup's per-person update: the same block, naming whose it is. */
+const PERSON_BLOCK = {
+  type: "object",
+  required: ["person", "text", "citations"],
+  additionalProperties: false,
+  properties: {
+    person: { type: "string", maxLength: 80 },
+    text: { type: "string", maxLength: 300 },
+    citations: CITATIONS,
+  },
+} as const;
+
+export type SummaryLength = "brief" | "standard" | "detailed";
+export const SUMMARY_LENGTHS: readonly SummaryLength[] = ["brief", "standard", "detailed"];
+
+/** The most items any one list may carry at each length. FR-SUM-007 */
+export const LENGTH_CAPS: Record<SummaryLength, number> = { brief: 4, standard: 8, detailed: 12 };
+
+export function isSummaryLength(value: unknown): value is SummaryLength {
+  return typeof value === "string" && (SUMMARY_LENGTHS as readonly string[]).includes(value);
+}
+
+// ---------------------------------------------------------------------------
+// Summary templates. FR-SUM-005 — each with its own section structure.
+// ---------------------------------------------------------------------------
+export interface SectionSpec {
+  key: string;
+  /** "people" items carry a `person` field (a standup's per-person update). */
+  kind: "blocks" | "people";
+  instruction: string;
+}
+
+interface TemplateSpec {
+  version: string;
+  guidance: string;
+  sections: SectionSpec[];
+}
+
+const TEMPLATES: Record<string, TemplateSpec> = {
+  general: {
+    version: "summary/general.v4",
+    guidance: `
+Produce a general summary. The overview answers "what was this meeting for and
+what came of it". Key points are the substantive content. Decisions are only
+things actually settled. Open questions are things explicitly left unresolved.`.trim(),
+    sections: [],
+  },
+
+  sales: {
+    version: "summary/sales.v3",
+    guidance: `
+This is a sales conversation. In the key points, capture: the prospect's stated
+problem in their own words, budget and timeline signals, and who else is
+involved in the decision. Decisions include any commitment either side made. Do
+not score the deal or predict an outcome.`.trim(),
+    sections: [
+      {
+        key: "objections",
+        kind: "blocks",
+        instruction:
+          "Each objection or concern the prospect raised, and how it was answered in the meeting if it was.",
+      },
+      {
+        key: "next_steps",
+        kind: "blocks",
+        instruction:
+          "Concrete next steps either side agreed to, with who and when where that was stated.",
+      },
+    ],
+  },
+
+  interview: {
+    version: "summary/interview.v2",
+    guidance: `
+This is an interview. Capture the candidate's stated experience and the concrete
+examples they gave. Every section is evidence from the transcript, not a verdict:
+do not infer personality traits, do not score, and do not recommend a hiring
+decision — that is the interviewer's job, and an inferred judgement here would
+carry authority it has not earned.`.trim(),
+    sections: [
+      {
+        key: "strengths",
+        kind: "blocks",
+        instruction:
+          "Capabilities the candidate demonstrated with a concrete example or evidence in the conversation.",
+      },
+      {
+        key: "concerns",
+        kind: "blocks",
+        instruction:
+          "Gaps, risks or doubts explicitly surfaced in the conversation, by either side. Not your own assessment.",
+      },
+      {
+        key: "follow_up_questions",
+        kind: "blocks",
+        instruction:
+          "Questions to ask next time: points the conversation raised and left unresolved. Cite where each was raised.",
+      },
+    ],
+  },
+
+  one_to_one: {
+    version: "summary/one_to_one.v2",
+    guidance: `
+This is a one-to-one. Capture what was raised, what was agreed, and blockers
+named. Keep personal or sensitive disclosures out of every list unless they
+carry an action.`.trim(),
+    sections: [
+      {
+        key: "feedback",
+        kind: "blocks",
+        instruction: "Feedback given in either direction, as it was given.",
+      },
+      {
+        key: "commitments",
+        kind: "blocks",
+        instruction: "What each party committed to, with who and by when where that was stated.",
+      },
+    ],
+  },
+
+  standup: {
+    version: "summary/standup.v2",
+    guidance: `
+This is a standup. Keep it short — a standup summary longer than the standup has
+failed. The key points are only what matters beyond one person's update.`.trim(),
+    sections: [
+      {
+        key: "per_person",
+        kind: "people",
+        instruction:
+          "One item per participant who gave an update: what they did and what they will do next. Set person to their name exactly as the transcript shows it.",
+      },
+      {
+        key: "blockers",
+        kind: "blocks",
+        instruction: "Everything named as blocking or slowing someone down, and who it affects.",
+      },
+    ],
+  },
+
+  support: {
+    version: "summary/support.v2",
+    guidance: `
+This is a support call. Keep to what was reported, tried and promised.`.trim(),
+    sections: [
+      {
+        key: "issue",
+        kind: "blocks",
+        instruction:
+          "The reported problem: symptoms, affected product or account, and impact, in the customer's terms.",
+      },
+      {
+        key: "resolution",
+        kind: "blocks",
+        instruction:
+          "What was tried and what resolved it. If nothing did, what remains outstanding.",
+      },
+      {
+        key: "follow_ups",
+        kind: "blocks",
+        instruction: "Promises made about follow-up, escalation or timing.",
+      },
+    ],
+  },
+};
+
+export const SUMMARY_TEMPLATES = Object.keys(TEMPLATES);
+
+export const SUMMARY_PROMPT_VERSIONS: Record<string, string> = Object.fromEntries(
+  Object.entries(TEMPLATES).map(([k, t]) => [k, t.version]),
+);
+
+/**
+ * C19 — one version string for the summary prompt family, bumped whenever any
+ * template, the base prompt, the length guidance or the schema changes. The
+ * pipeline puts it in the automatic run's idempotency key, so deploying a new
+ * prompt lets a transcript be summarised again instead of colliding with the
+ * old run's key.
+ */
+export const SUMMARY_PROMPT_VERSION = "summary.v4";
+
+export function isSummaryTemplate(value: unknown): value is string {
+  return typeof value === "string" && value in TEMPLATES;
+}
+
+export function templateSections(template: string): SectionSpec[] {
+  return (TEMPLATES[template] ?? TEMPLATES.general).sections;
+}
+
+/**
+ * The assistant profile and assistant_override speak in meeting types; the
+ * summariser speaks in templates. Null means "no opinion", so the caller falls
+ * through to the next source.
+ */
+export function templateForMeetingType(meetingType: string | null | undefined): string | null {
+  switch ((meetingType ?? "").toLowerCase()) {
+    case "general":
+      return "general";
+    case "sales":
+    case "negotiation":
+    case "demo":
+      return "sales";
+    case "interview":
+    case "interviewer":
+    case "interviewee":
+      return "interview";
+    case "support":
+    case "customer_support":
+    case "customer_success":
+      return "support";
+    case "standup":
+    case "team":
+      return "standup";
+    case "one_to_one":
+    case "one_on_one":
+    case "1on1":
+    case "management":
+      return "one_to_one";
+    default:
+      return null;
+  }
+}
+
+/** The JSON schema for one template: the four standard parts, plus its sections. */
+export function summarySchema(template: string): { name: string; schema: Record<string, unknown> } {
+  const sections = templateSections(template);
+  const properties: Record<string, unknown> = {
+    overview: {
+      type: "object",
+      required: ["text", "citations"],
+      additionalProperties: false,
+      properties: {
+        text: { type: "string", maxLength: 1200 },
+        citations: CITATIONS,
+      },
+    },
+    key_points: { type: "array", maxItems: 12, items: CITED_BLOCK },
+    decisions: { type: "array", maxItems: 12, items: CITED_BLOCK },
+    open_questions: { type: "array", maxItems: 12, items: CITED_BLOCK },
+  };
+  const required = ["overview", "key_points", "decisions", "open_questions"];
+  if (sections.length) {
+    properties.sections = {
+      type: "object",
+      required: sections.map((s) => s.key),
+      additionalProperties: false,
+      properties: Object.fromEntries(
+        sections.map((s) => [
+          s.key,
+          { type: "array", maxItems: 12, items: s.kind === "people" ? PERSON_BLOCK : CITED_BLOCK },
+        ]),
+      ),
+    };
+    required.push("sections");
+  }
+  return {
+    name: "meeting_summary",
+    schema: { type: "object", required, additionalProperties: false, properties },
+  };
+}
+
+/** The general template's schema. Kept under its old name for existing importers. */
+export const SUMMARY_SCHEMA = summarySchema("general");
+
+const LENGTH_GUIDANCE: Record<SummaryLength, string> = {
+  brief: `
+Length: brief. The overview is one or two sentences. At most ${LENGTH_CAPS.brief} key
+points, and at most ${LENGTH_CAPS.brief} items in every other list — only the most
+consequential.`.trim(),
+  standard: `
+Length: standard. The overview is two or three sentences. At most
+${LENGTH_CAPS.standard} key points.`.trim(),
+  detailed: `
+Length: detailed. The overview is a full paragraph of up to six sentences. Up to
+${LENGTH_CAPS.detailed} key points covering every substantive topic in the order it was
+discussed, including the reasoning behind each decision.`.trim(),
+};
+
+const SUMMARY_BASE = `
+You are summarising a recorded meeting for someone who attended it and needs to
+act on it, not for someone deciding whether to read the transcript.
+
+${GROUNDING}
+
+${STYLE}
+
+{{template_guidance}}
+
+{{length_guidance}}
+
+{{sections_guidance}}
+
+Meeting title: {{title}}
+Duration: {{duration}}
+Participants: {{participants}}
+
+Transcript:
+{{transcript}}
+`.trim();
+
+function sectionsGuidance(sections: SectionSpec[]): string {
+  if (!sections.length) return "";
+  return [
+    `Besides the four standard parts, fill the "sections" object:`,
+    ...sections.map((s) => `- ${s.key}: ${s.instruction}`),
+    `Every item in every section carries citations, like a key point. An empty array`,
+    `is a correct answer when the meeting produced nothing for that section.`,
+  ].join("\n");
+}
+
+export function summaryPrompt(
+  template: string,
+  length: SummaryLength,
+  vars: Vars,
+): { text: string; version: string } {
+  const spec = TEMPLATES[template] ?? TEMPLATES.general;
+  return {
+    text: render(SUMMARY_BASE, {
+      ...vars,
+      template_guidance: spec.guidance,
+      length_guidance: LENGTH_GUIDANCE[length],
+      sections_guidance: sectionsGuidance(spec.sections),
+    }),
+    // The length is part of what produced the row, so it is part of its version.
+    version: `${spec.version}/${length}`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Action-item extraction
+// ---------------------------------------------------------------------------
+export const ACTION_ITEMS_SCHEMA = {
+  name: "action_items",
+  schema: {
+    type: "object",
+    required: ["action_items"],
+    additionalProperties: false,
+    properties: {
+      action_items: {
+        type: "array",
+        maxItems: 25,
+        items: {
+          type: "object",
+          required: ["text", "owner_participant_id", "owner_confidence", "due_date", "source_utterance_id"],
+          additionalProperties: false,
+          properties: {
+            text: { type: "string", maxLength: 300 },
+            // Nullable on purpose. [FR-SUM-011] — a wrongly-attributed task is
+            // the failure that makes users distrust every other action item.
+            owner_participant_id: { type: ["string", "null"] },
+            owner_confidence: { type: ["number", "null"] },
+            due_date: { type: ["string", "null"] },
+            source_utterance_id: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+export const ACTION_ITEMS_VERSION = "extraction/action_items.v5";
+
+const ACTION_ITEMS = `
+Extract the commitments made in this meeting: things a specific person agreed to
+do, or that the group agreed would be done.
+
+${GROUNDING}
+
+${STYLE}
+
+Ownership rules, which matter more than coverage:
+
+- Set owner_participant_id only when the transcript makes the owner unambiguous.
+  If you are not confident, set it to null. A task attributed to the wrong person
+  is far worse than a task with no owner: the first destroys trust in every other
+  item, the second takes two seconds to fix.
+- owner_confidence is your confidence in the attribution, 0 to 1. Set it to null
+  when the owner is null.
+- due_date only when a date or a clear relative deadline was actually stated.
+  Format as YYYY-MM-DD, resolved against the meeting date {{meeting_date}}.
+- source_utterance_id is the single utterance where the commitment was made.
+- Do not extract topics, opinions, or things merely discussed. If nobody
+  committed to anything, return an empty array.
+
+Participants (id — name):
+{{participants}}
+
+Transcript:
+{{transcript}}
+`.trim();
+
+export function actionItemsPrompt(vars: Vars): { text: string; version: string } {
+  return { text: render(ACTION_ITEMS, vars), version: ACTION_ITEMS_VERSION };
+}
+
+// ---------------------------------------------------------------------------
+// Question answering. §11.2, §11.3, FR-SUM-020
+// ---------------------------------------------------------------------------
+
+/** The original answer schema. Kept for any importer; the QA paths below use the two after it. */
+export const ANSWER_SCHEMA = {
+  name: "grounded_answer",
+  schema: {
+    type: "object",
+    required: ["answer", "citations"],
+    additionalProperties: false,
+    properties: {
+      answer: { type: "string", maxLength: 2000 },
+      citations: { type: "array", items: { type: "string" } },
+    },
+  },
+} as const;
+
+/**
+ * Cross-meeting answers carry `found`: the model's own statement that the
+ * excerpts do not hold the answer, which becomes the §11.3 honest failure
+ * rather than a sentence the interface has to recognise.
+ */
+export const CROSS_ANSWER_SCHEMA = {
+  name: "grounded_answer",
+  schema: {
+    type: "object",
+    required: ["found", "answer", "citations"],
+    additionalProperties: false,
+    properties: {
+      found: { type: "boolean" },
+      answer: { type: "string", maxLength: 2000 },
+      citations: { type: "array", items: { type: "string" } },
+    },
+  },
+} as const;
+
+/** One meeting's chat. Longer: a follow-up email draft does not fit in 2,000 characters. */
+export const SESSION_ANSWER_SCHEMA = {
+  name: "session_answer",
+  schema: {
+    type: "object",
+    required: ["found", "answer", "citations"],
+    additionalProperties: false,
+    properties: {
+      found: { type: "boolean" },
+      answer: { type: "string", maxLength: 4000 },
+      citations: { type: "array", items: { type: "string" } },
+    },
+  },
+} as const;
+
+export const SESSION_QA_VERSION = "chat/session_qa.v4";
+export const CROSS_QA_VERSION = "chat/cross_session_qa.v3";
+
+/** FR-SUM-020: derived artefacts, one click each. */
+export type ChatIntent = "answer" | "recap" | "follow_up_email" | "prospect_questions";
+export const CHAT_INTENTS: readonly ChatIntent[] = ["answer", "recap", "follow_up_email", "prospect_questions"];
+
+const TASKS: Record<ChatIntent, string> = {
+  answer: `
+Answer the question directly first, then add detail if it helps. Cite the
+utterance ids supporting each claim.`.trim(),
+  recap: `
+Write a client-ready recap of this meeting that the user can send as it is: one
+opening line, what was discussed, what was agreed, and the next steps with who
+and when where that was stated. Professional and warm, no internal notes, no
+commentary on the participants. Cite the utterances behind each point.`.trim(),
+  follow_up_email: `
+Draft a follow-up email from the user to the other participants: a subject line,
+a greeting, a short thank-you, the points agreed, the next steps with who and when
+where that was stated, and a closing. Do not promise anything that was not agreed
+in the meeting. Cite the utterances behind each point.`.trim(),
+  prospect_questions: `
+List every question the other side (the prospect or customer — not the user)
+asked during the meeting, in the order asked, one per line. After each, note in a
+few words the answer given in the meeting, or that it was not answered. Cite the
+utterance where each question was asked.`.trim(),
+};
+
+const SESSION_OUTPUT_JSON = `
+Return JSON: "found" is false when the material does not contain what was asked;
+"answer" is your reply; "citations" lists the utterance ids (and document labels
+such as K1) that support it.`.trim();
+
+const SESSION_OUTPUT_STREAM = `
+Write the reply as plain text, not JSON. Right after each sentence, put the id of
+every utterance supporting it in square brackets — [01J8ZQ4X7K3M9P2R5T6V8W0Y1Z] —
+and after a sentence drawn from a reference document, its label, like [K1]. If the
+material does not contain what was asked, reply with exactly NOT_FOUND and
+nothing else.`.trim();
+
+const SESSION_QA = `
+You are answering a request about one recorded meeting, for someone who was in it.
+
+${GROUNDING}
+
+${STYLE}
+
+The material:
+- The meeting transcript ({{transcript_scope}}).
+- The meeting's summary, whose bracketed ids point into the transcript.
+- Reference documents from the user's knowledge base, each labelled like [K1].
+  A document is background: it never overrides what was said in the meeting, and
+  a claim from one cites its label.
+
+Honest failure is required. [FR-SUM-022] If the material does not contain what
+was asked, say so plainly and name what was searched — {{scope_description}}. Do
+not answer from your own knowledge of the subject. The user's entire premise is
+that they do not remember; an invented answer is undetectable to them and is the
+single most damaging output this product can produce.
+
+{{task}}
+
+{{output}}
+
+Question or request:
+{{question}}
+
+Summary:
+{{summary}}
+
+Reference documents:
+{{knowledge}}
+
+Transcript:
+{{context}}
+`.trim();
+
+export function sessionQaPrompt(
+  vars: Vars,
+  options: { intent: ChatIntent; stream: boolean },
+): { text: string; version: string } {
+  return {
+    text: render(SESSION_QA, {
+      ...vars,
+      task: TASKS[options.intent],
+      output: options.stream ? SESSION_OUTPUT_STREAM : SESSION_OUTPUT_JSON,
+    }),
+    version:
+      `${SESSION_QA_VERSION}${options.intent === "answer" ? "" : `#${options.intent}`}` +
+      (options.stream ? "+stream" : ""),
+  };
+}
+
+const CROSS_QA = `
+Answer the user's question using only the retrieved meeting excerpts below. The
+excerpts are grouped by meeting; each group starts with the meeting's title and
+date.
+
+${GROUNDING}
+
+${STYLE}
+
+Honest failure is required. [FR-SUM-022] If the excerpts do not contain the
+answer, set found to false and say so plainly, stating what was searched —
+{{scope_description}}. Do not answer from your own knowledge of the subject. The
+user's entire premise is that they do not remember; an invented answer is
+undetectable to them and is the single most damaging output this product can
+produce.
+
+When the excerpts do answer the question, answer it directly first, then add
+detail, naming the meeting each fact comes from. Cite the utterance ids
+supporting each claim.
+
+Question:
+{{question}}
+
+Retrieved excerpts:
+{{context}}
+`.trim();
+
+export function crossQaPrompt(vars: Vars): { text: string; version: string } {
+  return { text: render(CROSS_QA, vars), version: CROSS_QA_VERSION };
+}
+
+/** The earlier single entry point, kept for any importer. */
+export function qaPrompt(vars: Vars, cross: boolean): { text: string; version: string } {
+  if (cross) return crossQaPrompt(vars);
+  return sessionQaPrompt(
+    { transcript_scope: "retrieved excerpts", summary: "", knowledge: "", ...vars },
+    { intent: "answer", stream: false },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Real-time assistant. §12
+// ---------------------------------------------------------------------------
+export const TRIGGER_VERSION = "assistant/trigger_classify.v2";
+export const SUGGEST_VERSION = "assistant/suggest.v6";
+export const RECAP_VERSION = "assistant/recap.v1";
+
+export const SUGGESTION_SCHEMA = {
+  name: "assistant_suggestion",
+  schema: {
+    type: "object",
+    required: ["should_suggest", "trigger", "text", "rationale", "source_document"],
+    additionalProperties: false,
+    properties: {
+      should_suggest: { type: "boolean" },
+      trigger: {
+        type: "string",
+        enum: [
+          "objection", "direct_question", "buying_signal", "pain_point",
+          "stall", "competitor_named", "pricing_raised", "manual",
+        ],
+      },
+      text: { type: "string", maxLength: 240 },
+      rationale: { type: "string", maxLength: 240 },
+      // FR-RTA-022: a suggestion drawn from a reference document names it.
+      source_document: { type: ["string", "null"] },
+    },
+  },
+} as const;
+
+/** "Summarise so far" — an interim recap mid-meeting. FR-RTA-006. */
+export const RECAP_SCHEMA = {
+  name: "interim_recap",
+  schema: {
+    type: "object",
+    required: ["points"],
+    additionalProperties: false,
+    properties: {
+      points: { type: "array", maxItems: 6, items: { type: "string", maxLength: 200 } },
+    },
+  },
+} as const;
+
+const SUGGEST = `
+You are assisting {{user_name}} live, during a meeting in progress. They can see
+your suggestion on screen while they are talking to someone. It must be readable
+at a glance and immediately usable.
+
+Their context:
+- Meeting type: {{meeting_type}}
+- What their business does: {{business_context}}
+- Their objective for this meeting: {{objective}}
+- Preferred style: {{style}}
+
+{{knowledge}}
+
+Rules:
+
+- Suggest only when it would genuinely help. Set should_suggest to false
+  otherwise. Silence is the default; a stream of unhelpful prompts is worse than
+  none, because the user learns to ignore the panel.
+- One idea. Under 25 words. A phrase they can say, not a paragraph about what
+  they might consider saying.
+- Never invent a fact about their product, pricing or customers. If the answer
+  would need a fact you were not given, suggest a question they can ask instead.
+- When a fact comes from one of the reference documents above, set
+  source_document to that document's name exactly as given; otherwise null.
+- Classify what prompted you with the trigger field.
+- In the rationale, say in one sentence what in the conversation prompted this,
+  quoting a few words of it. The user reads it to decide whether to trust you.
+{{force_rule}}
+
+Recent conversation (last {{window_seconds}} seconds):
+{{window}}
+`.trim();
+
+/** Appended when the user pressed "help me now" (FR-RTA-005): silence is not an option. */
+export const FORCE_RULE = `- The user pressed "help me now". Suggest something (should_suggest true,
+  trigger "manual") — the most useful single thing they could say next.`;
+
+export function suggestPrompt(vars: Vars): { text: string; version: string } {
+  return { text: render(SUGGEST, vars), version: SUGGEST_VERSION };
+}
+
+const RECAP = `
+Give {{user_name}} a quick recap of the meeting they are in right now, so far.
+They will glance at it mid-conversation.
+
+- At most six points, each one short sentence.
+- Only what was actually said. No advice, and no judgement of anyone.
+- Include anything decided and anything left open.
+- Write in {{language}}.
+
+Conversation so far:
+{{window}}
+`.trim();
+
+export function recapPrompt(vars: Vars): { text: string; version: string } {
+  return { text: render(RECAP, vars), version: RECAP_VERSION };
+}
+
+/**
+ * Business context drafted from the user's onboarding answers.
+ *
+ * [FR-RTA-014] The benchmark silently writes first-person business context on
+ * the user's behalf and presents it as theirs. Here the output is explicitly a
+ * draft: it is stored with `context_is_draft = true` and excluded from the
+ * assistant until the user confirms it.
+ */
+export const CONTEXT_DRAFT_VERSION = "assistant/context_draft.v1";
+
+const CONTEXT_DRAFT = `
+Draft a two-sentence description of what this person's business does, for use as
+background context by a meeting assistant.
+
+Write it in the third person, as a draft for them to review and edit. Do not
+write it as though they wrote it themselves.
+
+Their answers:
+- Role: {{role}}
+- Company: {{company}}
+- What the company does: {{company_does}}
+- Recurring meeting topics: {{topics}}
+`.trim();
+
+export function contextDraftPrompt(vars: Vars): { text: string; version: string } {
+  return { text: render(CONTEXT_DRAFT, vars), version: CONTEXT_DRAFT_VERSION };
+}
+
+export function languageName(code: string): string {
+  return code === "he" ? "Hebrew" : "English";
+}

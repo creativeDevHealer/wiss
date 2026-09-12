@@ -1,0 +1,418 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { env } from "./env";
+import { problem } from "./problem";
+import { isUlid } from "./crypto";
+
+/**
+ * Media storage. §6
+ *
+ * Design principle 1: captured media is never lost. A meeting cannot be re-run,
+ * so media is made durable *before* anything else touches it and every stage
+ * after capture is re-runnable from what is stored. The prototype this replaces
+ * read the uploaded file and dropped it on the floor; that is the one defect
+ * this module exists to make impossible.
+ *
+ * Raw is kept apart from canonical (§6.2) because transcoding is lossy and the
+ * canonical format is chosen for the current recogniser. When the recogniser
+ * changes — and §23.6 assumes it will — every session must be re-transcribable
+ * from an untouched original. `media-raw` is therefore write-once and is the
+ * only artefact whose loss is unrecoverable.
+ */
+
+export const BUCKETS = {
+  raw: "media-raw",
+  canonical: "media-canonical",
+  playback: "media-playback",
+  kb: "kb",
+  exports: "exports",
+  avatars: "avatars",
+} as const;
+
+export type Bucket = (typeof BUCKETS)[keyof typeof BUCKETS];
+
+/** Signed-URL lifetimes. §6.3 — long enough to start playback, short enough that a leaked link is stale. */
+const TTL: Record<Bucket, number> = {
+  "media-raw": 300,
+  "media-canonical": 900,
+  "media-playback": 900,
+  kb: 3600,
+  exports: 900,
+  avatars: 3600,
+};
+
+/**
+ * `{bucket}/{workspace_id}/{session_id}/{artifact}.{ext}`
+ *
+ * Workspace-first pathing is what makes the deletion cascade of §21.2 tractable:
+ * a workspace's objects can be enumerated, lifecycle-ruled and purged by prefix
+ * rather than by a per-object crawl.
+ */
+export function objectKey(
+  workspaceId: string,
+  sessionId: string,
+  artifact: string,
+  ext: string,
+): string {
+  if (!isUlid(workspaceId) || !isUlid(sessionId)) {
+    // A non-ULID here would mean a caller-controlled path segment, and with it
+    // traversal out of the tenant's prefix.
+    throw problem.validation("Object keys are built from ULIDs only.");
+  }
+  const safeArtifact = artifact.replace(/[^a-z0-9_-]/gi, "");
+  const safeExt = ext.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return `${workspaceId}/${sessionId}/${safeArtifact}.${safeExt}`;
+}
+
+export function workspacePrefix(workspaceId: string): string {
+  if (!isUlid(workspaceId)) throw problem.validation("workspace_id must be a ULID.");
+  return `${workspaceId}/`;
+}
+
+// ---------------------------------------------------------------------------
+// Driver
+// ---------------------------------------------------------------------------
+interface Driver {
+  readonly name: string;
+  put(bucket: Bucket, key: string, body: Buffer, contentType: string): Promise<void>;
+  get(bucket: Bucket, key: string): Promise<Buffer>;
+  remove(bucket: Bucket, keys: string[]): Promise<void>;
+  removePrefix(bucket: Bucket, prefix: string): Promise<number>;
+  signedUrl(bucket: Bucket, key: string, seconds: number): Promise<string>;
+  signedUploadUrl(bucket: Bucket, key: string, seconds: number): Promise<{ url: string; token?: string }>;
+}
+
+let driver: Driver | null = null;
+
+function driverName(): "supabase" | "local" {
+  const explicit = process.env.STORAGE_DRIVER?.trim().toLowerCase();
+  if (explicit === "local" || explicit === "supabase") return explicit;
+  return "supabase";
+}
+
+function getDriver(): Driver {
+  if (driver) return driver;
+  driver = driverName() === "local" ? localDriver() : supabaseDriver();
+  if (driver.name === "local" && env.isProduction) {
+    // Loud, once, at first use. A production deploy writing media to a
+    // container's disk loses it on the next deploy — the exact silent failure
+    // this codebase is built to avoid.
+    console.error(
+      "[storage] STORAGE_DRIVER=local in production. Captured media will be lost " +
+        "when the instance is replaced. Configure Supabase storage.",
+    );
+  }
+  return driver;
+}
+
+// --- Supabase Storage ------------------------------------------------------
+function supabaseDriver(): Driver {
+  const base = () => `${env.supabaseUrl}/storage/v1`;
+  const headers = () => ({
+    authorization: `Bearer ${env.supabaseServiceKey}`,
+    apikey: env.supabaseServiceKey,
+  });
+  const bucketName = (b: Bucket) => `${env.storageBucketPrefix}${b}`;
+
+  async function expectOk(res: Response, what: string): Promise<void> {
+    if (res.ok) return;
+    const body = await res.text().catch(() => "");
+    throw new Error(`storage ${what} failed: ${res.status} ${body.slice(0, 300)}`);
+  }
+
+  return {
+    name: "supabase",
+
+    async put(bucket, key, body, contentType) {
+      const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
+        method: "POST",
+        headers: { ...headers(), "content-type": contentType, "x-upsert": "true" },
+        body: new Uint8Array(body),
+      });
+      await expectOk(res, `put ${bucket}/${key}`);
+    },
+
+    async get(bucket, key) {
+      const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
+        headers: headers(),
+      });
+      await expectOk(res, `get ${bucket}/${key}`);
+      return Buffer.from(await res.arrayBuffer());
+    },
+
+    async remove(bucket, keys) {
+      if (!keys.length) return;
+      const res = await fetch(`${base()}/object/${bucketName(bucket)}`, {
+        method: "DELETE",
+        headers: { ...headers(), "content-type": "application/json" },
+        body: JSON.stringify({ prefixes: keys }),
+      });
+      await expectOk(res, `remove ${bucket}`);
+    },
+
+    async removePrefix(bucket, prefix) {
+      // List then delete. Supabase has no recursive prefix delete, and its list
+      // returns one folder level: a workspace prefix answers with its session
+      // folders (null id), not their objects. Folders are walked depth-first;
+      // the workspace-first path scheme of §6.1 keeps each walk to a page or two
+      // rather than a crawl of the whole bucket. Returns the objects removed.
+      let removed = 0;
+      for (let page = 0; page < 100; page++) {
+        const res = await fetch(`${base()}/object/list/${bucketName(bucket)}`, {
+          method: "POST",
+          headers: { ...headers(), "content-type": "application/json" },
+          body: JSON.stringify({ prefix, limit: 1000, offset: 0 }),
+        });
+        await expectOk(res, `list ${bucket}/${prefix}`);
+        const items = (await res.json()) as { name: string; id?: string | null }[];
+        if (!items.length) break;
+        const files = items.filter((i) => i.id !== null).map((i) => `${prefix}${i.name}`);
+        let fromFolders = 0;
+        for (const folder of items.filter((i) => i.id === null)) {
+          fromFolders += await this.removePrefix(bucket, `${prefix}${folder.name}/`);
+        }
+        if (files.length) await this.remove(bucket, files);
+        removed += files.length + fromFolders;
+        if (items.length < 1000) break;
+        // A full page that yielded nothing would be listed again unchanged.
+        if (!files.length && !fromFolders) break;
+      }
+      return removed;
+    },
+
+    async signedUrl(bucket, key, seconds) {
+      const res = await fetch(`${base()}/object/sign/${bucketName(bucket)}/${key}`, {
+        method: "POST",
+        headers: { ...headers(), "content-type": "application/json" },
+        body: JSON.stringify({ expiresIn: seconds }),
+      });
+      await expectOk(res, `sign ${bucket}/${key}`);
+      const { signedURL } = (await res.json()) as { signedURL: string };
+      return `${env.supabaseUrl}/storage/v1${signedURL}`;
+    },
+
+    async signedUploadUrl(bucket, key, seconds) {
+      // §6.3: browser and file uploads go straight to the store with a signed
+      // PUT, keyed to a session created beforehand. Media never transits the
+      // API service.
+      const res = await fetch(`${base()}/object/upload/sign/${bucketName(bucket)}/${key}`, {
+        method: "POST",
+        headers: { ...headers(), "content-type": "application/json" },
+        body: JSON.stringify({ expiresIn: seconds }),
+      });
+      await expectOk(res, `sign-upload ${bucket}/${key}`);
+      const { url, token } = (await res.json()) as { url: string; token?: string };
+      return { url: `${env.supabaseUrl}/storage/v1${url}`, token };
+    },
+  };
+}
+
+// --- Local filesystem ------------------------------------------------------
+/**
+ * Development only, and only when asked for by name (`STORAGE_DRIVER=local`).
+ * It is never selected by a missing credential — a fallback that engages when
+ * configuration is absent is how a production deploy ends up silently
+ * discarding media.
+ */
+function localDriver(): Driver {
+  const root = path.join(process.cwd(), ".data", "storage");
+  const fileFor = (bucket: Bucket, key: string) => {
+    const full = path.join(root, bucket, key);
+    const bucketRoot = path.join(root, bucket);
+    if (!path.resolve(full).startsWith(path.resolve(bucketRoot) + path.sep)) {
+      throw problem.validation("Object key escapes its bucket.");
+    }
+    return full;
+  };
+
+  return {
+    name: "local",
+
+    async put(bucket, key, body) {
+      const file = fileFor(bucket, key);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, body);
+    },
+
+    async get(bucket, key) {
+      return readFile(fileFor(bucket, key));
+    },
+
+    async remove(bucket, keys) {
+      await Promise.all(keys.map((k) => rm(fileFor(bucket, k), { force: true })));
+    },
+
+    async removePrefix(bucket, prefix) {
+      const dir = path.join(root, bucket, prefix);
+      if (!path.resolve(dir).startsWith(path.resolve(root, bucket) + path.sep)) {
+        throw problem.validation("Object prefix escapes its bucket.");
+      }
+      let files: number;
+      try {
+        files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).length;
+      } catch {
+        return 0; // nothing stored under it
+      }
+      await rm(dir, { recursive: true, force: true });
+      return files;
+    },
+
+    async signedUrl(bucket, key, seconds) {
+      // Signed by the app's own secret and served by /api/v1/media/[...key].
+      const exp = Math.floor(Date.now() / 1000) + seconds;
+      const sig = createHash("sha256")
+        .update(`${bucket}/${key}:${exp}:${env.authSecret}`)
+        .digest("hex")
+        .slice(0, 32);
+      return `${env.appUrl}/api/v1/media/${bucket}/${key}?exp=${exp}&sig=${sig}`;
+    },
+
+    async signedUploadUrl(bucket, key, seconds) {
+      return { url: await this.signedUrl(bucket, key, seconds) };
+    },
+  };
+}
+
+/** Verifies a local-driver signature. Used by the media route. */
+export function verifyLocalSignature(bucket: string, key: string, exp: string, sig: string): boolean {
+  if (Number(exp) * 1000 < Date.now()) return false;
+  const expected = createHash("sha256")
+    .update(`${bucket}/${key}:${exp}:${env.authSecret}`)
+    .digest("hex")
+    .slice(0, 32);
+  return expected === sig;
+}
+
+// ---------------------------------------------------------------------------
+// Public surface
+// ---------------------------------------------------------------------------
+
+export interface StoredObject {
+  bucket: Bucket;
+  key: string;
+  bytes: number;
+  sha256: string;
+}
+
+/**
+ * Writes an object and returns its integrity record.
+ *
+ * The SHA-256 is computed during ingest and stored on the session (§6.4), then
+ * re-verified before any re-transcription: silent object corruption discovered a
+ * year later, when the original meeting is long gone, is otherwise
+ * indistinguishable from a bad recogniser.
+ */
+export async function putObject(
+  bucket: Bucket,
+  key: string,
+  body: Buffer,
+  contentType = "application/octet-stream",
+): Promise<StoredObject> {
+  if (body.length === 0) {
+    // media_empty is a closed-set failure code, not an exception: a zero-length
+    // capture is a normal outcome of a broken meeting, not a bug in the server.
+    throw problem.validation("Refusing to store a zero-length object.", { code: "media_empty" });
+  }
+  await getDriver().put(bucket, key, body, contentType);
+  return {
+    bucket,
+    key,
+    bytes: body.length,
+    sha256: createHash("sha256").update(body).digest("hex"),
+  };
+}
+
+export async function getObject(bucket: Bucket, key: string): Promise<Buffer> {
+  return getDriver().get(bucket, key);
+}
+
+/** Re-reads an object and checks it against the digest taken at ingest. §6.4 */
+export async function getVerified(bucket: Bucket, key: string, expectedSha256: string | null) {
+  const body = await getObject(bucket, key);
+  if (expectedSha256) {
+    const actual = createHash("sha256").update(body).digest("hex");
+    if (actual !== expectedSha256) {
+      throw new Error(
+        `Object ${bucket}/${key} failed integrity check: stored ${expectedSha256}, read ${actual}.`,
+      );
+    }
+  }
+  return body;
+}
+
+export async function removeObjects(bucket: Bucket, keys: string[]): Promise<void> {
+  await getDriver().remove(bucket, keys);
+}
+
+/** Purges every object a workspace owns in one bucket. §21.2 */
+export async function removeWorkspacePrefix(bucket: Bucket, workspaceId: string): Promise<number> {
+  return getDriver().removePrefix(bucket, workspacePrefix(workspaceId));
+}
+
+const ALL_BUCKETS: readonly Bucket[] = Object.values(BUCKETS);
+
+/**
+ * Purges every object under `{workspace_id}/{session_id}/`: the capture and its
+ * chunks, canonical and playback media, the provider transcript, exports and
+ * clips — including objects no row points at any more. §21.2, C16
+ *
+ * Every bucket unless told otherwise. The NFR-047 media sweep passes only the
+ * media buckets, because it deletes the recording and keeps the notes. Returns
+ * the number of objects removed.
+ */
+export async function removeSessionPrefix(
+  workspaceId: string,
+  sessionId: string,
+  buckets: readonly Bucket[] = ALL_BUCKETS,
+): Promise<number> {
+  if (!isUlid(workspaceId) || !isUlid(sessionId)) {
+    throw problem.validation("Session prefixes are built from ULIDs only.");
+  }
+  const prefix = `${workspaceId}/${sessionId}/`;
+  let removed = 0;
+  for (const bucket of buckets) removed += await getDriver().removePrefix(bucket, prefix);
+  return removed;
+}
+
+/**
+ * Mints a read URL. §6.3 — never stored, never returned in list endpoints,
+ * issued only when a specific object is requested and only after the
+ * RLS-scoped read that authorises it has already succeeded.
+ */
+export async function signRead(bucket: Bucket, key: string, seconds?: number): Promise<string> {
+  return getDriver().signedUrl(bucket, key, seconds ?? TTL[bucket] ?? env.signedUrlTtlSeconds);
+}
+
+export async function signUpload(bucket: Bucket, key: string, seconds = 900) {
+  return getDriver().signedUploadUrl(bucket, key, seconds);
+}
+
+export function storageDriverName(): string {
+  return getDriver().name;
+}
+
+/** Creates the buckets if they are absent. Idempotent; called by `npm run setup`. */
+export async function ensureBuckets(): Promise<string[]> {
+  if (driverName() === "local") return ["local driver: directories are created on write"];
+  const created: string[] = [];
+  for (const bucket of Object.values(BUCKETS)) {
+    const name = `${env.storageBucketPrefix}${bucket}`;
+    const res = await fetch(`${env.supabaseUrl}/storage/v1/bucket`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.supabaseServiceKey}`,
+        apikey: env.supabaseServiceKey,
+        "content-type": "application/json",
+      },
+      // Every bucket is private. §6.1 — nothing is public-read; access is a
+      // signed URL minted after an authorised read.
+      body: JSON.stringify({ name, id: name, public: false }),
+    });
+    if (res.ok) created.push(`created ${name}`);
+    else if (res.status === 409) created.push(`exists ${name}`);
+    else created.push(`FAILED ${name}: ${res.status} ${(await res.text()).slice(0, 120)}`);
+  }
+  return created;
+}

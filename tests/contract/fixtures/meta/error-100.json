@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "(#100) Invalid parameter",
+    "type": "OAuthException",
+    "code": 100,
+    "error_data": { "messaging_product": "whatsapp", "details": "Parameter value is not valid" },
+    "fbtrace_id": "A7bC9dE1fG3hI5jK7lM9nO1"
+  }
+}

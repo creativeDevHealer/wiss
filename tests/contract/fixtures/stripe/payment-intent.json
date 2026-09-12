@@ -1,0 +1,21 @@
+{
+  "id": "pi_3Q2w3E4r5T6y7U8i0Recharge",
+  "object": "payment_intent",
+  "amount": 4500,
+  "amount_capturable": 0,
+  "amount_received": 4500,
+  "capture_method": "automatic",
+  "client_secret": "pi_3Q2w3E4r5T6y7U8i0Recharge_secret_fake",
+  "confirmation_method": "automatic",
+  "created": 1757660700,
+  "currency": "ils",
+  "customer": "cus_Qa1b2C3d4E5f6G",
+  "description": "10 שעות תמלול נוספות",
+  "latest_charge": "ch_3Q2w3E4r5T6y7U8i0Charge",
+  "livemode": false,
+  "metadata": { "workspace_id": "01J9ZK3M4N5P6Q7R8S9T0V1W2X", "kind": "auto_recharge" },
+  "payment_method": "pm_1Q2w3E4r5T6y7U8iVisa",
+  "payment_method_types": ["card"],
+  "setup_future_usage": null,
+  "status": "succeeded"
+}

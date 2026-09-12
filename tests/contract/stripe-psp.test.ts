@@ -1,0 +1,437 @@
+/**
+ * Contract: the Stripe REST API as psp() in adapters/psp.ts calls it through
+ * lib/server/stripe.ts (PSP_PROVIDER=stripe, STRIPE_API_VERSION=2024-06-20),
+ * plus the pure webhook signature check and event normalisation.
+ *
+ * Pins form-encoded requests to /v1/checkout/sessions, /v1/subscriptions,
+ * /v1/payment_intents, /v1/refunds and /v1/customers (bearer key, a pinned
+ * Stripe-Version, Idempotency-Key on every mutating call); the mapping of
+ * checkout.session, subscription (both the 2024 shape and the newer one with
+ * the period end on items), payment_intent, refund and an expanded default
+ * payment method onto the PaymentProvider types; PspError for 401/402/404/429/
+ * 5xx and transport failures, with our sentence rather than Stripe's message;
+ * and Stripe's `t=…,v1=…` webhook signature scheme.
+ *
+ * Fixtures follow Stripe's documented objects (checkout.session, subscription,
+ * payment_intent, refund, customer, event) and its error envelope
+ * {error:{type, code, decline_code, message, doc_url}}.
+ */
+// Configuration before the modules read it — must stay the first import.
+import "./env/stripe-psp";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { psp, verifyStripeSignature } from "../../src/lib/server/adapters/psp";
+import { PspError } from "../../src/lib/server/stripe";
+import { fixture, formBody, rejection, withFetch } from "./harness";
+
+const API = "https://api.stripe.com/v1";
+const WS = "01J9ZK3M4N5P6Q7R8S9T0V1W2X";
+const SUB = "sub_1Q2w3E4r5T6y7U8i";
+const CUS = "cus_Qa1b2C3d4E5f6G";
+
+const CHECKOUT_INPUT = {
+  priceId: "price_1PqRsTuVwXyZpro",
+  customerId: null,
+  customerEmail: "dana@example.com",
+  trialEnd: 1758264000,
+  successUrl: "https://app.wiss.test/billing?session_id={CHECKOUT_SESSION_ID}",
+  cancelUrl: "https://app.wiss.test/billing?cancelled=1",
+  clientReferenceId: WS,
+  metadata: { workspace_id: WS, plan_code: "pro" },
+  submitMessage: "תחויבו ב-₪149 ב-19 בספטמבר 2026, בסוף תקופת הניסיון.",
+  idempotencyKey: `checkout:${WS}:pro:monthly`,
+};
+
+function sign(payload: string, secret: string, timestamp: number): string {
+  return createHmac("sha256", secret).update(`${timestamp}.${payload}`).digest("hex");
+}
+
+// ---------------------------------------------------------------------------
+// requests and mapping
+// ---------------------------------------------------------------------------
+
+test("createSubscriptionCheckout posts a card-gated trial checkout, form-encoded, with key, version and idempotency", async () => {
+  const provider = psp();
+  assert.equal(provider.name, "stripe");
+  assert.equal(provider.configured, true);
+  await withFetch([{ method: "POST", url: `${API}/checkout/sessions`, response: { json: fixture("stripe", "checkout-session") } }], async (mock) => {
+    const result = await provider.createSubscriptionCheckout(CHECKOUT_INPUT);
+    assert.deepEqual(result, {
+      id: "cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ",
+      url: "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ#fidkdWxOYHwnPyd1blpxYHZxWjA0",
+    });
+
+    assert.equal(mock.calls.length, 1);
+    const [call] = mock.calls;
+    assert.equal(call.method, "POST");
+    assert.equal(call.url, `${API}/checkout/sessions`);
+    assert.equal(call.headers.authorization, "Bearer test-key");
+    assert.equal(call.headers["stripe-version"], "2024-06-20");
+    assert.equal(call.headers["content-type"], "application/x-www-form-urlencoded");
+    assert.equal(call.headers["idempotency-key"], CHECKOUT_INPUT.idempotencyKey);
+    assert.ok(call.signal, "the request is bounded by an abort signal");
+    assert.deepEqual(Object.fromEntries(formBody(call)), {
+      mode: "subscription",
+      "line_items[0][price]": "price_1PqRsTuVwXyZpro",
+      "line_items[0][quantity]": "1",
+      success_url: CHECKOUT_INPUT.successUrl,
+      cancel_url: CHECKOUT_INPUT.cancelUrl,
+      client_reference_id: WS,
+      payment_method_collection: "always",
+      "metadata[workspace_id]": WS,
+      "metadata[plan_code]": "pro",
+      "subscription_data[metadata][workspace_id]": WS,
+      "subscription_data[metadata][plan_code]": "pro",
+      customer_email: "dana@example.com",
+      "subscription_data[trial_end]": "1758264000",
+      "subscription_data[trial_settings][end_behavior][missing_payment_method]": "cancel",
+      "custom_text[submit][message]": CHECKOUT_INPUT.submitMessage,
+    });
+  });
+});
+
+test("createPaymentCheckout prices inline in lower-case currency and keeps the card for off-session use", async () => {
+  await withFetch([{ method: "POST", url: `${API}/checkout/sessions`, response: { json: fixture("stripe", "checkout-session") } }], async (mock) => {
+    await psp().createPaymentCheckout({
+      unitAmountAgorot: 4500,
+      quantity: 2,
+      currency: "ILS",
+      productName: "10 שעות תמלול",
+      description: "חבילת שעות נוספות",
+      customerId: CUS,
+      customerEmail: "dana@example.com",
+      saveCard: true,
+      successUrl: "https://app.wiss.test/billing?topup=ok",
+      cancelUrl: "https://app.wiss.test/billing",
+      clientReferenceId: WS,
+      metadata: { workspace_id: WS, kind: "topup" },
+      submitMessage: null,
+      idempotencyKey: `topup:${WS}:1`,
+    });
+    const form = formBody(mock.calls[0]);
+    assert.equal(form.get("mode"), "payment");
+    assert.equal(form.get("line_items[0][price_data][currency]"), "ils");
+    assert.equal(form.get("line_items[0][price_data][unit_amount]"), "4500");
+    assert.equal(form.get("line_items[0][quantity]"), "2");
+    assert.equal(form.get("customer"), CUS);
+    assert.equal(form.get("customer_email"), null, "an existing customer is not re-identified by email");
+    assert.equal(form.get("payment_intent_data[setup_future_usage]"), "off_session");
+    assert.equal(form.get("payment_intent_data[metadata][workspace_id]"), WS);
+    assert.equal(form.get("custom_text[submit][message]"), null);
+    assert.equal(mock.calls[0].headers["idempotency-key"], `topup:${WS}:1`);
+  });
+});
+
+test("getSubscription GETs the subscription and maps the 2024-06-20 shape", async () => {
+  await withFetch([{ method: "GET", url: `${API}/subscriptions/${SUB}`, response: { json: fixture("stripe", "subscription") } }], async (mock) => {
+    assert.deepEqual(await psp().getSubscription(SUB), {
+      id: SUB,
+      customerId: CUS,
+      status: "trialing",
+      currentPeriodEnd: 1758264000,
+      cancelAtPeriodEnd: false,
+      trialEnd: 1758264000,
+      metadata: { workspace_id: WS, plan_code: "pro" },
+      items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_1PqRsTuVwXyZpro", quantity: 3 }],
+    });
+    const [call] = mock.calls;
+    assert.equal(call.method, "GET");
+    assert.equal(call.body, null);
+    assert.equal(call.headers["content-type"], undefined);
+    assert.equal(call.headers["idempotency-key"], undefined);
+    assert.equal(call.headers["stripe-version"], "2024-06-20");
+  });
+});
+
+test("getSubscription maps Stripe's 404 resource_missing to null", async () => {
+  await withFetch([{ method: "GET", url: `${API}/subscriptions/sub_missing`, response: { status: 404, json: fixture("stripe", "error-404") } }], async () => {
+    assert.equal(await psp().getSubscription("sub_missing"), null);
+  });
+});
+
+test("updateSubscription and cancelSubscriptionNow carry their idempotency keys", async () => {
+  const canceled = { ...fixture<Record<string, unknown>>("stripe", "subscription"), status: "canceled", canceled_at: 1757661000, ended_at: 1757661000 };
+  await withFetch(
+    [
+      { method: "POST", url: `${API}/subscriptions/${SUB}`, response: { json: fixture("stripe", "subscription") } },
+      { method: "DELETE", url: `${API}/subscriptions/${SUB}`, response: { json: canceled } },
+    ],
+    async (mock) => {
+      await psp().updateSubscription(
+        SUB,
+        {
+          cancelAtPeriodEnd: false,
+          items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_business", quantity: 5 }],
+          metadata: { plan_code: "business" },
+          proration: "always_invoice",
+        },
+        `plan-change:${WS}:business`,
+      );
+      assert.deepEqual(Object.fromEntries(formBody(mock.calls[0])), {
+        cancel_at_period_end: "false",
+        "items[0][id]": "si_Qa1b2C3d4E5f6G",
+        "items[0][price]": "price_business",
+        "items[0][quantity]": "5",
+        "metadata[plan_code]": "business",
+        proration_behavior: "always_invoice",
+      });
+      assert.equal(mock.calls[0].headers["idempotency-key"], `plan-change:${WS}:business`);
+
+      const result = await psp().cancelSubscriptionNow(SUB, `cancel:${WS}`);
+      assert.equal(result.status, "canceled");
+      const cancel = mock.calls[1];
+      assert.equal(cancel.method, "DELETE");
+      assert.equal(cancel.body, null);
+      assert.equal(cancel.headers["idempotency-key"], `cancel:${WS}`);
+    },
+  );
+});
+
+test("chargeOffSession confirms an off-session payment intent; refund refunds against it", async () => {
+  await withFetch(
+    [
+      { method: "POST", url: `${API}/payment_intents`, response: { json: fixture("stripe", "payment-intent") } },
+      { method: "POST", url: `${API}/refunds`, response: { json: fixture("stripe", "refund") } },
+    ],
+    async (mock) => {
+      const charge = await psp().chargeOffSession({
+        customerId: CUS,
+        paymentMethodId: "pm_1Q2w3E4r5T6y7U8iVisa",
+        amountAgorot: 4500,
+        currency: "ILS",
+        description: "10 שעות תמלול נוספות",
+        metadata: { workspace_id: WS, kind: "auto_recharge" },
+        idempotencyKey: `recharge:${WS}:2026-09`,
+      });
+      assert.deepEqual(charge, { paymentRef: "pi_3Q2w3E4r5T6y7U8i0Recharge", status: "succeeded" });
+      assert.deepEqual(Object.fromEntries(formBody(mock.calls[0])), {
+        amount: "4500",
+        currency: "ils",
+        customer: CUS,
+        payment_method: "pm_1Q2w3E4r5T6y7U8iVisa",
+        off_session: "true",
+        confirm: "true",
+        description: "10 שעות תמלול נוספות",
+        "metadata[workspace_id]": WS,
+        "metadata[kind]": "auto_recharge",
+      });
+      assert.equal(mock.calls[0].headers["idempotency-key"], `recharge:${WS}:2026-09`);
+
+      const refund = await psp().refund({
+        paymentRef: charge.paymentRef,
+        amountAgorot: 1500,
+        metadata: { workspace_id: WS, reason: "cancellation" },
+        idempotencyKey: `refund:${WS}:1`,
+      });
+      assert.deepEqual(refund, { id: "re_3Q2w3E4r5T6y7U8i0Refund", amountAgorot: 1500, status: "succeeded" });
+      const form = formBody(mock.calls[1]);
+      assert.equal(form.get("payment_intent"), "pi_3Q2w3E4r5T6y7U8i0Recharge");
+      assert.equal(form.get("amount"), "1500");
+      assert.equal(form.get("reason"), "requested_by_customer");
+      assert.equal(mock.calls[1].headers["idempotency-key"], `refund:${WS}:1`);
+    },
+  );
+});
+
+test("defaultPaymentMethod expands the customer's default card and maps it", async () => {
+  await withFetch([{ method: "GET", url: `${API}/customers/${CUS}?`, response: { json: fixture("stripe", "customer-expanded") } }], async (mock) => {
+    assert.deepEqual(await psp().defaultPaymentMethod(CUS), {
+      id: "pm_1Q2w3E4r5T6y7U8iVisa",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 12,
+      expYear: 2029,
+    });
+    assert.equal(mock.calls.length, 1, "no fallback listing when the default is expanded");
+    assert.equal(new URL(mock.calls[0].url).searchParams.get("expand[]"), "invoice_settings.default_payment_method");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// failures
+// ---------------------------------------------------------------------------
+
+test("429 is a transient PspError whose message is ours, not Stripe's", async () => {
+  await withFetch(
+    [
+      {
+        method: "POST",
+        url: `${API}/checkout/sessions`,
+        response: { status: 429, headers: { "stripe-should-retry": "true", "request-id": "req_RateLimit0001" }, json: fixture("stripe", "error-429") },
+      },
+    ],
+    async (mock) => {
+      const err = await rejection(psp().createSubscriptionCheckout(CHECKOUT_INPUT));
+      assert.ok(err instanceof PspError);
+      assert.equal(err.httpStatus, 429);
+      assert.equal(err.pspType, "invalid_request_error");
+      assert.equal(err.pspCode, "rate_limit");
+      assert.equal(err.isTransient, true);
+      assert.equal(err.isCardError, false);
+      assert.equal(err.code, "conflict");
+      assert.equal(err.meta.code, "psp_refused");
+      assert.equal(err.message, "The payment provider refused the request.");
+      assert.equal(mock.calls.length, 1);
+    },
+  );
+});
+
+test("401 and 403 are a non-transient PspError that does not carry Stripe's message", async () => {
+  for (const status of [401, 403]) {
+    await withFetch([{ method: "POST", url: `${API}/checkout/sessions`, response: { status, json: fixture("stripe", "error-401") } }], async () => {
+      const err = await rejection(psp().createSubscriptionCheckout(CHECKOUT_INPUT));
+      assert.ok(err instanceof PspError, `status ${status}`);
+      assert.equal(err.httpStatus, status);
+      assert.equal(err.isTransient, false);
+      assert.equal(err.meta.code, "psp_refused");
+      assert.equal(err.message, "The payment provider refused the request.");
+    });
+  }
+});
+
+test("a 402 card_error is a card decline with its decline code", async () => {
+  await withFetch([{ method: "POST", url: `${API}/payment_intents`, response: { status: 402, json: fixture("stripe", "error-402-card") } }], async () => {
+    const err = await rejection(
+      psp().chargeOffSession({
+        customerId: CUS,
+        paymentMethodId: "pm_1Q2w3E4r5T6y7U8iVisa",
+        amountAgorot: 4500,
+        currency: "ils",
+        description: "auto-recharge",
+        metadata: {},
+        idempotencyKey: `recharge:${WS}:2026-09`,
+      }),
+    );
+    assert.ok(err instanceof PspError);
+    assert.equal(err.isCardError, true);
+    assert.equal(err.isTransient, false);
+    assert.equal(err.pspCode, "card_declined");
+    assert.equal(err.declineCode, "insufficient_funds");
+    assert.equal(err.meta.code, "card_declined");
+    assert.equal(err.message, "The card was declined by the payment provider.");
+  });
+});
+
+test("a transport timeout is a transient psp_unreachable PspError, not a hang", { timeout: 5_000 }, async () => {
+  await withFetch([{ method: "POST", url: `${API}/checkout/sessions`, response: { delayMs: 25, timeout: "TimeoutError" } }], async () => {
+    const err = await rejection(psp().createSubscriptionCheckout(CHECKOUT_INPUT));
+    assert.ok(err instanceof PspError);
+    assert.equal(err.httpStatus, 0);
+    assert.equal(err.pspType, "api_connection_error");
+    assert.equal(err.isTransient, true);
+    assert.equal(err.meta.code, "psp_unreachable");
+    assert.equal(err.message, "The payment provider could not be reached.");
+  });
+});
+
+test("a 5xx with a non-JSON body is still a transient PspError", async () => {
+  await withFetch(
+    [{ method: "POST", url: `${API}/checkout/sessions`, response: { status: 502, text: "<html><body>502 Bad Gateway</body></html>" } }],
+    async () => {
+      const err = await rejection(psp().createSubscriptionCheckout(CHECKOUT_INPUT));
+      assert.ok(err instanceof PspError);
+      assert.equal(err.httpStatus, 502);
+      assert.equal(err.pspType, null);
+      assert.equal(err.isTransient, true);
+    },
+  );
+});
+
+test("a 200 whose body is not a Stripe object is a transient psp_unreachable PspError, never an empty checkout", async () => {
+  for (const text of ["<html>maintenance</html>", ""]) {
+    await withFetch([{ method: "POST", url: `${API}/checkout/sessions`, response: { text } }], async () => {
+      const err = await rejection(psp().createSubscriptionCheckout(CHECKOUT_INPUT));
+      assert.ok(err instanceof PspError);
+      assert.equal(err.httpStatus, 0);
+      assert.equal(err.isTransient, true);
+      assert.equal(err.meta.code, "psp_unreachable");
+    });
+  }
+});
+
+test("a network failure and an abort are transient psp_unreachable PspErrors too", async () => {
+  for (const response of [{ networkError: true as const }, { timeout: "AbortError" as const }]) {
+    await withFetch([{ method: "GET", url: `${API}/subscriptions/${SUB}`, response }], async () => {
+      const err = await rejection(psp().getSubscription(SUB));
+      assert.ok(err instanceof PspError);
+      assert.equal(err.isTransient, true);
+      assert.equal(err.meta.code, "psp_unreachable");
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// webhooks
+// ---------------------------------------------------------------------------
+
+test("verifyStripeSignature accepts Stripe's t=…,v1=… HMAC-SHA256 over `${t}.${body}`, including during rotation", () => {
+  const secret = "whsec_test-key";
+  const payload = JSON.stringify(fixture("stripe", "event-checkout-completed"));
+  const t = Math.floor(Date.now() / 1000);
+  const sig = sign(payload, secret, t);
+
+  assert.equal(verifyStripeSignature(payload, `t=${t},v1=${sig}`, secret), true);
+  assert.equal(verifyStripeSignature(payload, `t=${t},v1=${"0".repeat(64)},v1=${sig}`, secret), true, "any v1 may match");
+  assert.equal(verifyStripeSignature(payload, `t=${t},v0=${sig}`, secret), false, "only the v1 scheme counts");
+  assert.equal(verifyStripeSignature(payload.replace("4500", "45000"), `t=${t},v1=${sig}`, secret), false, "tampered body");
+  assert.equal(verifyStripeSignature(payload, `t=${t},v1=${sign(payload, "whsec_other", t)}`, secret), false, "wrong secret");
+  assert.equal(verifyStripeSignature(payload, `v1=${sig}`, secret), false, "no timestamp");
+  assert.equal(verifyStripeSignature(payload, "", secret), false, "no header");
+});
+
+test("verifyStripeSignature refuses a timestamp outside the five-minute replay window", () => {
+  const secret = "whsec_test-key";
+  const payload = JSON.stringify(fixture("stripe", "event-checkout-completed"));
+  const now = Math.floor(Date.now() / 1000);
+  for (const [t, ok] of [[now - 290, true], [now - 310, false], [now + 310, false]] as const) {
+    assert.equal(verifyStripeSignature(payload, `t=${t},v1=${sign(payload, secret, t)}`, secret), ok, `offset ${t - now}s`);
+  }
+});
+
+test("verifyWebhook reads the stripe-signature header with STRIPE_WEBHOOK_SECRET; parseWebhook reads the envelope", () => {
+  const raw = JSON.stringify(fixture("stripe", "event-checkout-completed"));
+  const t = Math.floor(Date.now() / 1000);
+  const provider = psp();
+  assert.equal(provider.verifyWebhook(raw, new Headers({ "stripe-signature": `t=${t},v1=${sign(raw, "whsec_test-key", t)}` })), true);
+  assert.equal(provider.verifyWebhook(raw, new Headers()), false);
+  assert.deepEqual(provider.parseWebhook(raw), { id: "evt_1Q2w3E4r5T6y7U8iCheckout", type: "checkout.session.completed", created: 1757660650 });
+  assert.equal(provider.parseWebhook("not json"), null);
+});
+
+test("normalizeEvent maps checkout.session.completed onto checkout.completed", () => {
+  const event = fixture("stripe", "event-checkout-completed");
+  assert.deepEqual(psp().normalizeEvent("checkout.session.completed", event), {
+    type: "checkout.completed",
+    mode: "payment",
+    checkoutId: "cs_test_b2C3d4E5f6G7h8I9j0K1lMnOpQrStUvWxYzA",
+    customerId: CUS,
+    subscriptionId: null,
+    paymentRef: "pi_3Q2w3E4r5T6y7U8i0Topup",
+    amountTotal: 4500,
+    currency: "ils",
+    clientReferenceId: WS,
+    metadata: { workspace_id: WS, kind: "topup", hours: "10" },
+  });
+});
+
+test("normalizeEvent reads the newer subscription shape: period end on items, cancel_at, expanded customer", () => {
+  const event = fixture("stripe", "event-subscription-updated");
+  assert.deepEqual(psp().normalizeEvent("customer.subscription.updated", event), {
+    type: "subscription.changed",
+    subscription: {
+      id: SUB,
+      customerId: CUS,
+      status: "active",
+      currentPeriodEnd: 1760942400,
+      cancelAtPeriodEnd: true,
+      trialEnd: null,
+      metadata: { workspace_id: WS, plan_code: "pro" },
+      items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_1PqRsTuVwXyZpro", quantity: 3 }],
+    },
+  });
+  assert.deepEqual(psp().normalizeEvent("radar.early_fraud_warning.created", event), {
+    type: "ignored",
+    providerType: "radar.early_fraud_warning.created",
+  });
+});

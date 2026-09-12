@@ -1,0 +1,38 @@
+"use client";
+
+import { ConnectZoomModal, ConnectCalendarModal } from "./connect";
+import { ConnectWhatsAppModal, SummaryPrefsModal } from "./delivery";
+import { AccountSettingsModal } from "./account";
+import { JoinByLinkModal } from "./join";
+import { PaywallModal } from "./paywall";
+
+/**
+ * The app's modals, one module per area (connect, delivery, account, join,
+ * paywall), re-exported here so existing imports of "@/components/modals" keep
+ * working. Shared pieces (Footer, ScopeNote) live in ./shared.
+ */
+export {
+  ConnectZoomModal,
+  ConnectCalendarModal,
+  ConnectWhatsAppModal,
+  SummaryPrefsModal,
+  AccountSettingsModal,
+  JoinByLinkModal,
+  PaywallModal,
+};
+
+export type ModalKey = "zoom" | "gcal" | "whatsapp" | "account" | "summary" | "join" | "pricing" | null;
+
+export function ModalHost({ modal, onClose }: { modal: ModalKey; onClose: () => void }) {
+  return (
+    <>
+      <ConnectZoomModal open={modal === "zoom"} onClose={onClose} />
+      <ConnectCalendarModal open={modal === "gcal"} onClose={onClose} />
+      <ConnectWhatsAppModal open={modal === "whatsapp"} onClose={onClose} />
+      <AccountSettingsModal open={modal === "account"} onClose={onClose} />
+      <SummaryPrefsModal open={modal === "summary"} onClose={onClose} />
+      <JoinByLinkModal open={modal === "join"} onClose={onClose} />
+      <PaywallModal open={modal === "pricing"} onClose={onClose} />
+    </>
+  );
+}

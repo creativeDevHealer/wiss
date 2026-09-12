@@ -1,0 +1,31 @@
+{
+  "id": "evt_1Q2w3E4r5T6y7U8iCheckout",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1757660650,
+  "type": "checkout.session.completed",
+  "livemode": false,
+  "pending_webhooks": 1,
+  "request": { "id": null, "idempotency_key": null },
+  "data": {
+    "object": {
+      "id": "cs_test_b2C3d4E5f6G7h8I9j0K1lMnOpQrStUvWxYzA",
+      "object": "checkout.session",
+      "amount_subtotal": 4500,
+      "amount_total": 4500,
+      "client_reference_id": "01J9ZK3M4N5P6Q7R8S9T0V1W2X",
+      "created": 1757660600,
+      "currency": "ils",
+      "customer": "cus_Qa1b2C3d4E5f6G",
+      "customer_details": { "email": "dana@example.com", "name": "דנה כהן" },
+      "livemode": false,
+      "metadata": { "workspace_id": "01J9ZK3M4N5P6Q7R8S9T0V1W2X", "kind": "topup", "hours": "10" },
+      "mode": "payment",
+      "payment_intent": "pi_3Q2w3E4r5T6y7U8i0Topup",
+      "payment_status": "paid",
+      "status": "complete",
+      "subscription": null,
+      "url": null
+    }
+  }
+}

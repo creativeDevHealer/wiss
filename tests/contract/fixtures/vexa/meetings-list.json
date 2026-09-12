@@ -1,0 +1,56 @@
+{
+  "meetings": [
+    {
+      "id": 4102,
+      "user_id": 17,
+      "platform": "google_meet",
+      "native_meeting_id": "abc-defg-hij",
+      "constructed_meeting_url": "https://meet.google.com/abc-defg-hij",
+      "status": "completed",
+      "start_time": "2026-09-05T08:01:00.000000",
+      "end_time": "2026-09-05T08:55:00.000000",
+      "data": {},
+      "created_at": "2026-09-05T08:00:00.000000",
+      "updated_at": "2026-09-05T08:55:10.000000"
+    },
+    {
+      "id": 4150,
+      "user_id": 17,
+      "platform": "google_meet",
+      "native_meeting_id": "abc-defg-hij",
+      "constructed_meeting_url": "https://meet.google.com/abc-defg-hij",
+      "status": "awaiting_admission",
+      "start_time": null,
+      "end_time": null,
+      "data": {},
+      "created_at": "2026-09-12T07:58:00.000000",
+      "updated_at": "2026-09-12T07:58:30.000000"
+    },
+    {
+      "id": 4199,
+      "user_id": 17,
+      "platform": "google_meet",
+      "native_meeting_id": "abc-defg-hij",
+      "constructed_meeting_url": "https://meet.google.com/abc-defg-hij",
+      "status": "active",
+      "start_time": "2026-09-12T07:59:40.000000",
+      "end_time": null,
+      "data": {},
+      "created_at": "2026-09-12T07:59:00.000000",
+      "updated_at": "2026-09-12T07:59:40.000000"
+    },
+    {
+      "id": 4300,
+      "user_id": 17,
+      "platform": "google_meet",
+      "native_meeting_id": "xyz-abcd-efg",
+      "constructed_meeting_url": "https://meet.google.com/xyz-abcd-efg",
+      "status": "active",
+      "start_time": "2026-09-12T08:00:10.000000",
+      "end_time": null,
+      "data": {},
+      "created_at": "2026-09-12T08:00:00.000000",
+      "updated_at": "2026-09-12T08:00:10.000000"
+    }
+  ]
+}

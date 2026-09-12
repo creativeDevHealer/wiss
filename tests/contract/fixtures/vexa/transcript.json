@@ -1,0 +1,70 @@
+{
+  "id": 4211,
+  "platform": "google_meet",
+  "native_meeting_id": "abc-defg-hij",
+  "constructed_meeting_url": "https://meet.google.com/abc-defg-hij",
+  "status": "completed",
+  "start_time": "2026-09-12T08:01:12.000000",
+  "end_time": "2026-09-12T08:47:55.000000",
+  "segments": [
+    {
+      "start": 4.0,
+      "end": 7.8,
+      "text": "המספרים של הרבעון נראים טוב",
+      "language": "he",
+      "speaker": "יוסי לוי",
+      "segment_id": "seg-0002",
+      "confidence": 0.88,
+      "absolute_start_time": "2026-09-12T08:01:16.000000",
+      "absolute_end_time": "2026-09-12T08:01:19.800000",
+      "completed": true
+    },
+    {
+      "start": 0.0,
+      "end": 3.8,
+      "text": "תודה שהצטרפתם, נתחיל בסקי",
+      "language": "he",
+      "speaker": "דנה כהן",
+      "segment_id": "seg-0001",
+      "confidence": 0.61,
+      "absolute_start_time": "2026-09-12T08:01:12.000000",
+      "absolute_end_time": "2026-09-12T08:01:15.800000",
+      "completed": false
+    },
+    {
+      "start": 0.0,
+      "end": 3.8,
+      "text": "תודה שהצטרפתם, נתחיל בסקירה",
+      "language": "he",
+      "speaker": "דנה כהן",
+      "segment_id": "seg-0001",
+      "confidence": 0.93,
+      "absolute_start_time": "2026-09-12T08:01:12.000000",
+      "absolute_end_time": "2026-09-12T08:01:15.800000",
+      "completed": true
+    },
+    {
+      "start": 8.0,
+      "end": 11.8,
+      "text": "אשלח סיכום אחרי הפגישה",
+      "language": "he",
+      "speaker": "",
+      "segment_id": "seg-0003",
+      "confidence": 1.4,
+      "absolute_start_time": "2026-09-12T08:01:20.000000",
+      "absolute_end_time": "2026-09-12T08:01:23.800000",
+      "completed": true
+    },
+    {
+      "start": 12.0,
+      "end": 12.4,
+      "text": "   ",
+      "language": "he",
+      "speaker": "דנה כהן",
+      "segment_id": "seg-0004",
+      "absolute_start_time": "2026-09-12T08:01:24.000000",
+      "absolute_end_time": "2026-09-12T08:01:24.400000",
+      "completed": true
+    }
+  ]
+}

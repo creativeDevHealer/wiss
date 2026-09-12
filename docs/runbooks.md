@@ -1,0 +1,315 @@
+# Runbooks
+
+Failure modes and responses, from the technical design §24, mapped onto this
+codebase: the metrics that show each failure, the queues and tables involved,
+and the commands that respond to it.
+
+**Tools used throughout**
+
+| Tool | What it is |
+| --- | --- |
+| `GET /api/v1/metrics` (Bearer `CRON_SECRET`) | Prometheus scrape: `wiss_queue_ready_jobs{queue}`, `wiss_queue_oldest_ready_seconds{queue}`, `wiss_dead_letters`, `wiss_stuck_sessions`, `wiss_pipeline_latency_p*`, `wiss_join_punctuality_ratio`, `wiss_delivery_success_ratio`, `wiss_http_request_duration_ms` |
+| `GET /api/v1/health` | Database reachability, migrations applied, which providers are configured |
+| `node scripts/ops.mjs …` | Operator CLI. Reads by default; every write needs `--yes` and says what it will do first |
+| `POST /api/v1/sessions/:id/retry` | Resumes a failed session from its last durable step (§7.1) |
+
+Queue names (`src/lib/server/jobs.ts`): `capture.dispatch`, `maintenance.capture_scan`,
+`ingest.finalise`, `asr.batch`, `understand.summarise`, `understand.embed`,
+`deliver.email`, `deliver.whatsapp`, `export.run`, `webhook.apply`,
+`maintenance.*` sweeps.
+
+---
+
+## Bot provider outage
+
+**Presentation.** Dispatches fail; capture success collapses. `wiss_join_punctuality_ratio`
+drops; `ops.mjs dead --queue capture.dispatch` fills.
+
+**Response.** Page.
+
+The bot provider is Vexa (`BOT_PROVIDER=vexa`): `VEXA_API_URL` (the hosted
+`https://api.cloud.vexa.ai`, or a self-hosted deployment), `VEXA_API_KEY`, and
+`VEXA_WEBHOOK_SECRET` for its signed status webhooks to `/api/v1/webhooks/bots`
+(registered once per deployment with `node scripts/vexa-webhook.mjs --apply`).
+Without the webhook secret the pipeline polls every 30 s instead.
+
+1. Confirm it is the provider: `ops.mjs dead --queue capture.dispatch` — the
+   `last_error` column carries the provider's status and message — and
+   `GET /api/v1/health` (`bots`, `botWebhooks`). For a self-hosted Vexa, check
+   that deployment's own health before anything here.
+2. Stop useless holds: set `BOT_PROVIDER=none` and redeploy. Dispatch then fails
+   fast with `not_configured` instead of holding quota against meetings the bot
+   cannot join.
+3. Tell affected users that scheduled capture is down and that browser recording
+   and upload still work.
+4. Backfill nothing — those meetings are gone. When the provider recovers,
+   restore `BOT_PROVIDER=vexa` and redeploy; do not replay old
+   `capture.dispatch` dead letters for meetings that have already ended.
+5. Meetings that ended during the outage but whose bot was in the call: the
+   capture path waits `BOT_RECORDING_GRACE_SECONDS` (20 minutes by default) for
+   Vexa's recording, then falls back to Vexa's own transcript — check those
+   sessions reached `captured` before closing the incident.
+
+## ASR provider outage
+
+**Presentation.** Sessions pile up in `transcribing`. `ops.mjs stuck` shows them;
+`wiss_queue_oldest_ready_seconds{queue="asr.batch"}` climbs.
+
+**Response.** Media is already durable, so nothing is lost.
+
+1. Let retries ride. Users see "transcribing" for longer, not an error.
+2. The secondary recogniser (ADR-09): with `ASR_FALLBACK_PROVIDER` set
+   (`deepgram` with `DEEPGRAM_API_KEY`, or `openai` with `ASR_API_KEY`) a batch
+   that fails on the primary with a provider-side error is retried on the
+   fallback automatically; `GET /api/v1/health` reports `transcriptionFallback`.
+   If it is not configured, set it and redeploy — no code change. For a
+   prolonged outage of the primary, swap `ASR_BATCH_PROVIDER` and
+   `ASR_FALLBACK_PROVIDER` so new work goes straight to the healthy one.
+3. Watch `wiss_provider_calls_total{provider="asr"}` and
+   `wiss_transcription_ratio_p95`: the fallback may be slower.
+4. After recovery, replay what died: `ops.mjs dead --queue asr.batch`, then
+   `ops.mjs replay --queue asr.batch --yes`.
+
+## LLM outage
+
+**Presentation.** Sessions stall in `summarising`.
+
+**Response.** Transcripts are ready and readable — the meeting page shows them
+while the summary is pending. Do not fail the sessions.
+
+1. Retry until the provider returns; `understand.summarise` retries on its own.
+2. After recovery: `ops.mjs replay --queue understand.summarise --yes`.
+
+## Ingest failure
+
+**Presentation.** A session cannot leave `captured`. `ops.mjs stuck` lists it with
+`has_media`.
+
+**Response.** Page. This is the only path that can lose a capture.
+
+1. Check object-store reachability first (Supabase Storage status, and
+   `GET /api/v1/health`).
+2. Then the recording itself: the session's `media_key` in `app.sessions`, and
+   whether the object exists in the `captures` bucket.
+3. Assemble manually from what survives before anything else, then
+   `POST /api/v1/sessions/:id/retry`.
+
+## Calendar token revoked
+
+**Presentation.** Auto-join silently stops for one user.
+
+**Response.** Detected by the hourly `maintenance.integration_health` job, which
+marks the integration revoked and notifies the user (FR-INT-005). Zoom
+de-authorisations arrive at `POST /api/v1/webhooks/zoom` and do the same at once.
+Nothing to do by hand unless the notification did not go out — check
+`app.notifications` for `integration.revoked` / `integration.expiring`.
+
+## Queue backlog
+
+**Presentation.** Latency objective breached: `wiss_pipeline_latency_p*` over
+target, `wiss_queue_ready_jobs` growing, `ops.mjs queues` shows the queue.
+
+**Response.** Scale the affected worker. If it is `asr.batch`, check the
+provider's concurrency limits **before** adding workers — more consumers against
+a rate-limited provider makes it worse.
+
+## Duplicate bot in a meeting
+
+**Presentation.** Two bots visible to participants.
+
+**Response.** Serious and user-visible; it means an idempotency key broke.
+
+1. Remove one bot immediately (provider console).
+2. Audit dispatch for the missing key: `jobs.queue` rows for `capture.dispatch`
+   with the session's id in `payload`, and `app.sessions.external_bot_id`.
+
+## Quota drift
+
+**Presentation.** A customer disputes their balance.
+
+**Response.** Replay the ledger; every hold, consume and release is attributable
+to a session.
+
+1. `ops.mjs ledger <workspace-id> [YYYY-MM]` — every entry, with a running balance
+   and per-kind totals.
+2. Correct with an adjust entry and a note — never by editing history:
+   `ops.mjs adjust <workspace-id> <signed-seconds> "<ticket, reason>" --yes`.
+
+## Summary sent to the wrong recipients
+
+**Presentation.** Customer complaint; a potential data incident.
+
+**Response.** Treat as an incident.
+
+1. Stop further sends for the workspace:
+   `ops.mjs pause-deliveries <workspace-id> "<incident id>" --yes`. Queued
+   deliveries are suppressed; new ones are held until resumed.
+2. The exact recipient list: `ops.mjs deliveries <session-id>`.
+3. Review whether the confirmation gate of §13.1 was bypassed — the session
+   owner's `recipients` preference and the delivery rows' idempotency keys.
+4. When resolved: `ops.mjs resume-deliveries <workspace-id> --yes`.
+
+---
+
+## Dead letters in general
+
+A job that exhausts its attempts moves to `jobs.dead` with its last error.
+`wiss_dead_letters` counts those not yet replayed.
+
+```
+node scripts/ops.mjs dead [--queue <name>]      # what died, and why
+node scripts/ops.mjs replay <id> [<id>…] --yes  # after the cause is fixed
+node scripts/ops.mjs replay --queue <name> --yes
+```
+
+Replay goes through the running app (`POST /api/v1/jobs/replay`), so each queue's
+retry policy comes from `jobs.ts` rather than from this script. The same list is
+available without database access at `GET /api/v1/jobs/dead?queue=&limit=`
+(Bearer `CRON_SECRET`); last errors there are redacted.
+
+---
+
+# Alert responses
+
+Every rule in `ops/alerts.yml` links to one of the sections below or above.
+The series come from `GET /api/v1/metrics`; the database indicators are
+recomputed on each scrape, so every instance reports the same value.
+
+## Missed dispatch
+
+**Presentation.** `MissedDispatch` pages: `wiss_missed_dispatches` > 0 — a
+calendar event with join intent passed its start with no session.
+
+**Response.** Page. The meeting will not happen again (NFR-023).
+
+1. Find them: events with `join_intent`, no `dispatched_session_id`, and
+   `starts_at` in the last hour (`app.calendar_events`).
+2. If the meeting is still running, send the bot by link from the product on
+   the user's behalf only with their agreement; otherwise tell the user.
+3. Cause: `maintenance.capture_scan` not running (is `/api/v1/jobs/run` being
+   called? `ops.mjs queues`), the scheduler stopped, or `capture.dispatch`
+   dead-lettering (`ops.mjs dead --queue capture.dispatch`).
+
+## Null price
+
+**Presentation.** `NullPriceServed` pages: a public purchasable plan has no
+`monthly_price_cents`, or the pricing surface reported serving one.
+
+**Response.** Page — checkout is broken and revenue has stopped (FR-BIL-011).
+Fix the row in `app.plans` (and its `psp_price_*`) and confirm `GET /api/v1/plans`
+renders it; the gauge clears on the next scrape.
+
+## RLS bypass
+
+**Presentation.** `RlsBypassInApiPath` pages: the API role (`wiss_api`) can
+bypass row-level security, or can SELECT from a table in `app` with no RLS.
+
+**Response.** Treat as a security incident.
+
+1. Which table: run the query behind `wiss_api_readable_tables_without_rls`
+   (src/lib/server/api/metrics.ts), or `npm run test:rls`, whose last check
+   names the tables.
+2. Close it: `alter table … enable row level security` with a policy, or
+   `revoke all on … from wiss_api` for platform tables. New monthly partitions
+   are revoked by `app.ensure_month_partition` (0041).
+3. Check the audit log and the database logs for access to that table since it
+   became readable.
+
+## Provider errors
+
+**Presentation.** `ProviderErrorRate`: `wiss_provider_calls_total{outcome="error"}`
+above 5% of calls for one provider over 15 minutes.
+
+**Response.** Identify the provider from the label (bot, asr, llm, embeddings,
+email, whatsapp, psp, calendar) and follow its outage section above. The
+dead-letter list shows the provider's own error text, redacted.
+
+## LLM output degrading
+
+**Presentation.** `SchemaValidationFailures` (> 2%) or
+`CitationValidationFailures` (> 1%), and `wiss_llm_invalid_output_ratio` rising.
+
+**Response.** Model drift or a bad prompt deploy. Compare against the last
+prompt change (`SUMMARY_PROMPT_VERSION`, src/lib/server/prompts.ts); roll the
+prompt back like any deploy (§22.3). Sessions that failed with
+`llm_invalid_output` can be retried from the meeting page once fixed.
+
+## Metrics
+
+**Presentation.** `MetricsDatabaseDown`: the scrape succeeds but the database
+indicators could not be computed. The in-process series are still served.
+Check `GET /api/v1/health` and the app log for `metrics: database indicators unavailable`.
+
+---
+
+# Routine operations
+
+## Rotating the encryption key (§4.5)
+
+Stored OAuth tokens and phone numbers are envelope-encrypted: each value has
+its own data key, wrapped by a key-encryption key named in the blob.
+
+1. Generate a key: `node -e "console.log('k2:'+require('crypto').randomBytes(32).toString('base64'))"`.
+2. Add it to `KMS_MASTER_KEYS` (keep every existing entry) and set
+   `KMS_ACTIVE_KEY_ID=k2`. Deploy. New values are sealed under k2 at once.
+3. `node scripts/ops.mjs rotate-keys --yes` queues `maintenance.kms_rotate`,
+   which re-encrypts every `*_enc` column not yet under k2 and writes a
+   `keys.rotated` audit row with counts per column.
+4. Run it again: a second run that rotates 0 values confirms nothing is left.
+   Only then remove the old key from `KMS_MASTER_KEYS`.
+
+`GET /api/v1/health` → `kms` shows the provider, the active key id and the
+key ids loaded — never key material. Values written before envelope encryption
+(format v1, keyed by `KMS_KEY_ID`) are rotated the same way; keep `KMS_KEY_ID`
+set until they are.
+
+## Feature flags (§22.3)
+
+Per-workspace switches for staged rollout. Defaults live in
+src/lib/server/flags.ts, deployment-wide overrides in `FEATURE_FLAGS`.
+
+```
+node scripts/ops.mjs flags <workspace-id>
+node scripts/ops.mjs flag <workspace-id> retention.media_sweep off --note "legal hold #123" --yes
+node scripts/ops.mjs flag <workspace-id> retention.media_sweep default --yes
+```
+
+Changes are audited (`feature_flag.changed`) and picked up within 30 seconds.
+`retention.media_sweep off` pauses media deletion for one workspace — a legal
+hold — without changing its configured period.
+
+## Media retention (NFR-047)
+
+Admins choose 30 / 90 / 365 days or never (Settings → Security). The nightly
+`maintenance.retention_sweep` deletes the media objects of finished meetings
+older than that — raw, canonical, playback — and keeps transcript, summary and
+action items; the session records `media_expired_at` and a `media.expired`
+audit row. `node scripts/ops.mjs retention <workspace-id>` shows the setting,
+how many meetings still hold media and how many are due.
+
+## The purge (§21.2)
+
+`maintenance.purge` destroys soft-deleted sessions past `PURGE_GRACE_HOURS`:
+every object under the session's prefix in every bucket, every row with that
+`session_id` (discovered from the catalog, so new tables are covered), then the
+session. Delivery records and quota-ledger rows are kept and detached; the audit
+row `session.purged` records what went. A failure leaves the session whole for
+the next run.
+
+## Rate limits (NFR-035)
+
+Counters are shared in Postgres (`app.rate_limits`), per user and per
+workspace, per address for anonymous traffic, and per address and email on the
+credential endpoints. Every response carries `RateLimit-Limit/-Remaining/
+-Reset/-Policy`; a 429 also carries `Retry-After`. If Postgres is unreachable
+the limiter falls back to per-instance memory and logs
+`shared rate limiter unavailable`. `RATE_LIMIT_SCALE` multiplies every limit —
+for a load test, never as an incident response.
+
+## Housekeeping
+
+`maintenance.housekeeping` (hourly) deletes expired Idempotency-Key replays
+(24 h), spent rate-limit windows, webhook events older than 30 days and SLI
+samples older than 35 days. `maintenance.partitions` keeps three months of
+partitions ahead and drops audit months only once they are entirely older than
+13 months.

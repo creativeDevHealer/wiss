@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "(#132001) Template name does not exist in the translation",
+    "type": "OAuthException",
+    "code": 132001,
+    "error_data": { "messaging_product": "whatsapp", "details": "template name (meeting_summary) does not exist in he" },
+    "fbtrace_id": "E1fG3hI5jK7lM9nO1pQ3rS5"
+  }
+}

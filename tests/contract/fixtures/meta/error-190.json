@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "Error validating access token: Session has expired on Friday, 11-Sep-26 10:00:00 PDT. The current time is Saturday, 12-Sep-26 01:14:03 PDT.",
+    "type": "OAuthException",
+    "code": 190,
+    "error_subcode": 463,
+    "fbtrace_id": "F2gH4iJ6kL8mN0oP2qR4sT6"
+  }
+}

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "chatcmpl-C4fzDs1Tt2Uu3Vv4Ww5Xx6Yy7Zz",
+    "object": "chat.completion.chunk",
+    "created": 1757660404,
+    "model": "gpt-4.1-mini-2025-04-14",
+    "system_fingerprint": "fp_6f2eabb9a5",
+    "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "", "refusal": null }, "logprobs": null, "finish_reason": null }]
+  },
+  {
+    "id": "chatcmpl-C4fzDs1Tt2Uu3Vv4Ww5Xx6Yy7Zz",
+    "object": "chat.completion.chunk",
+    "created": 1757660404,
+    "model": "gpt-4.1-mini-2025-04-14",
+    "system_fingerprint": "fp_6f2eabb9a5",
+    "choices": [{ "index": 0, "delta": { "content": "לפי " }, "logprobs": null, "finish_reason": null }]
+  },
+  {
+    "id": "chatcmpl-C4fzDs1Tt2Uu3Vv4Ww5Xx6Yy7Zz",
+    "object": "chat.completion.chunk",
+    "created": 1757660404,
+    "model": "gpt-4.1-mini-2025-04-14",
+    "system_fingerprint": "fp_6f2eabb9a5",
+    "choices": [{ "index": 0, "delta": { "content": "מה שנאמר, " }, "logprobs": null, "finish_reason": null }]
+  },
+  {
+    "id": "chatcmpl-C4fzDs1Tt2Uu3Vv4Ww5Xx6Yy7Zz",
+    "object": "chat.completion.chunk",
+    "created": 1757660404,
+    "model": "gpt-4.1-mini-2025-04-14",
+    "system_fingerprint": "fp_6f2eabb9a5",
+    "choices": [{ "index": 0, "delta": { "content": "הצעת המחיר " }, "logprobs": null, "finish_reason": null }]
+  },
+  {
+    "id": "chatcmpl-C4fzDs1Tt2Uu3Vv4Ww5Xx6Yy7Zz",
+    "object": "chat.completion.chunk",
+    "created": 1757660404,
+    "model": "gpt-4.1-mini-2025-04-14",
+    "system_fingerprint": "fp_6f2eabb9a5",
+    "choices": [{ "index": 0, "delta": { "content": "תישלח עד יום חמישי " }, "logprobs": null, "finish_reason": null }]
+  },
+  {
+    "id": "chatcmpl-C4fzDs1Tt2Uu3Vv4Ww5Xx6Yy7Zz",
+    "object": "chat.completion.chunk",
+    "created": 1757660404,
+    "model": "gpt-4.1-mini-2025-04-14",
+    "system_fingerprint": "fp_6f2eabb9a5",
+    "choices": [{ "index": 0, "delta": { "content": "[01J9ZK3M4N5P6Q7R8S9T0V1W2X]" }, "logprobs": null, "finish_reason": null }]
+  },
+  {
+    "id": "chatcmpl-C4fzDs1Tt2Uu3Vv4Ww5Xx6Yy7Zz",
+    "object": "chat.completion.chunk",
+    "created": 1757660404,
+    "model": "gpt-4.1-mini-2025-04-14",
+    "system_fingerprint": "fp_6f2eabb9a5",
+    "choices": [{ "index": 0, "delta": {}, "logprobs": null, "finish_reason": "stop" }]
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "id": "re_3Q2w3E4r5T6y7U8i0Refund",
+  "object": "refund",
+  "amount": 1500,
+  "balance_transaction": "txn_3Q2w3E4r5T6y7U8i0Txn",
+  "charge": "ch_3Q2w3E4r5T6y7U8i0Charge",
+  "created": 1757660800,
+  "currency": "ils",
+  "metadata": { "workspace_id": "01J9ZK3M4N5P6Q7R8S9T0V1W2X", "reason": "cancellation" },
+  "payment_intent": "pi_3Q2w3E4r5T6y7U8i0Recharge",
+  "reason": "requested_by_customer",
+  "receipt_number": null,
+  "source_transfer_reversal": null,
+  "status": "succeeded",
+  "transfer_reversal": null
+}

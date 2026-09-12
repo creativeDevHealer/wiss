@@ -1,0 +1,20 @@
+{
+  "id": 4211,
+  "user_id": 17,
+  "platform": "google_meet",
+  "native_meeting_id": "abc-defg-hij",
+  "constructed_meeting_url": "https://meet.google.com/abc-defg-hij",
+  "status": "failed",
+  "bot_container_id": null,
+  "start_time": "2026-09-12T08:01:12.000000",
+  "end_time": "2026-09-12T08:14:02.000000",
+  "data": {
+    "last_error": "Bot was removed from the meeting by the host",
+    "failure_stage": "active",
+    "status_transition": [
+      { "from": "active", "to": "failed", "timestamp": "2026-09-12T08:14:02.000000", "source": "bot_callback", "reason": "removed_by_admin" }
+    ]
+  },
+  "created_at": "2026-09-12T08:00:00.000000",
+  "updated_at": "2026-09-12T08:14:02.000000"
+}

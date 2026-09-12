@@ -1,0 +1,41 @@
+{
+  "id": "evt_1Q2w3E4r5T6y7U8iSubUpd",
+  "object": "event",
+  "api_version": "2025-03-31.basil",
+  "created": 1757661000,
+  "type": "customer.subscription.updated",
+  "livemode": false,
+  "pending_webhooks": 1,
+  "request": { "id": "req_PortalCancel0001", "idempotency_key": "b5c6d7e8-f9a0-4b1c-8d2e-3f4a5b6c7d8e" },
+  "data": {
+    "object": {
+      "id": "sub_1Q2w3E4r5T6y7U8i",
+      "object": "subscription",
+      "cancel_at": 1760942400,
+      "cancel_at_period_end": false,
+      "canceled_at": 1757661000,
+      "created": 1757660400,
+      "currency": "ils",
+      "customer": { "id": "cus_Qa1b2C3d4E5f6G", "object": "customer", "email": "dana@example.com" },
+      "items": {
+        "object": "list",
+        "data": [
+          {
+            "id": "si_Qa1b2C3d4E5f6G",
+            "object": "subscription_item",
+            "current_period_end": 1760942400,
+            "current_period_start": 1758264000,
+            "price": { "id": "price_1PqRsTuVwXyZpro", "object": "price", "currency": "ils", "unit_amount": 14900 },
+            "quantity": 3
+          }
+        ],
+        "has_more": false
+      },
+      "livemode": false,
+      "metadata": { "workspace_id": "01J9ZK3M4N5P6Q7R8S9T0V1W2X", "plan_code": "pro" },
+      "status": "active",
+      "trial_end": null
+    },
+    "previous_attributes": { "cancel_at": null, "canceled_at": null }
+  }
+}

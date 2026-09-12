@@ -1,0 +1,89 @@
+import type { NextConfig } from "next";
+
+/**
+ * Security headers. §20.2
+ *
+ * The content security policy admits this origin and the Supabase project —
+ * auth, storage and signed media — and nothing else.
+ *
+ * One allowance remains, and it is a documented trade-off rather than an
+ * oversight: 'unsafe-inline' for scripts. Next.js inlines its bootstrap and
+ * flight data into every page, and the theme is applied by an inline script
+ * before first paint so the page never flashes. The strict alternative is a
+ * per-request nonce — middleware generates it, sends
+ * `script-src 'self' 'nonce-…' 'strict-dynamic'`, and Next stamps it onto its
+ * own scripts. The cost is that no page can be statically rendered any more:
+ * a nonce baked into a cached page is a nonce every visitor shares, which is no
+ * nonce at all. src/middleware.ts belongs to the account area; the change is
+ * written up there as a request, and whether to accept per-request rendering
+ * of the public pages for it is a decision for whoever owns performance.
+ *
+ * Until then the policy still blocks every script from anywhere but this
+ * origin, plus plugins, framing, <base> injection and cross-origin form posts —
+ * the injections 'unsafe-inline' does not re-open. 'unsafe-eval' and ws: are
+ * admitted in development only, for hot reload.
+ *
+ * HSTS is sent only in production, where the site is served over HTTPS; on
+ * localhost it would pin nothing useful and can strand other local projects.
+ */
+const dev = process.env.NODE_ENV !== "production";
+const supabase = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "");
+const supabaseWs = supabase.replace(/^https:/, "wss:");
+
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  // Google profile pictures arrive as avatar URLs after Google sign-in.
+  `img-src 'self' data: blob: ${supabase} https://*.googleusercontent.com`,
+  "font-src 'self' data:",
+  `media-src 'self' blob: ${supabase}`,
+  `connect-src 'self' ${supabase} ${supabaseWs}${dev ? " ws: wss:" : ""}`,
+  // The recorder's audio worklet and any blob-backed worker.
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  // No framing at all — the app has no reason to be embedded, and clickjacking
+  // a "delete account" button is the reason not to be.
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+  ...(dev ? [] : ["upgrade-insecure-requests"]),
+]
+  .join("; ")
+  .replace(/\s+/g, " ");
+
+const securityHeaders = [
+  { key: "Content-Security-Policy", value: csp },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "X-Frame-Options", value: "DENY" },
+  // Sign-in redirects rather than opening popups, so no window needs a handle
+  // on this one; isolating it closes cross-window leaks such as tabnabbing.
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  // The microphone and screen capture are what /record needs; nothing else.
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), geolocation=(), payment=(), microphone=(self), display-capture=(self)",
+  },
+  ...(dev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
+];
+
+const nextConfig: NextConfig = {
+  reactStrictMode: true,
+  poweredByHeader: false,
+  // The floating dev badge sits on top of the RTL layout in the bottom-start
+  // corner and gets in the way of visual review.
+  devIndicators: false,
+  agentRules: false,
+  // Native binaries and parsers that must be required at runtime from
+  // node_modules rather than bundled: ffmpeg/ffprobe ship platform binaries
+  // resolved by path (lib/server/media.ts), and the document parsers load
+  // their own workers and data files.
+  serverExternalPackages: ["ffmpeg-static", "ffprobe-static", "unpdf", "mammoth"],
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
+};
+
+export default nextConfig;

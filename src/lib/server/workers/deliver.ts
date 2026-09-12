@@ -1,0 +1,481 @@
+import "server-only";
+import { withService, withWorkspace } from "../db";
+import { QUEUES } from "../jobs";
+import { email, whatsapp, renderSummaryEmail, renderNoticeEmail, DeliveryError } from "../adapters/delivery";
+import { settleDelivery, suppressAddress, unsubscribeLinks } from "../notify";
+import { env } from "../env";
+import { decryptSecret, encryptSecret } from "../crypto";
+import { phoneLookupHash } from "../phone";
+import { maskPhone } from "@/lib/phone";
+import { notificationBodyText, notificationTitleText } from "@/components/delivery/copy";
+import { notificationHref } from "@/components/delivery/events";
+import type { Locale } from "@/lib/i18n/config";
+import { translate, type Vars } from "@/lib/i18n/translate";
+import { sectionLabel } from "../exportDocx";
+import { templateSections } from "../prompts";
+import type { Handler, HandlerMap, Payload } from "./types";
+
+/**
+ * Delivery: summary email, account mail, WhatsApp, event emails. §13
+ *
+ * Split out of the former single workers.ts; the runner in ./index.ts merges
+ * every module's handler map. Two rules hold in every handler here: it is
+ * idempotent (the provider idempotency key is the delivery or notification
+ * id), and every outcome is recorded on the row — a delivery that did not go
+ * out settles `failed` or `suppressed` with a code, never silently "sent".
+ *
+ * Language (C22): account mail and event emails are written in the
+ * recipient's users.ui_locale; summaries (email and WhatsApp) follow the
+ * meeting's language, as they always have. The words are in cap.mail.
+ */
+
+const E164 = /^\+[1-9]\d{7,14}$/;
+
+/** users.ui_locale → a supported interface language; anything else is Hebrew. */
+function localeOf(value: string | null | undefined): Locale {
+  return value === "en" ? "en" : "he";
+}
+
+/** A cap.mail.* string in a language. */
+function mail(locale: Locale, key: string, vars?: Vars): string {
+  return translate(locale, `cap.mail.${key}`, vars);
+}
+
+/** A non-retryable provider answer settles the row; anything else retries. */
+async function settleFailure(
+  deliveryId: string,
+  workspaceId: string,
+  recipient: string,
+  err: unknown,
+  channel: "email" | "whatsapp",
+) {
+  if (err instanceof DeliveryError && !err.retryable) {
+    await settleDelivery(deliveryId, "failed", { errorCode: err.code });
+    // An address the provider refused outright joins the suppression list,
+    // like a hard bounce reported on the webhook. §13.3
+    if (channel === "email" && err.code === "invalid_recipient") {
+      // Tenant predicate: the workspace of the delivery being settled.
+      await withService((db) => suppressAddress(db, workspaceId, recipient, "hard_bounce", deliveryId));
+    }
+    return { delivery_id: deliveryId, failed: err.code };
+  }
+  throw err;
+}
+
+function blockTexts(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((v) => (typeof v === "string" ? v : ((v as { text?: unknown })?.text ?? "")))
+    .filter((t): t is string => typeof t === "string" && t.trim() !== "")
+    .map((t) => t.trim());
+}
+
+// ---------------------------------------------------------------------------
+// deliver.email — the summary, or account mail
+// ---------------------------------------------------------------------------
+const deliverEmail: Handler = async (payload) => {
+  // Transactional account mail: verification, reset, invitation.
+  if (payload.kind && payload.kind !== "summary") {
+    return sendAccountEmail(payload);
+  }
+
+  const deliveryId = payload.delivery_id as string;
+  // Tenant predicate: the delivery id from the job payload; its workspace comes from the row.
+  const delivery = await withService((db) =>
+    db.maybe<{
+      id: string;
+      recipient: string;
+      session_id: string;
+      workspace_id: string;
+      status: string;
+      paused: boolean;
+      suppressed: boolean;
+    }>(
+      `select d.id, d.recipient, d.session_id, d.workspace_id, d.status::text as status,
+              w.deliveries_paused_at is not null as paused,
+              exists (select 1 from app.suppressions x
+                       where x.workspace_id = d.workspace_id and x.email = d.recipient::citext) as suppressed
+         from app.deliveries d
+         join app.workspaces w on w.id = d.workspace_id
+        where d.id = $1`,
+      [deliveryId],
+    ),
+  );
+  if (!delivery) return { skipped: "delivery_gone" };
+  if (delivery.status !== "queued") return { skipped: delivery.status };
+  // Both re-checked at send time: a pause or a suppression added between
+  // scheduling and sending still wins. §24, FR-DLV-004
+  if (delivery.paused) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "deliveries_paused" });
+    return { suppressed: "deliveries_paused" };
+  }
+  if (delivery.suppressed) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "suppressed" });
+    return { suppressed: "suppressed" };
+  }
+
+  // Tenant predicate: session_id and workspace_id on every statement.
+  const content = await withWorkspace(delivery.workspace_id, async (db) => {
+    const session = await db.maybe<{
+      title: string;
+      duration_seconds: number | null;
+      language: string;
+      date_label: string;
+    }>(
+      `select title, duration_seconds, language::text as language,
+              to_char(coalesce(started_at, created_at) at time zone 'Asia/Jerusalem', 'DD/MM/YYYY') as date_label
+         from app.sessions where id = $1 and workspace_id = $2 and deleted_at is null`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    if (!session) return null;
+    // §10.5: the version a meeting shows is the version it sends — the most
+    // recently edited or adopted one, else the newest (0025's primary_summary_id).
+    const summary = await db.maybe<{
+      overview: string;
+      key_points: unknown;
+      decisions: unknown;
+      open_questions: unknown;
+      sections: Record<string, unknown> | null;
+      template: string;
+    }>(
+      `select overview, key_points, decisions, open_questions, sections, template from app.summaries
+        where id = app.primary_summary_id($1) and workspace_id = $2`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    const actions = await db.query<{ text: string; owner: string | null; due: string | null }>(
+      `select a.text, p.display_name as owner, to_char(a.due_date, 'DD/MM/YYYY') as due
+         from app.action_items a
+         left join app.participants p on p.id = a.owner_participant_id
+        where a.session_id = $1 and a.workspace_id = $2 and a.status = 'open' and a.deleted_at is null
+        order by a.due_date nulls last, a.created_at`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    return { session, summary, actions: actions.rows };
+  });
+
+  if (!content) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "session_gone" });
+    return { suppressed: "session_gone" };
+  }
+  if (!content.summary) {
+    await settleDelivery(deliveryId, "failed", { errorCode: "no_summary" });
+    return { failed: "no_summary" };
+  }
+
+  // The summary follows the meeting's language, not the reader's interface.
+  const rtl = content.session.language === "he";
+  const summaryLocale: Locale = rtl ? "he" : "en";
+  const links = unsubscribeLinks(delivery.id);
+
+  // FR-SUM-005: the template's own sections, in the template's order, under
+  // the labels the export uses (exportDocx.ts), after the four standard parts.
+  const stored = content.summary.sections ?? {};
+  const order = templateSections(content.summary.template).map((s) => s.key);
+  const sectionKeys = [
+    ...order.filter((k) => k in stored),
+    ...Object.keys(stored).filter((k) => !order.includes(k)),
+  ];
+  const sections = sectionKeys
+    .map((key) => ({
+      heading: sectionLabel(content.session.language, key),
+      items: (Array.isArray(stored[key]) ? (stored[key] as unknown[]) : [])
+        .map((item) => {
+          if (typeof item === "string") return item.trim();
+          const o = (item ?? {}) as { text?: unknown; person?: unknown };
+          const text = typeof o.text === "string" ? o.text.trim() : "";
+          // A standup's per-person item carries the person's name.
+          return text && typeof o.person === "string" && o.person.trim() ? `${o.person.trim()}: ${text}` : text;
+        })
+        .filter(Boolean),
+    }))
+    .filter((s) => s.items.length > 0);
+
+  const rendered = renderSummaryEmail({
+    title: content.session.title,
+    dateLabel: content.session.date_label,
+    durationLabel: formatDuration(content.session.duration_seconds ?? 0, summaryLocale),
+    overview: content.summary.overview ?? "",
+    keyPoints: blockTexts(content.summary.key_points),
+    decisions: blockTexts(content.summary.decisions),
+    openQuestions: blockTexts(content.summary.open_questions),
+    sections,
+    actionItems: content.actions.map((a) => ({ text: a.text, owner: a.owner, due: a.due })),
+    deepLink: `${env.appUrl}/meetings/${delivery.session_id}`,
+    rtl,
+    unsubscribeUrl: links.landing,
+  });
+
+  try {
+    const sent = await email().send({
+      to: delivery.recipient,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      idempotencyKey: deliveryId,
+      unsubscribe: { url: links.oneClick, oneClick: true },
+      tags: { delivery_id: deliveryId },
+    });
+    await settleDelivery(deliveryId, "sent", { providerMessageId: sent.messageId });
+    return { delivery_id: deliveryId, message_id: sent.messageId };
+  } catch (err) {
+    return settleFailure(deliveryId, delivery.workspace_id, delivery.recipient, err, "email");
+  }
+};
+
+async function sendAccountEmail(payload: Payload) {
+  // tenancy: exempt — account-mail recipient lookup by user id.
+  const user = await withService((db) =>
+    db.maybe<{ email: string; display_name: string; ui_locale: string }>(
+      "select email::text as email, display_name, ui_locale from app.users where id = $1",
+      [payload.user_id as string],
+    ),
+  );
+  const to = user?.email ?? (payload.email as string | undefined);
+  if (!to) return { skipped: "no_recipient" };
+
+  // C22: in the recipient's interface language. An invitation to someone with
+  // no account yet has no ui_locale, so it is Hebrew, the product's first language.
+  const locale = localeOf(user?.ui_locale);
+  const rtl = locale === "he";
+  // C21: the reset link lands on /reset/confirm, the page the account area owns.
+  const link =
+    payload.kind === "verify_email"
+      ? `${env.appUrl}/verify?token=${encodeURIComponent(String(payload.token ?? ""))}`
+      : payload.kind === "reset_password"
+        ? `${env.appUrl}/reset/confirm?token=${encodeURIComponent(String(payload.token ?? ""))}`
+        : `${env.appUrl}/invite/${payload.membership_id}`;
+
+  // The account area puts who invited whom into the invitation job's payload,
+  // so the email can say it rather than asking the reader to trust a bare link.
+  const workspaceName = typeof payload.workspace_name === "string" ? payload.workspace_name.trim() : "";
+  const inviterName = typeof payload.inviter_name === "string" ? payload.inviter_name.trim() : "";
+
+  const subject =
+    payload.kind === "verify_email"
+      ? mail(locale, "account.verifySubject")
+      : payload.kind === "reset_password"
+        ? mail(locale, "account.resetSubject")
+        : workspaceName
+          ? mail(locale, "account.inviteSubjectNamed", { workspace: workspaceName })
+          : mail(locale, "account.inviteSubject");
+
+  const inviteLine =
+    payload.kind === "invite" || payload.membership_id
+      ? inviterName
+        ? workspaceName
+          ? mail(locale, "account.inviteLineNamed", { inviter: inviterName, workspace: workspaceName })
+          : mail(locale, "account.inviteLine", { inviter: inviterName })
+        : null
+      : null;
+
+  const rendered = renderNoticeEmail({
+    title: subject,
+    lines: [...(inviteLine ? [inviteLine] : []), mail(locale, "account.continueLine")],
+    cta: { label: mail(locale, "account.continue"), url: link },
+    rtl,
+    footer: { text: mail(locale, "account.ignore") },
+  });
+
+  try {
+    const sent = await email().send({
+      to,
+      subject,
+      html: rendered.html,
+      text: rendered.text,
+      idempotencyKey: `${payload.kind}:${payload.user_id ?? to}:${String(payload.token ?? payload.membership_id).slice(0, 16)}`,
+      // Account mail is not a subscription; there is nothing to unsubscribe from.
+      unsubscribe: null,
+    });
+    return { kind: payload.kind, message_id: sent.messageId };
+  } catch (err) {
+    if (err instanceof DeliveryError && !err.retryable) {
+      console.error(`[deliver] account mail ${String(payload.kind)} not sent: ${err.code}`);
+      return { kind: payload.kind, failed: err.code };
+    }
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// deliver.whatsapp — §13.4
+// ---------------------------------------------------------------------------
+const deliverWhatsapp: Handler = async (payload) => {
+  const deliveryId = payload.delivery_id as string;
+  // Tenant predicate: the delivery id from the job payload; its workspace and owner come from the row.
+  const delivery = await withService((db) =>
+    db.maybe<{
+      recipient: string;
+      recipient_enc: Buffer | null;
+      session_id: string;
+      workspace_id: string;
+      status: string;
+      owner_user_id: string;
+      paused: boolean;
+    }>(
+      `select d.recipient, d.recipient_enc, d.session_id, d.workspace_id, d.status::text as status,
+              s.owner_user_id, w.deliveries_paused_at is not null as paused
+         from app.deliveries d
+         join app.sessions s on s.id = d.session_id
+         join app.workspaces w on w.id = d.workspace_id
+        where d.id = $1`,
+      [deliveryId],
+    ),
+  );
+  if (!delivery || delivery.status !== "queued") return { skipped: delivery?.status ?? "gone" };
+  if (delivery.paused) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "deliveries_paused" });
+    return { suppressed: "deliveries_paused" };
+  }
+
+  // Sealed since 0030. A row written before it holds the plaintext number;
+  // it is used once more and sealed on the way past. [FR-DLV-024]
+  let phone = decryptSecret(delivery.recipient_enc);
+  if (!phone && E164.test(delivery.recipient)) {
+    phone = delivery.recipient;
+    // Tenant predicate: the delivery's own primary key.
+    await withService((db) =>
+      db.query(
+        "update app.deliveries set recipient = $2, recipient_enc = $3, recipient_hash = $4 where id = $1",
+        [deliveryId, maskPhone(phone!), encryptSecret(phone!), phoneLookupHash(phone!)],
+      ),
+    );
+  }
+  if (!phone) {
+    // A deletion request erased the number after this was scheduled.
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "recipient_erased" });
+    return { suppressed: "recipient_erased" };
+  }
+
+  // §13.4: consent is checked at send time, not only when scheduling — a STOP
+  // that arrived in between wins. FR-DLV-022
+  // Tenant predicate: the session owner's own consent rows.
+  const consent = await withService((db) =>
+    db.maybe<{ ok: boolean }>(
+      `select true as ok from app.consents
+        where user_id = $1 and channel = 'whatsapp' and granted and revoked_at is null
+          and (phone_hash = $2 or phone_hash is null)
+        limit 1`,
+      [delivery.owner_user_id, phoneLookupHash(phone)],
+    ),
+  );
+  if (!consent) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "consent_revoked" });
+    return { suppressed: "consent_revoked" };
+  }
+
+  // Tenant predicate: session_id and workspace_id on every statement.
+  const content = await withWorkspace(delivery.workspace_id, async (db) => {
+    const session = await db.maybe<{ title: string; duration_seconds: number | null; language: string }>(
+      `select title, duration_seconds, language::text as language from app.sessions
+        where id = $1 and workspace_id = $2 and deleted_at is null`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    const summary = await db.maybe<{ key_points: unknown }>(
+      `select key_points from app.summaries where id = app.primary_summary_id($1) and workspace_id = $2`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    const actions = await db.one<{ count: number }>(
+      `select count(*)::int as count from app.action_items
+        where session_id = $1 and workspace_id = $2 and status = 'open' and deleted_at is null`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    return { session, summary, actionCount: actions.count };
+  });
+  if (!content.session) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "session_gone" });
+    return { suppressed: "session_gone" };
+  }
+
+  // The summary's language, like the email: Hebrew unless the meeting is English.
+  const summaryLocale: Locale = content.session.language === "en" ? "en" : "he";
+  try {
+    // A pre-approved template with five variables, never free text. §13.4, FR-DLV-023
+    const sent = await whatsapp().sendTemplate({
+      to: phone,
+      template: "meeting_summary",
+      variables: [
+        content.session.title || mail(summaryLocale, "whatsappFallbackTitle"),
+        formatDuration(content.session.duration_seconds ?? 0, summaryLocale) || "-",
+        blockTexts(content.summary?.key_points).slice(0, 3).join(" · ") || "-",
+        String(content.actionCount),
+        `${env.appUrl}/meetings/${delivery.session_id}`,
+      ],
+      idempotencyKey: deliveryId,
+    });
+    await settleDelivery(deliveryId, "sent", { providerMessageId: sent.messageId });
+    return { delivery_id: deliveryId };
+  } catch (err) {
+    return settleFailure(deliveryId, delivery.workspace_id, delivery.recipient, err, "whatsapp");
+  }
+};
+
+// ---------------------------------------------------------------------------
+// deliver.notification — event emails. FR-NOT-003, FR-NOT-005, C8
+//
+// Enqueued by notify() when the event's email switch is on, keyed by the
+// notification id, so a retried job cannot mail twice. Written in the
+// recipient's users.ui_locale (C22).
+// ---------------------------------------------------------------------------
+const deliverNotification: Handler = async (payload) => {
+  const userId = String(payload.user_id ?? "");
+  const title = String(payload.title ?? "");
+  const body = String(payload.body ?? "");
+  const sessionId = (payload.session_id as string | null) ?? null;
+
+  // tenancy: exempt — the recipient's own row, by the user id notify() addressed.
+  const user = await withService((db) =>
+    db.maybe<{ email: string; ui_locale: string; deleted: boolean }>(
+      "select email::text as email, ui_locale, deleted_at is not null as deleted from app.users where id = $1",
+      [userId],
+    ),
+  );
+  if (!user || user.deleted) return { skipped: "user_gone" };
+
+  const locale = localeOf(user.ui_locale);
+  const heading = notificationTitleText(title, locale);
+  const line = notificationBodyText(title, body, locale);
+  const settingsUrl = `${env.appUrl}/settings?tab=notifications`;
+  const rendered = renderNoticeEmail({
+    title: heading,
+    lines: [line],
+    cta: { label: mail(locale, "notice.cta"), url: `${env.appUrl}${notificationHref(title, sessionId)}` },
+    rtl: locale === "he",
+    footer: {
+      text: mail(locale, "notice.why"),
+      linkLabel: mail(locale, "notice.manage"),
+      linkUrl: settingsUrl,
+    },
+  });
+
+  try {
+    const sent = await email().send({
+      to: user.email,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      idempotencyKey: `notification:${String(payload.notification_id ?? "")}`,
+      // Per-event switches live in settings; there is no one-click endpoint for them.
+      unsubscribe: { url: settingsUrl, oneClick: false },
+    });
+    return { notification_id: payload.notification_id, message_id: sent.messageId };
+  } catch (err) {
+    if (err instanceof DeliveryError && !err.retryable) {
+      return { notification_id: payload.notification_id, failed: err.code };
+    }
+    throw err;
+  }
+};
+
+/** "1 שעות 5 דקות" / "1h 5m" — the summary's language. */
+function formatDuration(seconds: number, locale: Locale): string {
+  if (!seconds) return "";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  return h > 0 ? mail(locale, "duration.hoursMinutes", { h, m }) : mail(locale, "duration.minutes", { m });
+}
+
+export const deliverHandlers: HandlerMap = {
+  [QUEUES.deliverEmail]: { run: deliverEmail },
+  [QUEUES.deliverWhatsapp]: { run: deliverWhatsapp },
+  [QUEUES.notifyEmail]: { run: deliverNotification },
+};

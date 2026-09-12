@@ -1,0 +1,356 @@
+import "server-only";
+
+/**
+ * Configuration. Appendix 25.3.
+ *
+ * Everything the server reads from the environment is declared here once, with
+ * its default and whether the system can run without it. Nothing else in the
+ * codebase touches `process.env`.
+ *
+ * The rule this module exists to enforce: **a missing credential fails loudly**.
+ * The prototype this replaces fell back to a local JSON file whenever the
+ * database was unconfigured, which meant a production deploy with a missing
+ * variable looked healthy while writing to a container's ephemeral disk. A
+ * required variable that is absent now throws on first use, and the optional
+ * ones are reported through `capabilities()` so a surface can say "this feature
+ * is not configured" instead of failing at the point of use.
+ */
+
+function read(name: string): string | undefined {
+  const value = process.env[name];
+  return value === undefined || value.trim() === "" ? undefined : value.trim();
+}
+
+/** Throws unless the variable is present. Use at the point of use, not at import. */
+export function required(name: string): string {
+  const value = read(name);
+  if (value === undefined) {
+    throw new ConfigError(name);
+  }
+  return value;
+}
+
+export class ConfigError extends Error {
+  readonly variable: string;
+  constructor(variable: string) {
+    super(
+      `Missing required configuration: ${variable}. ` +
+        `See .env.example for what it is and supabase/README.md for how to obtain it. ` +
+        `The server will not silently degrade.`,
+    );
+    this.name = "ConfigError";
+    this.variable = variable;
+  }
+}
+
+function int(name: string, fallback: number): number {
+  const raw = read(name);
+  if (raw === undefined) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function bool(name: string, fallback: boolean): boolean {
+  const raw = read(name)?.toLowerCase();
+  if (raw === undefined) return fallback;
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+export const env = {
+  nodeEnv: read("NODE_ENV") ?? "development",
+  get isProduction() {
+    return this.nodeEnv === "production";
+  },
+  appUrl: read("APP_URL") ?? read("NEXT_PUBLIC_APP_URL") ?? "http://localhost:3000",
+
+  // --- database -------------------------------------------------------------
+  // Two connection strings, deliberately. §5.3: the service credential is never
+  // present in the API service's environment, so a leak in request-handling
+  // code cannot escalate to a cross-tenant read. Where both point at the same
+  // cluster (single-process development), the API pool still enters every
+  // transaction as the `wiss_api` role, which cannot bypass RLS.
+  get databaseUrl() {
+    return required("DATABASE_URL");
+  },
+  get workerDatabaseUrl() {
+    return read("DATABASE_URL_WORKER") ?? required("DATABASE_URL");
+  },
+  // 5, not 10: the service pool adds 3 more, and Supabase's session pooler
+  // admits only 15 clients in total across every process that connects.
+  databasePoolMax: int("DATABASE_POOL_MAX", 5),
+  databaseCaCert: read("DATABASE_CA_CERT"),
+
+  // --- auth -----------------------------------------------------------------
+  get authSecret() {
+    return required("AUTH_SECRET");
+  },
+  sessionCookieName: read("SESSION_COOKIE_NAME") ?? "wiss_session",
+  sessionTtlDays: int("SESSION_TTL_DAYS", 30),
+  accessTokenTtlSeconds: int("ACCESS_TOKEN_TTL_SECONDS", 900),
+  /** Envelope-encryption key for OAuth tokens and phone numbers. §4.5 */
+  get kmsKey() {
+    return required("KMS_KEY_ID");
+  },
+
+  // --- object storage -------------------------------------------------------
+  get supabaseUrl() {
+    return read("SUPABASE_URL") ?? required("NEXT_PUBLIC_SUPABASE_URL");
+  },
+  get supabaseServiceKey() {
+    return required("SUPABASE_SERVICE_ROLE_KEY");
+  },
+  storageBucketPrefix: read("STORAGE_BUCKET_PREFIX") ?? "",
+
+  /**
+   * Supabase Auth. §5.2 — identity is delegated, authorization is not.
+   *
+   * Supabase owns accounts, credentials, the OAuth dance and the session
+   * cookies. This application still owns workspaces, memberships and every RLS
+   * policy: a verified Supabase user is mapped onto an app.users row, and the
+   * request continues to run under `set_config('app.user_id', ...)` exactly as
+   * it did before. Nothing in §5.2 changes; only who vouches for the identity.
+   *
+   * The URL and service-role key are the storage ones above — one project.
+   * These are the two additions, both non-throwing so that `capabilities()` can
+   * report auth as unconfigured rather than crashing a page render.
+   */
+  supabaseAnonKey:
+    read("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") ?? read("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
+  supabaseUrlOrNull: read("SUPABASE_URL") ?? read("NEXT_PUBLIC_SUPABASE_URL"),
+  signedUrlTtlSeconds: int("SIGNED_URL_TTL_SECONDS", 900), // 15 min, §6.3
+
+  // --- meeting bots [pipeline] ---------------------------------------------
+  // Vexa (docs.vexa.ai, open core v0.12): hosted at api.cloud.vexa.ai, or
+  // self-hosted (default http://localhost:18056). `none` makes dispatch a 503
+  // rather than a session stalling until the sweeper times it out. The stub is
+  // selected only by USE_STUB_PROVIDERS, never by an absent key.
+  botProvider: (read("BOT_PROVIDER") ?? "none").toLowerCase(),
+  vexaApiUrl: (read("VEXA_API_URL") ?? "https://api.cloud.vexa.ai").replace(/\/+$/, ""),
+  vexaApiKey: read("VEXA_API_KEY"),
+  /** HMAC secret for X-Webhook-Signature on Vexa's deliveries. Unset = the webhook refuses (503). */
+  vexaWebhookSecret: read("VEXA_WEBHOOK_SECRET"),
+  /** FR-CAP-042: the open core has no chat endpoint; only a deployment that adds one sets this. */
+  vexaChatEnabled: bool("VEXA_CHAT_ENABLED", false),
+  /** Shown to every meeting participant, and must say it records (FR-CAP-040). */
+  botDisplayName: read("BOT_DISPLAY_NAME") ?? "Wiss Notetaker (recording)",
+  botJoinLeadSeconds: int("BOT_JOIN_LEAD_SECONDS", 90),
+  botIdleLeaveSeconds: int("BOT_IDLE_LEAVE_SECONDS", 300),
+  /** "Done" is not "recording ready": how long to wait for the recording after the meeting ends. */
+  botRecordingGraceSeconds: int("BOT_RECORDING_GRACE_SECONDS", 1200),
+
+  // --- recognition and models ----------------------------------------------
+  // [ADR-09] keeps the recogniser behind an interface precisely because this is
+  // the choice most likely to change.
+  asrProvider: read("ASR_BATCH_PROVIDER") ?? read("ASR_PROVIDER") ?? "openai",
+  asrStreamProvider: read("ASR_STREAM_PROVIDER") ?? "openai",
+  asrApiKey: read("ASR_API_KEY") ?? read("OPENAI_API_KEY"),
+  asrModel: read("ASR_MODEL") ?? read("OPENAI_TRANSCRIPTION_MODEL") ?? "whisper-1",
+  asrDefaultLanguage: read("ASR_DEFAULT_LANGUAGE") ?? "he",
+  // [pipeline] FR-ASR-011: Deepgram's batch recogniser diarizes; ASR_BATCH_PROVIDER=deepgram selects it.
+  deepgramApiKey: read("DEEPGRAM_API_KEY"),
+  deepgramModel: read("DEEPGRAM_MODEL") ?? "nova-3",
+  /** §24: the secondary recogniser, used when the primary fails with a retryable error after its attempts. */
+  asrFallbackProvider: (read("ASR_FALLBACK_PROVIDER") ?? "none").toLowerCase(),
+
+  llmProvider: read("LLM_PROVIDER") ?? "openai",
+  llmApiKey: read("LLM_API_KEY") ?? read("OPENAI_API_KEY"),
+  llmBaseUrl: read("LLM_BASE_URL") ?? "https://api.openai.com/v1",
+  llmSummaryModel: read("LLM_SUMMARY_MODEL") ?? read("OPENAI_SUMMARY_MODEL") ?? "gpt-4.1-mini",
+  llmTriggerModel: read("LLM_TRIGGER_MODEL") ?? "gpt-4.1-mini",
+  llmMaxRetries: int("LLM_MAX_RETRIES", 1),
+  /** Must match vector(1536) in app.embeddings or the column changes. */
+  embeddingModel: read("EMBEDDING_MODEL") ?? read("OPENAI_EMBEDDING_MODEL") ?? "text-embedding-3-small",
+
+  // --- delivery -------------------------------------------------------------
+  emailProviderKey: read("RESEND_API_KEY") ?? read("EMAIL_PROVIDER_KEY"),
+  emailFrom: read("EMAIL_FROM") ?? "Wiss <no-reply@example.com>",
+  whatsappProvider: read("WHATSAPP_PROVIDER") ?? "meta",
+  whatsappPhoneId: read("WHATSAPP_PHONE_ID") ?? read("WHATSAPP_BUSINESS_PHONE_NUMBER_ID"),
+  whatsappToken: read("WHATSAPP_TOKEN") ?? read("WHATSAPP_BUSINESS_ACCESS_TOKEN"),
+  whatsappVerifyToken: read("WHATSAPP_BUSINESS_VERIFY_TOKEN"),
+  /** Meta signs inbound webhooks with the app secret (X-Hub-Signature-256). */
+  whatsappAppSecret: read("WHATSAPP_APP_SECRET"),
+  twilioAccountSid: read("TWILIO_ACCOUNT_SID"),
+  twilioAuthToken: read("TWILIO_AUTH_TOKEN"),
+  twilioWhatsappFrom: read("TWILIO_WHATSAPP_FROM"),
+
+  // --- billing --------------------------------------------------------------
+  pspSecretKey: read("STRIPE_SECRET_KEY") ?? read("PSP_SECRET_KEY"),
+  pspPublishableKey: read("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY"),
+  pspWebhookSecret: read("STRIPE_WEBHOOK_SECRET") ?? read("PSP_WEBHOOK_SECRET"),
+  /**
+   * FR-BIL-013 cancellation fee: the lower of this percentage of the payment
+   * and this cap. The defaults follow the consumer-protection cancellation
+   * regulations as commonly read (5% or ₪100). A legal parameter, so it is
+   * configuration — confirm it with counsel, change it here.
+   */
+  cancellationFeePercent: int("CANCELLATION_FEE_PERCENT", 5),
+  cancellationFeeCapAgorot: int("CANCELLATION_FEE_CAP_AGOROT", 10_000),
+
+  // --- [billing] provider, VAT, tax invoices, auto-recharge -----------------
+  /** The PaymentProvider adapters/psp.ts builds. Only "stripe" is implemented (FR-BIL-014). */
+  pspProvider: read("PSP_PROVIDER") ?? "stripe",
+  /** Pins the provider API version, so response shapes cannot move under the code. */
+  stripeApiVersion: read("STRIPE_API_VERSION") ?? "2024-06-20",
+  /** Israeli VAT, percent. Prices are VAT-inclusive; tax documents break it out. FR-BIL-015 */
+  vatRatePercent: (() => {
+    const n = Number.parseFloat(read("VAT_RATE_PERCENT") ?? "");
+    return Number.isFinite(n) && n >= 0 && n < 100 ? n : 18;
+  })(),
+  /** The supplier printed on every tax document. All three are required to issue one. */
+  invoiceSupplierName: read("INVOICE_SUPPLIER_NAME"),
+  invoiceSupplierVatId: read("INVOICE_SUPPLIER_VAT_ID"),
+  invoiceSupplierAddress: read("INVOICE_SUPPLIER_ADDRESS"),
+  invoiceSupplierEmail: read("INVOICE_SUPPLIER_EMAIL"),
+  /** Upper bound on automatic top-up charges per workspace per month. FR-BIL-004 */
+  autoRechargeMaxPerPeriod: int("AUTO_RECHARGE_MAX_PER_PERIOD", 3),
+
+  // --- integrations ---------------------------------------------------------
+  googleClientId: read("GOOGLE_CLIENT_ID"),
+  googleClientSecret: read("GOOGLE_CLIENT_SECRET"),
+  googleRedirectUri: read("GOOGLE_REDIRECT_URI"),
+  zoomClientId: read("ZOOM_CLIENT_ID"),
+  zoomClientSecret: read("ZOOM_CLIENT_SECRET"),
+  zoomRedirectUri: read("ZOOM_REDIRECT_URI"),
+  zoomWebhookSecret: read("ZOOM_WEBHOOK_SECRET_TOKEN"),
+
+  // --- jobs and lifecycle ---------------------------------------------------
+  cronSecret: read("CRON_SECRET"),
+  quotaTimezone: read("QUOTA_TIMEZONE") ?? "Asia/Jerusalem",
+  sessionSweepIntervalSeconds: int("SESSION_SWEEP_INTERVAL_S", 60),
+  purgeGraceHours: int("PURGE_GRACE_HOURS", 24),
+  workerConcurrency: int("WORKER_CONCURRENCY", 4),
+
+  // --- [assistant-delivery] real-time assistant, delivery, notifications ------
+  /**
+   * Resend signs its webhooks Svix-style; this is the `whsec_…` signing secret
+   * from the Resend dashboard. Unset = POST /webhooks/email answers 503 and
+   * only synchronous rejections count as bounces. §13.3
+   */
+  resendWebhookSecret: read("RESEND_WEBHOOK_SECRET"),
+  /**
+   * Twilio Content template (HX…) for the post-meeting summary. FR-DLV-023:
+   * WhatsApp carries only pre-approved templates, never free text, so the
+   * Twilio path is not configured without it.
+   */
+  twilioContentSidSummary: read("TWILIO_CONTENT_SID_SUMMARY"),
+  /** Meta: the approved template's name and language for the same message. */
+  whatsappTemplateSummary: read("WHATSAPP_TEMPLATE_SUMMARY") ?? "meeting_summary",
+  whatsappTemplateLanguage: read("WHATSAPP_TEMPLATE_LANG") ?? "he",
+  /**
+   * The assistant's generation stage (§12.2). The classifier in front of it is
+   * LLM_TRIGGER_MODEL; unset, generation uses the same model.
+   */
+  llmSuggestModel: read("LLM_SUGGEST_MODEL"),
+  /**
+   * §12.3 / FR-RTA-006: retrieval + generation budget for an unprompted
+   * suggestion. A generation that exceeds it is abandoned, not delivered late.
+   */
+  assistantBudgetMs: int("ASSISTANT_BUDGET_MS", 3000),
+
+  // --- [ops] platform, privacy, observability --------------------------------
+  /** Key-management provider for envelope encryption (kms.ts). "local" = key material from this file. §4.5 */
+  kmsProvider: read("KMS_PROVIDER") ?? "local",
+  /** "id:base64,id:base64" — 32-byte key-encryption keys for the local provider. Read on use. */
+  get kmsMasterKeys() {
+    return read("KMS_MASTER_KEYS");
+  },
+  /** Which key wraps new data keys. Default: the first KMS_MASTER_KEYS entry, else the KMS_KEY_ID-derived key. */
+  get kmsActiveKeyId() {
+    return read("KMS_ACTIVE_KEY_ID");
+  },
+  /** debug | info | warn | error — log.ts. */
+  logLevel: read("LOG_LEVEL") ?? "info",
+  /** OpenTelemetry service name; @vercel/otel reads the same variable in instrumentation.ts. §19.1 */
+  otelServiceName: read("OTEL_SERVICE_NAME") ?? "wiss-app",
+  /** OTLP/HTTP collector. Unset: spans still correlate logs in-process but are not exported. */
+  otelEndpoint: read("OTEL_EXPORTER_OTLP_ENDPOINT") ?? read("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
+  /** Deployment-wide feature-flag defaults, "flag=on,other=off" (flags.ts, §22.3). */
+  featureFlagDefaults: read("FEATURE_FLAGS"),
+  /** Multiplies every rate limit (NFR-035). 1 in production; a load test may raise it. */
+  rateLimitScale: (() => {
+    const n = Number.parseFloat(read("RATE_LIMIT_SCALE") ?? "");
+    return Number.isFinite(n) && n > 0 ? n : 1;
+  })(),
+  /** NFR-041: the application's own host and region, first in the sub-processor list. */
+  hostingProvider: read("HOSTING_PROVIDER"),
+  hostingRegion: read("HOSTING_REGION"),
+  /** Where the database and object storage run (the Supabase project's region). */
+  dataRegion: read("DATA_REGION"),
+  /** Per-provider processing locations, "vexa=EU (Germany),deepgram=US". legal.ts */
+  subprocessorRegions: read("SUBPROCESSOR_REGIONS"),
+  /** The database controller named on /privacy and /terms. */
+  legalEntityName: read("LEGAL_ENTITY_NAME"),
+  legalEntityId: read("LEGAL_ENTITY_ID"),
+  legalAddress: read("LEGAL_ADDRESS"),
+  privacyContactEmail: read("PRIVACY_CONTACT_EMAIL"),
+  supportContactEmail: read("SUPPORT_CONTACT_EMAIL"),
+  /** NFR-015: the accessibility statement names a coordinator and the last review date. */
+  accessibilityCoordinatorName: read("ACCESSIBILITY_COORDINATOR_NAME"),
+  accessibilityCoordinatorPhone: read("ACCESSIBILITY_COORDINATOR_PHONE"),
+  accessibilityCoordinatorEmail: read("ACCESSIBILITY_COORDINATOR_EMAIL"),
+  accessibilityLastAudit: read("ACCESSIBILITY_LAST_AUDIT_DATE"),
+
+  // --- development ----------------------------------------------------------
+  /**
+   * Runs the pipeline against deterministic fixtures instead of real providers.
+   * Explicit, never inferred from a missing key: the whole point is that an
+   * unconfigured production deploy fails rather than quietly serving fakes.
+   */
+  useStubProviders: bool("USE_STUB_PROVIDERS", false),
+} as const;
+
+/**
+ * What this deployment can actually do. Surfaces read this to disable a control
+ * with an explanation rather than letting it fail at the point of use, and
+ * `/api/v1/health` reports it.
+ */
+export function capabilities() {
+  return {
+    database: read("DATABASE_URL") !== undefined,
+    storage: read("SUPABASE_SERVICE_ROLE_KEY") !== undefined,
+    // [pipeline] the configured batch recogniser, not merely any key.
+    transcription:
+      env.useStubProviders ||
+      (env.asrProvider === "deepgram" ? !!env.deepgramApiKey : env.asrApiKey !== undefined),
+    summarisation: env.useStubProviders || env.llmApiKey !== undefined,
+    retrieval: env.useStubProviders || env.llmApiKey !== undefined,
+    // [pipeline] Vexa is the one managed provider; a key is what makes it usable.
+    bots: env.useStubProviders || (env.botProvider === "vexa" && !!env.vexaApiKey),
+    /** [pipeline] signed status webhooks; without them capture_scan polling is the only path. */
+    botWebhooks: env.useStubProviders || (env.botProvider === "vexa" && !!env.vexaWebhookSecret),
+    /** [pipeline] FR-CAP-042: an in-meeting chat announcement is only possible where the provider exposes chat. */
+    botAnnouncements: env.botProvider === "vexa" && !!env.vexaApiKey && env.vexaChatEnabled,
+    /** [pipeline] §24: a secondary recogniser is configured for ASR outages. */
+    transcriptionFallback:
+      (env.asrFallbackProvider === "deepgram" && !!env.deepgramApiKey) ||
+      (env.asrFallbackProvider === "openai" && !!env.asrApiKey),
+    email: env.useStubProviders || !!env.emailProviderKey,
+    whatsapp:
+      env.useStubProviders ||
+      (env.whatsappProvider === "twilio"
+        ? !!env.twilioAccountSid && !!env.twilioAuthToken
+        : !!env.whatsappPhoneId && !!env.whatsappToken),
+    // [assistant-delivery] §13.3: provider webhooks settle deliveries and suppress bounces.
+    emailWebhook: !!env.resendWebhookSecret,
+    // [assistant-delivery] FR-DLV-023: an approved template exists to send; free text never goes out.
+    whatsappTemplates:
+      env.useStubProviders ||
+      (env.whatsappProvider === "twilio"
+        ? !!env.twilioContentSidSummary && !!env.twilioWhatsappFrom
+        : !!env.whatsappTemplateSummary),
+    billing: env.useStubProviders || !!env.pspSecretKey,
+    // [billing] FR-BIL-015: a tax document names its supplier; without these none is issued.
+    taxInvoices: !!env.invoiceSupplierName && !!env.invoiceSupplierVatId && !!env.invoiceSupplierAddress,
+    googleCalendar: !!env.googleClientId && !!env.googleClientSecret,
+    zoom: !!env.zoomClientId && !!env.zoomClientSecret,
+    // [ops] §4.5: envelope encryption has key material (kms.ts reports provider and key ids on /health).
+    encryption: read("KMS_KEY_ID") !== undefined || read("KMS_MASTER_KEYS") !== undefined,
+    // [ops] §19.1: spans are exported to a collector.
+    tracing: !!env.otelEndpoint,
+    // [ops] §17.4, §19: the job runner, metrics scrape and dead-letter replay are authenticated.
+    operations: !!env.cronSecret,
+  };
+}
+
+export type Capabilities = ReturnType<typeof capabilities>;

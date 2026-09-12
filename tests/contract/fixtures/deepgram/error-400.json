@@ -1,0 +1,5 @@
+{
+  "err_code": "Bad Request",
+  "err_msg": "Bad Request: failed to process audio: corrupt or unsupported data",
+  "request_id": "b3d5f7a9-1c3e-4a5c-9e7a-3c5e7a9c1e3a"
+}

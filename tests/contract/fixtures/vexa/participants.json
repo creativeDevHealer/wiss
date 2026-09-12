@@ -1,0 +1,8 @@
+{
+  "participants": [
+    { "name": "דנה כהן", "email": " Dana.Cohen@Example.com ", "source": "invite", "response_status": "accepted" },
+    { "name": "יוסי לוי", "source": "speaker" },
+    { "name": "", "email": "not-an-address", "source": "invite", "response_status": "needsAction" },
+    { "name": "  ", "email": "guest@example.org", "source": "invite", "response_status": "tentative" }
+  ]
+}

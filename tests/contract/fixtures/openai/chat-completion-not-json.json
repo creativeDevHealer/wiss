@@ -1,0 +1,26 @@
+{
+  "id": "chatcmpl-C4fzBx9Yy8Zz7Aa6Bb5Cc4Dd3Ee",
+  "object": "chat.completion",
+  "created": 1757660401,
+  "model": "gpt-4.1-mini-2025-04-14",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "בטח! לפי התמליל, הצעת המחיר תישלח עד יום חמישי.",
+        "refusal": null,
+        "annotations": []
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 530,
+    "completion_tokens": 19,
+    "total_tokens": 549
+  },
+  "service_tier": "default",
+  "system_fingerprint": "fp_6f2eabb9a5"
+}

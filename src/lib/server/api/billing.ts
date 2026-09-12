@@ -1,0 +1,995 @@
+import "server-only";
+import { NextResponse } from "next/server";
+import { withUser, withService, withServiceTx, type Db } from "../db";
+import { route, publicRoute, readJson, field } from "../http";
+import { problem } from "../problem";
+import { requireAdmin } from "../auth";
+import { audit } from "../audit";
+import { ensureGrant, listPublicPlans, readQuota, topUp, type Plan } from "../quota";
+import { env } from "../env";
+import { enqueueNow, QUEUES } from "../jobs";
+import { recordNullPrice } from "../metrics";
+import { psp, pspName, type PspEvent, type PspSubscription, type PspSubscriptionItem } from "../adapters/psp";
+import {
+  customerIdFor,
+  formatDateHe,
+  formatIls,
+  isLive,
+  issueTaxDocument,
+  notifyBilling,
+  recordRefund,
+  sendTrialReminder,
+  splitVat,
+  trialEligible,
+} from "./subscription";
+
+export { verifyStripeSignature } from "../adapters/psp";
+
+/** Plans, quota, checkout, top-ups and the payment provider's webhook. §14, §16.2 */
+
+// ---------------------------------------------------------------------------
+// GET /plans — public. C6: the one source every price, hour and seat on
+// screen is rendered from.
+//
+// §16.2: "Omits, and never zero-fills, a plan with a null price." [FR-BIL-011]
+// A plan whose price did not resolve is returned with `price_unavailable: true`
+// and no numeric field at all, so a client that forgets to check cannot render
+// a zero. Free's 0/0 is a resolved price and is returned as such.
+// ---------------------------------------------------------------------------
+export const GET_plans = publicRoute(async () => {
+  // tenancy: exempt — the public plan catalogue, reference data.
+  const plans = await withService((db) => listPublicPlans(db));
+  return {
+    data: plans.map((plan) => {
+      const resolved = plan.monthly_price_cents !== null && plan.annual_price_cents !== null;
+      // §19.3 pages on this: a public plan without a price is a catalogue fault.
+      if (!resolved) recordNullPrice(plan.code);
+      return {
+        code: plan.code,
+        display_name: plan.display_name,
+        currency: plan.currency,
+        quota_seconds: plan.quota_seconds,
+        seats_included: plan.seats_included,
+        extra_seat_cents: plan.extra_seat_cents,
+        overage_cents_hour: plan.overage_cents_hour,
+        max_session_seconds: plan.max_session_seconds,
+        features: plan.features,
+        trial_days: plan.trial_days ?? null,
+        sort_order: plan.sort_order,
+        is_free: resolved && plan.monthly_price_cents === 0 && plan.annual_price_cents === 0,
+        ...(resolved
+          ? {
+              monthly_price_cents: plan.monthly_price_cents,
+              annual_price_cents: plan.annual_price_cents,
+              price_unavailable: false,
+            }
+          : { price_unavailable: true }),
+      };
+    }),
+  };
+});
+
+/** GET /billing/quota — the persistent display of FR-BIL-005, with its reset instant. */
+export const GET_quota = route(async ({ principal }) =>
+  withUser(principal.userId, async (db) => {
+    const state = await readQuota(db, principal.workspaceId);
+    const plan = await db.one<{ max_session_seconds: number; code: string }>(
+      `select p.max_session_seconds, p.code
+         from app.workspaces w join app.plans p on p.code = w.plan_code
+        where w.id = $1`,
+      [principal.workspaceId],
+    );
+    // Admin-readable only (0038); a member simply sees it as off.
+    const recharge = await db.maybe<{ enabled: boolean }>(
+      "select auto_recharge_enabled as enabled from app.billing_profiles where workspace_id = $1",
+      [principal.workspaceId],
+    );
+    return {
+      ...state,
+      plan_code: plan.code,
+      max_session_seconds: plan.max_session_seconds,
+      auto_recharge_enabled: !!recharge?.enabled,
+    };
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Checkout. §14, FR-BIL-010, -011, -014, -016
+// ---------------------------------------------------------------------------
+
+type Interval = "monthly" | "annual";
+
+interface Quote {
+  plan: Plan;
+  interval: Interval;
+  mode: "new" | "change";
+  blocked: null | "price_unavailable" | "free_plan" | "current_plan" | "not_configured" | "psp_price_missing";
+  perMonth: number | null;
+  periodCharge: number | null;
+  trialEnd: Date | null;
+  firstChargeAt: Date;
+  renewsAt: Date;
+  saving: { percent: number; agorot_per_year: number } | null;
+  subscription: { psp_subscription_id: string | null; plan_code: string; interval: string } | null;
+}
+
+function addInterval(d: Date, interval: Interval): Date {
+  const next = new Date(d);
+  if (interval === "annual") next.setUTCFullYear(next.getUTCFullYear() + 1);
+  else next.setUTCMonth(next.getUTCMonth() + 1);
+  return next;
+}
+
+/**
+ * What a checkout would charge, and when — computed on the server from the
+ * plan row checkout charges from, so the page states what is charged. The
+ * trial end is an exact instant (FR-BIL-016): the same one is sent to the
+ * provider and printed beside its card form.
+ */
+async function buildQuote(workspaceId: string, planCode: string, interval: Interval): Promise<Quote> {
+  const now = new Date();
+  // Tenant predicate: plan by code (reference data); subscription and trial state by the caller's workspace.
+  return withService(async (db) => {
+    const plan = await db.maybe<Plan>("select * from app.plans where code = $1", [planCode]);
+    if (!plan || !plan.is_public) throw problem.notFound("plan");
+    const sub = await db.maybe<{ psp_subscription_id: string | null; plan_code: string; interval: string; status: string }>(
+      "select psp_subscription_id, plan_code, interval, status from app.subscriptions where workspace_id = $1",
+      [workspaceId],
+    );
+    const live = !!sub?.psp_subscription_id && isLive(sub.status);
+    const eligible = !live && (await trialEligible(db, workspaceId));
+
+    const perMonth = interval === "annual" ? plan.annual_price_cents : plan.monthly_price_cents;
+    const periodCharge = perMonth === null ? null : perMonth * (interval === "annual" ? 12 : 1);
+    const trialEnd = !live && eligible && plan.trial_days ? new Date(now.getTime() + plan.trial_days * 86_400_000) : null;
+    const firstChargeAt = trialEnd ?? now;
+    const saving =
+      plan.monthly_price_cents && plan.annual_price_cents !== null && plan.annual_price_cents < plan.monthly_price_cents
+        ? {
+            percent: Math.round((1 - plan.annual_price_cents / plan.monthly_price_cents) * 100),
+            agorot_per_year: (plan.monthly_price_cents - plan.annual_price_cents) * 12,
+          }
+        : null;
+    const priceId = interval === "annual" ? plan.psp_price_annual : plan.psp_price_monthly;
+
+    const blocked: Quote["blocked"] =
+      perMonth === null
+        ? "price_unavailable"
+        : perMonth === 0
+          ? "free_plan"
+          : live && sub!.plan_code === plan.code && sub!.interval === interval
+            ? "current_plan"
+            : !psp().configured
+              ? "not_configured"
+              : !priceId
+                ? "psp_price_missing"
+                : null;
+
+    return {
+      plan,
+      interval,
+      mode: live ? "change" : "new",
+      blocked,
+      perMonth,
+      periodCharge,
+      trialEnd,
+      firstChargeAt,
+      renewsAt: addInterval(firstChargeAt, interval),
+      saving,
+      subscription: live ? { psp_subscription_id: sub!.psp_subscription_id, plan_code: sub!.plan_code, interval: sub!.interval } : null,
+    };
+  });
+}
+
+function quoteJson(q: Quote) {
+  const vat = q.periodCharge === null ? null : splitVat(q.periodCharge);
+  return {
+    plan_code: q.plan.code,
+    display_name: q.plan.display_name,
+    interval: q.interval,
+    mode: q.mode,
+    blocked: q.blocked,
+    per_month_agorot: q.perMonth,
+    period_charge_agorot: q.periodCharge,
+    // A change to a running subscription is prorated by the provider; its
+    // exact figure is not known here, and is not guessed.
+    charge_today_agorot: q.mode === "change" ? null : q.trialEnd ? 0 : q.periodCharge,
+    first_charge_at: q.firstChargeAt.toISOString(),
+    first_charge_agorot: q.mode === "change" ? null : q.periodCharge,
+    renews_at: q.renewsAt.toISOString(),
+    trial_days: q.trialEnd ? q.plan.trial_days : null,
+    trial_end: q.trialEnd?.toISOString() ?? null,
+    vat_rate_percent: env.vatRatePercent,
+    net_agorot: vat?.net ?? null,
+    vat_agorot: vat?.vat ?? null,
+    saving: q.saving,
+    quota_seconds: q.plan.quota_seconds,
+    seats_included: q.plan.seats_included,
+    max_session_seconds: q.plan.max_session_seconds,
+    overage_cents_hour: q.plan.overage_cents_hour,
+  };
+}
+
+/** GET /billing/checkout/quote?plan_code=&interval= — the exact charge and its date, before the card. */
+export const GET_checkoutQuote = route(async ({ principal, url }) => {
+  const planCode = url.searchParams.get("plan_code") ?? "";
+  if (!planCode || planCode.length > 40) throw problem.validation("plan_code is required.", { field: "plan_code" });
+  const interval: Interval = url.searchParams.get("interval") === "annual" ? "annual" : "monthly";
+  const quote = await buildQuote(principal.workspaceId, planCode, interval);
+  if (quote.blocked === "price_unavailable") recordNullPrice(quote.plan.code);
+  return quoteJson(quote);
+});
+
+/** The sentence printed beside the provider's pay button: exact amount and date. */
+function submitMessage(q: Quote): string | null {
+  if (q.periodCharge === null) return null;
+  const amount = formatIls(q.periodCharge);
+  const cadence = q.interval === "annual" ? "מדי שנה" : "מדי חודש";
+  return q.trialEnd
+    ? `תקופת ניסיון עד ${formatDateHe(q.trialEnd)}. החיוב הראשון: ${amount} (כולל מע״מ) ב־${formatDateHe(q.trialEnd)}, ואחר כך ${cadence}. ביטול עד אז — בלי חיוב.`
+    : `יחויב היום: ${amount} (כולל מע״מ). החיוב הבא: ${formatDateHe(q.renewsAt)}, ואחר כך ${cadence}.`;
+}
+
+/** Which of a subscription's items is the plan and which the extra seats, by price id. */
+async function classifyItems(
+  db: Db,
+  items: PspSubscriptionItem[],
+): Promise<{
+  base: (PspSubscriptionItem & { planCode: string; interval: Interval }) | null;
+  seat: (PspSubscriptionItem & { planCode: string; interval: Interval }) | null;
+}> {
+  const priceIds = items.map((i) => i.priceId).filter((p): p is string => !!p);
+  if (!priceIds.length) return { base: null, seat: null };
+  const rows = await db.query<{
+    code: string;
+    psp_price_monthly: string | null;
+    psp_price_annual: string | null;
+    psp_price_seat_monthly: string | null;
+    psp_price_seat_annual: string | null;
+  }>(
+    `select code, psp_price_monthly, psp_price_annual, psp_price_seat_monthly, psp_price_seat_annual
+       from app.plans
+      where psp_price_monthly = any($1) or psp_price_annual = any($1)
+         or psp_price_seat_monthly = any($1) or psp_price_seat_annual = any($1)`,
+    [priceIds],
+  );
+  let base = null;
+  let seat = null;
+  for (const item of items) {
+    for (const p of rows.rows) {
+      if (item.priceId === p.psp_price_monthly) base = { ...item, planCode: p.code, interval: "monthly" as const };
+      else if (item.priceId === p.psp_price_annual) base = { ...item, planCode: p.code, interval: "annual" as const };
+      else if (item.priceId === p.psp_price_seat_monthly) seat = { ...item, planCode: p.code, interval: "monthly" as const };
+      else if (item.priceId === p.psp_price_seat_annual) seat = { ...item, planCode: p.code, interval: "annual" as const };
+    }
+  }
+  return { base, seat };
+}
+
+/**
+ * POST /billing/checkout — hands off to the provider's hosted page, or, for a
+ * workspace already subscribed, swaps the plan on its subscription (one
+ * subscription per workspace; a second checkout would bill twice).
+ *
+ * Subscription state is owned by the provider and mirrored locally [ADR-07], so
+ * a new checkout deliberately does not change the plan here: the webhook does.
+ */
+export const POST_checkout = route(
+  async ({ principal, request }) => {
+    requireAdmin(principal);
+    const body = await readJson(request);
+    const planCode = field.string(body, "plan_code", { max: 40 });
+    const interval = field.enum(body, "interval", ["monthly", "annual"] as const, "monthly");
+    // Spec §14: checkout shows the terms and requires them accepted. Enforced
+    // here, not only by a checkbox, so no client can skip it.
+    if (body.accepted_terms !== true) {
+      throw problem.validation("The terms must be accepted before checkout.", { field: "accepted_terms" });
+    }
+
+    const q = await buildQuote(principal.workspaceId, planCode, interval);
+    if (q.blocked === "price_unavailable") {
+      // Checkout is blocked, loudly. Never a zero, never a hidden card.
+      throw problem.conflict("The price for this plan could not be resolved; checkout is blocked.", {
+        plan_code: planCode,
+        interval,
+        code: "price_unavailable",
+      });
+    }
+    if (q.blocked === "free_plan") {
+      throw problem.conflict("Free needs no checkout; cancelling the subscription moves the workspace to it.", {
+        code: "free_plan",
+      });
+    }
+    if (q.blocked === "current_plan") {
+      throw problem.conflict("This is already the workspace's plan.", { code: "current_plan" });
+    }
+    if (q.blocked === "not_configured") throw problem.notConfigured("Billing (STRIPE_SECRET_KEY)");
+    const priceId = (interval === "annual" ? q.plan.psp_price_annual : q.plan.psp_price_monthly)!;
+    if (q.blocked === "psp_price_missing") {
+      throw problem.conflict(`Plan ${planCode} has no ${interval} price configured at the payment provider.`, {
+        code: "psp_price_missing",
+      });
+    }
+
+    const termsAcceptedAt = new Date().toISOString();
+    const metadata = {
+      workspace_id: principal.workspaceId,
+      plan_code: planCode,
+      interval,
+      terms_accepted_at: termsAcceptedAt,
+    };
+
+    if (q.mode === "change" && q.subscription?.psp_subscription_id) {
+      return changePlan(principal.workspaceId, principal.userId, q, priceId, metadata);
+    }
+
+    // Tenant predicate: the caller's own workspace.
+    const customerId = await withService((db) => customerIdFor(db, principal.workspaceId));
+    const checkout = await psp().createSubscriptionCheckout({
+      priceId,
+      customerId,
+      customerEmail: principal.email,
+      trialEnd: q.trialEnd ? Math.floor(q.trialEnd.getTime() / 1000) : null,
+      successUrl: `${env.appUrl}/settings?tab=billing&checkout=success`,
+      cancelUrl: `${env.appUrl}/pricing?checkout=cancelled`,
+      clientReferenceId: principal.workspaceId,
+      metadata,
+      submitMessage: submitMessage(q),
+      // Ten-minute window: a double-click cannot open two subscriptions, and
+      // coming back later is a fresh checkout rather than a replayed one.
+      idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${Math.floor(Date.now() / 600_000)}`,
+    });
+    return { checkout_id: checkout.id, url: checkout.url, ...quoteJson(q) };
+  },
+  { idempotent: true },
+);
+
+/** Swaps the plan (and resizes or drops the seat item) on the running subscription. */
+async function changePlan(
+  workspaceId: string,
+  userId: string,
+  q: Quote,
+  priceId: string,
+  metadata: Record<string, string>,
+) {
+  const provider = psp();
+  const remote = await provider.getSubscription(q.subscription!.psp_subscription_id!);
+  if (!remote || !isLive(remote.status)) {
+    throw problem.conflict("The subscription could not be found at the payment provider.", { code: "subscription_missing" });
+  }
+
+  // tenancy: exempt — plan reference data looked up by provider price id; memberships by the caller's workspace below.
+  const { classified, used } = await withService(async (db) => ({
+    classified: await classifyItems(db, remote.items),
+    used: (
+      await db.one<{ count: number }>(
+        // Tenant predicate: memberships of the caller's workspace.
+        "select count(*)::int as count from app.memberships where workspace_id = $1 and revoked_at is null",
+        [workspaceId],
+      )
+    ).count,
+  }));
+
+  const seatPrice = q.interval === "annual" ? q.plan.psp_price_seat_annual : q.plan.psp_price_seat_monthly;
+  const keepSeats = classified.seat && q.plan.extra_seat_cents !== null && seatPrice ? classified.seat.quantity : 0;
+  if (q.plan.seats_included + keepSeats < used) {
+    throw problem.conflict("More people hold seats than that plan allows.", {
+      code: "seats_in_use",
+      seats_used: used,
+      seats_included: q.plan.seats_included,
+    });
+  }
+
+  const base = classified.base ?? remote.items[0];
+  const items: { id?: string; priceId?: string; quantity?: number; deleted?: boolean }[] = [{ id: base.id, priceId }];
+  if (classified.seat) {
+    items.push(
+      keepSeats > 0
+        ? { id: classified.seat.id, priceId: seatPrice!, quantity: keepSeats }
+        : { id: classified.seat.id, deleted: true },
+    );
+  }
+
+  const updated = await provider.updateSubscription(
+    remote.id,
+    { items, metadata, proration: "always_invoice" },
+    `plan:${remote.id}:${q.plan.code}:${q.interval}:${Math.floor(Date.now() / 60_000)}`,
+  );
+  // Tenant predicate: the caller's workspace (admin only); the provider has confirmed the change.
+  const mirrored = await withServiceTx((db) => mirrorSubscription(db, workspaceId, updated, new Date(), { force: true }));
+  await audit({
+    actorUserId: userId,
+    workspaceId,
+    action: "billing.plan_changed",
+    metadata: { from: q.subscription!.plan_code, to: q.plan.code, interval: q.interval, source: "change" },
+  });
+  if (mirrored.planChanged) await notifyBilling(workspaceId, "billing.plan_changed", "billing.plan_changed.body");
+  return { updated: true, plan_code: q.plan.code, interval: q.interval };
+}
+
+// ---------------------------------------------------------------------------
+// POST /billing/topup — buy hours for this calendar month. FR-BIL-003
+// ---------------------------------------------------------------------------
+export const POST_topup = route(
+  async ({ principal, request }) => {
+    requireAdmin(principal);
+    const body = await readJson(request);
+    const hours = field.int(body, "hours", { min: 1, max: 500 });
+
+    const provider = psp();
+    if (!provider.configured) throw problem.notConfigured("Billing (STRIPE_SECRET_KEY)");
+
+    // Tenant predicate: w.id = the caller's workspace.
+    const ctx = await withService((db) =>
+      db.one<{ rate: number; currency: string; period: string; resets_at: Date; customer_id: string | null }>(
+        `select p.overage_cents_hour as rate, p.currency, app.quota_period()::text as period,
+                (date_trunc('month', now() at time zone 'Asia/Jerusalem') + interval '1 month')
+                  at time zone 'Asia/Jerusalem' as resets_at,
+                coalesce(bp.psp_customer_id, s.psp_customer_id) as customer_id
+           from app.workspaces w
+           join app.plans p on p.code = w.plan_code
+           left join app.billing_profiles bp on bp.workspace_id = w.id
+           left join app.subscriptions s on s.workspace_id = w.id
+          where w.id = $1`,
+        [principal.workspaceId],
+      ),
+    );
+    if (!ctx.rate || ctx.rate <= 0) {
+      throw problem.conflict("This plan has no price for additional hours.", { code: "price_unavailable" });
+    }
+
+    // The last Israeli calendar day the hours count — stated on the hosted
+    // page itself, before the card is charged (FR-BIL-003).
+    const lastDay = formatDateHe(new Date(new Date(ctx.resets_at).getTime() - 1000));
+    const checkout = await provider.createPaymentCheckout({
+      unitAmountAgorot: ctx.rate,
+      quantity: hours,
+      currency: ctx.currency,
+      productName: `${hours} שעות תמלול נוספות`,
+      description: `תקפות עד ${lastDay} בלבד (סוף החודש הקלנדרי). המחיר כולל מע״מ.`,
+      customerId: ctx.customer_id,
+      customerEmail: principal.email,
+      saveCard: true,
+      successUrl: `${env.appUrl}/settings?tab=billing&topup=success`,
+      cancelUrl: `${env.appUrl}/settings?tab=billing`,
+      clientReferenceId: principal.workspaceId,
+      metadata: {
+        workspace_id: principal.workspaceId,
+        kind: "topup",
+        topup_hours: String(hours),
+        hours: String(hours),
+        period: ctx.period,
+      },
+      submitMessage: `השעות תקפות עד ${lastDay} ואינן עוברות לחודש הבא, גם אם לא נוצלו.`,
+      idempotencyKey: `topup:${principal.workspaceId}:${hours}:${Math.floor(Date.now() / 60_000)}`,
+    });
+
+    await audit({
+      actorUserId: principal.userId,
+      workspaceId: principal.workspaceId,
+      action: "billing.topup",
+      metadata: { hours, stage: "checkout" },
+    });
+    return {
+      checkout_id: checkout.id,
+      url: checkout.url,
+      amount_agorot: ctx.rate * hours,
+      expires_at: new Date(ctx.resets_at).toISOString(),
+    };
+  },
+  { idempotent: true },
+);
+
+// ---------------------------------------------------------------------------
+// Applying what the provider reports
+// ---------------------------------------------------------------------------
+
+/**
+ * A paid block of hours: the charge row, the ledger top-up and its tax
+ * document, in the caller's transaction. Idempotent by the payment id — the
+ * checkout event, the payment event and the auto-recharge worker can all
+ * report the same payment, and it lands once.
+ */
+export async function applyPaidTopup(
+  db: Db,
+  p: {
+    workspaceId: string;
+    paymentRef: string;
+    amountAgorot: number;
+    currency: string;
+    hours: number;
+    kind: "topup" | "auto_recharge";
+    paidAt: Date;
+  },
+): Promise<{ applied: boolean; chargeId: string | null }> {
+  const description =
+    p.kind === "auto_recharge" ? `${p.hours} שעות תמלול (חיוב אוטומטי)` : `${p.hours} שעות תמלול נוספות`;
+  const inserted = await db.maybe<{ id: string }>(
+    `insert into app.billing_charges
+       (workspace_id, kind, psp_payment_ref, description, amount_agorot, currency, hours, topup_period, paid_at)
+     values ($1, $2, $3, $4, $5, $6, $7, app.quota_period(), $8)
+     on conflict (psp_payment_ref) do nothing
+     returning id`,
+    [p.workspaceId, p.kind, p.paymentRef, description, p.amountAgorot, p.currency.toUpperCase(), p.hours, p.paidAt],
+  );
+  if (!inserted) return { applied: false, chargeId: null };
+  await topUp(
+    db,
+    p.workspaceId,
+    p.hours * 3600,
+    `${p.kind === "auto_recharge" ? "auto-recharge" : "topup"} ${p.paymentRef}`,
+    { sourceRef: `pay:${p.paymentRef}` },
+  );
+  await issueTaxDocument(db, inserted.id);
+  return { applied: true, chargeId: inserted.id };
+}
+
+/** Remembers the provider customer that pays for a workspace. */
+async function rememberCustomer(db: Db, workspaceId: string, customerId: string): Promise<void> {
+  await db.query(
+    `insert into app.billing_profiles (workspace_id, psp_customer_id)
+     select $1, $2
+      where not exists (select 1 from app.billing_profiles where psp_customer_id = $2 and workspace_id <> $1)
+     on conflict (workspace_id) do update
+       set psp_customer_id = coalesce(app.billing_profiles.psp_customer_id, excluded.psp_customer_id)`,
+    [workspaceId, customerId],
+  );
+}
+
+/**
+ * Mirrors the provider's subscription onto the workspace. §14.5
+ *
+ * The one path every source of subscription state goes through — webhook,
+ * plan change, reconcile — so they cannot disagree about what a status means:
+ *
+ *   trialing / active / past_due   the plan's entitlements, its seats plus any
+ *                                  extra seats, and this month's grant topped
+ *                                  up to the plan (a mid-month upgrade gets the
+ *                                  difference at once)
+ *   canceled / unpaid / expired    Free — the floor, not a loss of access
+ *   incomplete                     nothing yet; the first payment is pending
+ *
+ * An event older than the state already held is ignored (occurred_at order,
+ * not arrival order), and an event about a subscription the workspace no
+ * longer holds cannot overwrite its current one. `force` — a fresh read from
+ * the provider, or a change it just confirmed — skips the age check.
+ */
+export async function mirrorSubscription(
+  db: Db,
+  workspaceId: string,
+  sub: PspSubscription,
+  occurredAt: Date,
+  opts: { force?: boolean } = {},
+): Promise<{ applied: boolean; changed: boolean; planChanged: boolean; planFrom: string | null; planTo: string | null }> {
+  const skipped = { applied: false, changed: false, planChanged: false, planFrom: null, planTo: null };
+  const existing = await db.maybe<{
+    plan_code: string;
+    psp_subscription_id: string | null;
+    status: string;
+    interval: string;
+    current_period_end: Date | null;
+    cancel_at_period_end: boolean;
+    extra_seats: number;
+    updated_at: Date;
+  }>(
+    `select plan_code, psp_subscription_id, status, interval, current_period_end,
+            cancel_at_period_end, extra_seats, updated_at
+       from app.subscriptions where workspace_id = $1 for update`,
+    [workspaceId],
+  );
+  const live = isLive(sub.status);
+  if (existing?.psp_subscription_id && sub.id && existing.psp_subscription_id !== sub.id && !live) return skipped;
+  if (!opts.force && existing && existing.updated_at.getTime() >= occurredAt.getTime()) return skipped;
+
+  const items = await classifyItems(db, sub.items);
+  const planCode = sub.metadata.plan_code ?? items.base?.planCode ?? existing?.plan_code ?? null;
+  const plan = planCode
+    ? await db.maybe<{ code: string }>("select code from app.plans where code = $1", [planCode])
+    : null;
+  if (!plan) {
+    console.error("[billing] subscription names no known plan", { workspaceId, subscription: sub.id });
+    return skipped;
+  }
+  const interval = sub.metadata.interval ?? items.base?.interval ?? existing?.interval ?? "monthly";
+  const extraSeats = items.seat?.quantity ?? 0;
+  const periodEnd = sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd * 1000) : existing?.current_period_end ?? null;
+  const trialEnd = sub.trialEnd ? new Date(sub.trialEnd * 1000) : null;
+
+  const changed =
+    !existing ||
+    existing.status !== sub.status ||
+    existing.plan_code !== plan.code ||
+    existing.interval !== interval ||
+    existing.cancel_at_period_end !== sub.cancelAtPeriodEnd ||
+    existing.extra_seats !== extraSeats ||
+    existing.psp_subscription_id !== sub.id ||
+    (existing.current_period_end?.getTime() ?? 0) !== (periodEnd?.getTime() ?? 0);
+
+  await db.query(
+    `insert into app.subscriptions
+       (workspace_id, plan_code, psp_customer_id, psp_subscription_id, status, interval,
+        current_period_end, cancel_at_period_end, trial_end, extra_seats,
+        psp_base_item_id, psp_seat_item_id, updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+     on conflict (workspace_id) do update
+       set plan_code = excluded.plan_code,
+           psp_customer_id = coalesce(excluded.psp_customer_id, app.subscriptions.psp_customer_id),
+           psp_subscription_id = excluded.psp_subscription_id,
+           status = excluded.status,
+           interval = excluded.interval,
+           current_period_end = excluded.current_period_end,
+           cancel_at_period_end = excluded.cancel_at_period_end,
+           -- A new trial end is a new reminder to send.
+           trial_reminder_sent_at = case when app.subscriptions.trial_end is distinct from excluded.trial_end
+                                         then null else app.subscriptions.trial_reminder_sent_at end,
+           trial_end = excluded.trial_end,
+           extra_seats = excluded.extra_seats,
+           psp_base_item_id = excluded.psp_base_item_id,
+           psp_seat_item_id = excluded.psp_seat_item_id,
+           updated_at = excluded.updated_at`,
+    [
+      workspaceId,
+      plan.code,
+      sub.customerId,
+      sub.id || null,
+      sub.status,
+      interval,
+      periodEnd,
+      sub.cancelAtPeriodEnd,
+      trialEnd,
+      extraSeats,
+      items.base?.id ?? sub.items[0]?.id ?? null,
+      items.seat?.id ?? null,
+      occurredAt,
+    ],
+  );
+
+  const target = live ? plan.code : sub.status === "incomplete" ? null : "free";
+  let planFrom: string | null = null;
+  let planTo: string | null = null;
+  if (target) {
+    const ws = await db.one<{ plan_code: string }>("select plan_code from app.workspaces where id = $1 for update", [
+      workspaceId,
+    ]);
+    await db.query(
+      `update app.workspaces
+          set plan_code = $2,
+              seat_limit = least(500, greatest(1, (select seats_included from app.plans where code = $2) + $3))
+        where id = $1`,
+      [workspaceId, target, live ? extraSeats : 0],
+    );
+    if (live) await ensureGrant(db, workspaceId);
+    if (ws.plan_code !== target) {
+      planFrom = ws.plan_code;
+      planTo = target;
+    }
+  }
+  if (trialEnd) {
+    await db.query(
+      `insert into app.billing_profiles (workspace_id, trial_used_at) values ($1, now())
+       on conflict (workspace_id) do update
+         set trial_used_at = coalesce(app.billing_profiles.trial_used_at, now())`,
+      [workspaceId],
+    );
+  }
+  if (sub.customerId) await rememberCustomer(db, workspaceId, sub.customerId);
+  return { applied: true, changed: changed || planTo !== null, planChanged: planTo !== null, planFrom, planTo };
+}
+
+/** The workspace a provider subscription belongs to: its metadata, else the ids we stored. */
+export async function resolveWorkspaceForSubscription(db: Db, sub: PspSubscription): Promise<string | null> {
+  return resolveWorkspace(db, {
+    metadataWorkspace: sub.metadata.workspace_id ?? null,
+    subscriptionId: sub.id || null,
+    customerId: sub.customerId,
+    paymentRef: null,
+  });
+}
+
+async function resolveWorkspace(
+  db: Db,
+  ids: { metadataWorkspace: string | null; subscriptionId: string | null; customerId: string | null; paymentRef: string | null },
+): Promise<string | null> {
+  if (ids.metadataWorkspace && /^[0-9A-Z]{26}$/.test(ids.metadataWorkspace)) {
+    const ws = await db.maybe<{ id: string }>("select id from app.workspaces where id = $1", [ids.metadataWorkspace]);
+    if (ws) return ws.id;
+  }
+  if (ids.subscriptionId || ids.customerId) {
+    const found = await db.maybe<{ workspace_id: string }>(
+      // Tenant predicate: the tenant is resolved from provider ids we stored.
+      `select workspace_id from app.subscriptions
+        where ($1::text is not null and psp_subscription_id = $1)
+           or ($2::text is not null and psp_customer_id = $2)
+       union all
+       select workspace_id from app.billing_profiles
+        where $2::text is not null and psp_customer_id = $2
+       limit 1`,
+      [ids.subscriptionId, ids.customerId],
+    );
+    if (found) return found.workspace_id;
+  }
+  if (ids.paymentRef) {
+    const charge = await db.maybe<{ workspace_id: string }>(
+      "select workspace_id from app.billing_charges where psp_payment_ref = $1",
+      [ids.paymentRef],
+    );
+    if (charge) return charge.workspace_id;
+  }
+  return null;
+}
+
+function idsOf(event: PspEvent) {
+  switch (event.type) {
+    case "checkout.completed":
+      return {
+        metadataWorkspace: event.metadata.workspace_id ?? event.clientReferenceId,
+        subscriptionId: event.subscriptionId,
+        customerId: event.customerId,
+        paymentRef: event.paymentRef,
+      };
+    case "subscription.changed":
+    case "subscription.deleted":
+    case "subscription.trial_will_end":
+      return {
+        metadataWorkspace: event.subscription.metadata.workspace_id ?? null,
+        subscriptionId: event.subscription.id || null,
+        customerId: event.subscription.customerId,
+        paymentRef: null,
+      };
+    case "invoice.paid":
+    case "invoice.payment_failed":
+      return {
+        metadataWorkspace: event.metadata.workspace_id ?? null,
+        subscriptionId: event.subscriptionId,
+        customerId: event.customerId,
+        paymentRef: null,
+      };
+    case "payment.succeeded":
+    case "payment.refunded":
+      return {
+        metadataWorkspace: event.metadata.workspace_id ?? null,
+        subscriptionId: null,
+        customerId: event.customerId,
+        paymentRef: event.paymentRef,
+      };
+    default:
+      return { metadataWorkspace: null, subscriptionId: null, customerId: null, paymentRef: null };
+  }
+}
+
+const INTERVAL_LABEL: Record<string, string> = { monthly: "חודשי", annual: "שנתי" };
+
+/**
+ * POST /webhooks/psp — signature-verified, deduplicated, applied in order. §14.5
+ *
+ * The route stores the event and enqueues application. Out-of-order delivery of
+ * `renewed` before `payment_failed` would otherwise resurrect a lapsed
+ * subscription, so ordering is by `occurred_at` in the worker, not by arrival.
+ */
+export async function POST_pspWebhook(request: Request): Promise<Response> {
+  const raw = await request.text();
+  const provider = psp();
+
+  if (!env.pspWebhookSecret) {
+    return NextResponse.json({ error: "not_configured" }, { status: 503 });
+  }
+  if (!provider.verifyWebhook(raw, request.headers)) {
+    // 400, not 401: the provider retries on 5xx, and a bad signature will never
+    // become a good one.
+    return NextResponse.json({ error: "bad_signature" }, { status: 400 });
+  }
+  const event = provider.parseWebhook(raw);
+  if (!event) return NextResponse.json({ error: "bad_payload" }, { status: 400 });
+
+  // tenancy: exempt — stores a signature-verified provider event; the tenant is resolved when applied.
+  await withServiceTx(async (db) => {
+    await db.query(
+      `insert into app.webhook_events
+         (provider, external_event_id, event_type, occurred_at, payload)
+       values ($1, $2, $3, to_timestamp($4), $5)
+       on conflict (provider, external_event_id) do nothing`,
+      [pspName(), event.id, event.type, event.created, raw],
+    );
+  });
+
+  await enqueueNow(
+    QUEUES.webhookApply,
+    { provider: pspName(), external_event_id: event.id },
+    { key: `webhook.apply|${pspName()}|${event.id}` },
+  );
+
+  // 200 immediately. The provider's retry budget is not the place to do work.
+  return NextResponse.json({ received: true });
+}
+
+/** Applies a stored provider event. Called by the webhook.apply worker. */
+export async function applyPspEvent(externalEventId: string, providerName: string = pspName()): Promise<string> {
+  // Work that must happen only after commit, and outside the transaction:
+  // notifications, and the trial reminder's email (an external call).
+  const after: (() => Promise<unknown>)[] = [];
+
+  const outcome = await withServiceTx(async (db) => {
+    // Tenant predicate: the event row by provider id; the tenant is resolved from the ids the event carries.
+    const row = await db.maybe<{
+      event_type: string;
+      occurred_at: Date;
+      payload: unknown;
+      applied_at: Date | null;
+    }>(
+      `select event_type, occurred_at, payload, applied_at from app.webhook_events
+        where provider = $1 and external_event_id = $2 for update`,
+      [providerName, externalEventId],
+    );
+    if (!row) return "unknown_event";
+    if (row.applied_at) return "already_applied";
+
+    const event = psp().normalizeEvent(row.event_type, row.payload);
+    const workspaceId = event.type === "ignored" ? null : await resolveWorkspace(db, idsOf(event));
+    let result = "ignored";
+    if (workspaceId) result = await applyEvent(db, workspaceId, event, row.occurred_at, after);
+    else if (event.type !== "ignored") result = "unresolved_workspace";
+
+    await db.query(
+      `update app.webhook_events set applied_at = now(), apply_error = $3
+        where provider = $1 and external_event_id = $2`,
+      [providerName, externalEventId, result === "unresolved_workspace" ? "no workspace matched the event" : null],
+    );
+    return result;
+  });
+
+  for (const task of after) {
+    try {
+      await task();
+    } catch (err) {
+      console.error("[billing] post-commit task failed", err instanceof Error ? err.message : err);
+    }
+  }
+  return outcome;
+}
+
+async function applyEvent(
+  db: Db,
+  workspaceId: string,
+  event: PspEvent,
+  occurredAt: Date,
+  after: (() => Promise<unknown>)[],
+): Promise<string> {
+  switch (event.type) {
+    case "checkout.completed": {
+      if (event.customerId) await rememberCustomer(db, workspaceId, event.customerId);
+      const hours = Number(event.metadata.topup_hours ?? event.metadata.hours ?? 0);
+      if (event.mode === "payment" && hours > 0) {
+        const r = await applyPaidTopup(db, {
+          workspaceId,
+          paymentRef: event.paymentRef ?? `checkout:${event.checkoutId}`,
+          amountAgorot: event.amountTotal ?? 0,
+          currency: event.currency ?? "ils",
+          hours,
+          kind: "topup",
+          paidAt: occurredAt,
+        });
+        if (r.applied) after.push(() => notifyBilling(workspaceId, "billing.topup", "billing.topup.body"));
+        return r.applied ? "topup_applied" : "topup_duplicate";
+      }
+      if (event.mode === "subscription" && event.subscriptionId) {
+        // Links the ids so later events that carry no metadata still resolve.
+        // The subscription's state arrives with its own events.
+        await db.query(
+          `update app.subscriptions
+              set psp_customer_id = coalesce($2, psp_customer_id), psp_subscription_id = $3
+            where workspace_id = $1
+              and (psp_subscription_id is null or psp_subscription_id = $3
+                   or status not in ('active','trialing','past_due'))`,
+          [workspaceId, event.customerId, event.subscriptionId],
+        );
+        return "checkout_linked";
+      }
+      return "ignored";
+    }
+
+    case "subscription.changed":
+    case "subscription.deleted": {
+      const r = await mirrorSubscription(db, workspaceId, event.subscription, occurredAt);
+      if (r.planChanged) {
+        after.push(
+          () =>
+            notifyBilling(
+              workspaceId,
+              "billing.plan_changed",
+              r.planTo === "free" ? "billing.downgraded.body" : "billing.plan_changed.body",
+            ),
+          () =>
+            audit({
+              workspaceId,
+              action: "billing.plan_changed",
+              metadata: { from: r.planFrom, to: r.planTo, source: "webhook" },
+            }),
+        );
+      }
+      if (!r.applied) return "stale";
+      return event.type === "subscription.deleted" ? "subscription_lapsed" : "subscription_applied";
+    }
+
+    case "subscription.trial_will_end": {
+      await mirrorSubscription(db, workspaceId, event.subscription, occurredAt);
+      after.push(() => sendTrialReminder(workspaceId));
+      return "trial_reminder";
+    }
+
+    case "invoice.paid": {
+      if (event.amountPaid <= 0 || !event.paymentRef) return "zero_invoice";
+      const ctx = await db.maybe<{ display_name: string; interval: string | null }>(
+        `select p.display_name, s.interval
+           from app.workspaces w
+           join app.plans p on p.code = coalesce($2, w.plan_code)
+           left join app.subscriptions s on s.workspace_id = w.id
+          where w.id = $1`,
+        [workspaceId, event.metadata.plan_code ?? null],
+      );
+      const name = ctx?.display_name ?? "";
+      const interval = INTERVAL_LABEL[event.metadata.interval ?? ctx?.interval ?? "monthly"] ?? "";
+      const description =
+        event.billingReason === "subscription_update"
+          ? `עדכון מנוי ${name} (חיוב יחסי)`
+          : `מנוי ${name}${interval ? ` — ${interval}` : ""}`;
+      const inserted = await db.maybe<{ id: string }>(
+        `insert into app.billing_charges
+           (workspace_id, kind, psp_payment_ref, psp_invoice_id, description, amount_agorot, currency, paid_at)
+         values ($1, 'subscription', $2, $3, $4, $5, $6, $7)
+         on conflict (psp_payment_ref) do nothing
+         returning id`,
+        [workspaceId, event.paymentRef, event.invoiceId, description, event.amountPaid, event.currency.toUpperCase(), occurredAt],
+      );
+      if (inserted) await issueTaxDocument(db, inserted.id);
+      return inserted ? "charge_recorded" : "charge_duplicate";
+    }
+
+    case "invoice.payment_failed": {
+      await db.query(
+        `update app.subscriptions set status = 'past_due', updated_at = $2
+          where workspace_id = $1 and updated_at < $2
+            and ($3::text is null or psp_subscription_id = $3)`,
+        [workspaceId, occurredAt, event.subscriptionId],
+      );
+      after.push(() => notifyBilling(workspaceId, "billing.payment_failed", "billing.payment_failed.body"));
+      return "payment_failed";
+    }
+
+    case "payment.succeeded": {
+      const kind = event.metadata.kind;
+      const hours = Number(event.metadata.hours ?? event.metadata.topup_hours ?? 0);
+      if ((kind !== "auto_recharge" && kind !== "topup") || hours <= 0) return "ignored";
+      const r = await applyPaidTopup(db, {
+        workspaceId,
+        paymentRef: event.paymentRef,
+        amountAgorot: event.amount,
+        currency: event.currency,
+        hours,
+        kind,
+        paidAt: occurredAt,
+      });
+      if (r.applied) {
+        after.push(() =>
+          kind === "auto_recharge"
+            ? notifyBilling(workspaceId, "billing.auto_recharge", "billing.auto_recharge.body")
+            : notifyBilling(workspaceId, "billing.topup", "billing.topup.body"),
+        );
+      }
+      return r.applied ? "topup_applied" : "topup_duplicate";
+    }
+
+    case "payment.refunded": {
+      if (!event.paymentRef) return "ignored";
+      const charge = await db.maybe<{ id: string }>(
+        "select id from app.billing_charges where psp_payment_ref = $1 and workspace_id = $2",
+        [event.paymentRef, workspaceId],
+      );
+      if (!charge) return "refund_unmatched";
+      await recordRefund(db, charge.id, event.amountRefunded, event.latestRefundId ?? `${event.paymentRef}:${event.amountRefunded}`);
+      return "refund_recorded";
+    }
+
+    default:
+      return "ignored";
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "(#130429) Rate limit hit",
+    "type": "OAuthException",
+    "code": 130429,
+    "error_data": { "messaging_product": "whatsapp", "details": "Cloud API message throughput has been reached." },
+    "fbtrace_id": "C9dE1fG3hI5jK7lM9nO1pQ3"
+  }
+}

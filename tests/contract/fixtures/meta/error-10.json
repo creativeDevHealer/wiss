@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "(#10) Application does not have permission for this action",
+    "type": "OAuthException",
+    "code": 10,
+    "error_data": { "messaging_product": "whatsapp", "details": "The phone number is not registered to this WhatsApp Business Account." },
+    "fbtrace_id": "B8cD0eF2gH4iJ6kL8mN0oP2"
+  }
+}

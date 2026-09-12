@@ -1,0 +1,8 @@
+{
+  "error": {
+    "message": "Rate limit reached for whisper-1 in organization org-TestOrg0000000000000000 on requests per min (RPM): Limit 50, Used 50, Requested 1. Please try again in 1.2s. Visit https://platform.openai.com/account/rate-limits to learn more.",
+    "type": "requests",
+    "param": null,
+    "code": "rate_limit_exceeded"
+  }
+}

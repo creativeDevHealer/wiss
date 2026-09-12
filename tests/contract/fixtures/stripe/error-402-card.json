@@ -1,0 +1,18 @@
+{
+  "error": {
+    "charge": "ch_3Q2w3E4r5T6y7U8i0Declined",
+    "code": "card_declined",
+    "decline_code": "insufficient_funds",
+    "doc_url": "https://stripe.com/docs/error-codes/card-declined",
+    "message": "Your card has insufficient funds.",
+    "payment_intent": {
+      "id": "pi_3Q2w3E4r5T6y7U8i0Declined",
+      "object": "payment_intent",
+      "amount": 4500,
+      "currency": "ils",
+      "status": "requires_payment_method"
+    },
+    "request_log_url": "https://dashboard.stripe.com/test/logs/req_Declined0001",
+    "type": "card_error"
+  }
+}

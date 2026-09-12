@@ -1,0 +1,303 @@
+import "server-only";
+import { createHmac } from "node:crypto";
+import { NextResponse } from "next/server";
+import { hmacHex, safeEqual, sha256 } from "../crypto";
+import { withServiceTx, type Db } from "../db";
+import { env } from "../env";
+import { enqueue, idempotencyKey, QUEUES, type QueueName } from "../jobs";
+import { phoneLookupHash } from "../phone";
+import { isStopReply } from "../optout";
+
+/**
+ * Inbound webhooks from the meeting, delivery and conferencing platforms. §13.4, §15.4
+ *
+ * Every one follows §15.4:
+ *   1  read the raw body — do not parse first
+ *   2  verify the signature over the raw bytes; 401 on mismatch
+ *   3  reject a timestamp outside a 5-minute window, where the provider sends one
+ *   4  upsert app.webhook_events on (provider, external_event_id); a duplicate
+ *      is answered 200 and not processed again
+ *   5  enqueue a handler job; return 200 at once
+ * The handler applies the effect idempotently, off the request path — a slow
+ * handler inline turns a provider's retries into a storm. Unconfigured is 503,
+ * never an open endpoint.
+ */
+
+const REPLAY_WINDOW_SECONDS = 300;
+
+/**
+ * Records one event and enqueues its handler, in one transaction. Returns
+ * false for a duplicate. The payload stored is what the handler needs — never
+ * a phone number or a token.
+ */
+async function recordAndEnqueue(
+  db: Db,
+  input: {
+    provider: string;
+    externalEventId: string;
+    eventType: string;
+    occurredAt: Date;
+    payload: unknown;
+    queue: QueueName;
+  },
+): Promise<boolean> {
+  const row = await db.maybe<{ id: string }>(
+    `insert into app.webhook_events (provider, external_event_id, event_type, occurred_at, payload)
+     values ($1, $2, $3, $4, $5)
+     on conflict (provider, external_event_id) do nothing
+     returning id`,
+    [input.provider, input.externalEventId.slice(0, 300), input.eventType.slice(0, 120), input.occurredAt, JSON.stringify(input.payload ?? {})],
+  );
+  if (!row) return false;
+  await enqueue(
+    db,
+    input.queue,
+    { webhook_event_id: row.id, provider: input.provider },
+    { key: idempotencyKey(input.queue, [input.provider, row.id]) },
+  );
+  return true;
+}
+
+function timestampFrom(value: string | null): Date | null {
+  if (!value || !/^\d+(\.\d+)?$/.test(value)) return null;
+  const n = Number(value);
+  // Seconds or milliseconds, whichever the provider chose.
+  return new Date(n > 1e12 ? n : n * 1000);
+}
+
+function withinWindow(at: Date): boolean {
+  return Math.abs(Date.now() - at.getTime()) <= REPLAY_WINDOW_SECONDS * 1000;
+}
+
+// ---------------------------------------------------------------------------
+// Meeting bots (Vexa) — §8.2
+// ---------------------------------------------------------------------------
+
+/**
+ * POST /webhooks/bots
+ *
+ * Vexa signs `"{timestamp}.{raw body}"` with HMAC-SHA256 under the webhook
+ * secret: `X-Webhook-Signature: sha256=<hex>`, `X-Webhook-Timestamp: <unix s>`.
+ * Older deployments send only `Authorization: Bearer <secret>`; that is
+ * accepted only when no signature header is present, and still inside the
+ * replay window when a timestamp is. The event itself is not trusted for
+ * state: the handler asks the provider for the meeting's current status, so an
+ * out-of-order or replayed delivery cannot move a session backwards.
+ */
+export async function POST_botEvents(request: Request): Promise<Response> {
+  const secret = env.vexaWebhookSecret;
+  if (!secret) return NextResponse.json({ error: "not_configured" }, { status: 503 });
+
+  const raw = await request.text();
+  const tsHeader = request.headers.get("x-webhook-timestamp");
+  const signature = request.headers.get("x-webhook-signature");
+  const at = timestampFrom(tsHeader);
+
+  if (signature) {
+    if (!at || !withinWindow(at)) return NextResponse.json({ error: "stale_request" }, { status: 401 });
+    const offered = signature.replace(/^sha256=/i, "").trim().toLowerCase();
+    if (!safeEqual(offered, hmacHex(secret, `${tsHeader}.${raw}`))) {
+      return NextResponse.json({ error: "bad_signature" }, { status: 401 });
+    }
+  } else {
+    const bearer = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    if (!bearer || !safeEqual(bearer, secret)) return NextResponse.json({ error: "bad_signature" }, { status: 401 });
+    if (at && !withinWindow(at)) return NextResponse.json({ error: "stale_request" }, { status: 401 });
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "bad_payload" }, { status: 400 });
+  }
+
+  const eventType = String(payload.event_type ?? payload.event ?? payload.type ?? "unknown");
+  const eventId =
+    (typeof payload.event_id === "string" && payload.event_id) ||
+    (typeof payload.delivery_id === "string" && payload.delivery_id) ||
+    sha256(raw);
+
+  // Service pool: an inbound webhook has no user; the event is keyed by provider and event id.
+  await withServiceTx((db) =>
+    recordAndEnqueue(db, {
+      provider: "vexa",
+      externalEventId: eventId,
+      eventType,
+      occurredAt: at ?? new Date(),
+      payload,
+      queue: QUEUES.captureBotEvent,
+    }),
+  );
+  return NextResponse.json({ received: true });
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp — FR-DLV-022, FR-DLV-023
+// ---------------------------------------------------------------------------
+
+/** GET /webhooks/whatsapp — Meta's subscription handshake. */
+export async function GET_whatsappVerify(request: Request): Promise<Response> {
+  if (!env.whatsappVerifyToken) {
+    return NextResponse.json({ error: "not_configured" }, { status: 503 });
+  }
+  const url = new URL(request.url);
+  const mode = url.searchParams.get("hub.mode");
+  const token = url.searchParams.get("hub.verify_token") ?? "";
+  const challenge = url.searchParams.get("hub.challenge") ?? "";
+  if (mode === "subscribe" && safeEqual(token, env.whatsappVerifyToken)) {
+    return new NextResponse(challenge, { status: 200, headers: { "content-type": "text/plain" } });
+  }
+  return NextResponse.json({ error: "forbidden" }, { status: 403 });
+}
+
+interface MetaPayload {
+  entry?: {
+    changes?: {
+      value?: { messages?: { id?: string; from?: string; type?: string; text?: { body?: string }; timestamp?: string }[] };
+    }[];
+  }[];
+}
+
+/**
+ * Twilio's scheme: HMAC-SHA1, keyed by the auth token, over the full URL it
+ * called followed by every POST parameter as key+value in key order.
+ */
+function twilioSignature(authToken: string, url: string, params: Record<string, string>): string {
+  const data = url + Object.keys(params).sort().map((k) => k + params[k]).join("");
+  return createHmac("sha1", authToken).update(data).digest("base64");
+}
+
+/**
+ * POST /webhooks/whatsapp — inbound messages. Only STOP is acted on.
+ *
+ * Meta sends no timestamp header, so replay protection is the message id: each
+ * is recorded once in app.webhook_events. The stored payload holds the keyed
+ * hash of the number, never the number (§13.4).
+ */
+export async function POST_whatsappInbound(request: Request): Promise<Response> {
+  const raw = await request.text();
+  const inbound: { id: string; from: string; body: string; at: Date }[] = [];
+
+  if (env.whatsappProvider === "twilio") {
+    if (!env.twilioAuthToken) return NextResponse.json({ error: "not_configured" }, { status: 503 });
+    const params = Object.fromEntries(new URLSearchParams(raw));
+    const url = `${env.appUrl}${new URL(request.url).pathname}`;
+    const offered = request.headers.get("x-twilio-signature") ?? "";
+    if (!safeEqual(offered, twilioSignature(env.twilioAuthToken, url, params))) {
+      return NextResponse.json({ error: "bad_signature" }, { status: 401 });
+    }
+    const from = (params.From ?? "").replace(/^whatsapp:/, "");
+    if (from && params.Body) {
+      inbound.push({ id: params.MessageSid || params.SmsSid || sha256(raw), from, body: params.Body, at: new Date() });
+    }
+  } else {
+    if (!env.whatsappAppSecret) return NextResponse.json({ error: "not_configured" }, { status: 503 });
+    const offered = (request.headers.get("x-hub-signature-256") ?? "").replace(/^sha256=/, "");
+    if (!safeEqual(offered, hmacHex(env.whatsappAppSecret, raw))) {
+      return NextResponse.json({ error: "bad_signature" }, { status: 401 });
+    }
+    let payload: MetaPayload;
+    try {
+      payload = JSON.parse(raw) as MetaPayload;
+    } catch {
+      return NextResponse.json({ error: "bad_payload" }, { status: 400 });
+    }
+    for (const entry of payload.entry ?? []) {
+      for (const change of entry.changes ?? []) {
+        for (const m of change.value?.messages ?? []) {
+          if (m.type === "text" && m.from && m.text?.body) {
+            inbound.push({
+              id: m.id || sha256(`${m.from}|${m.timestamp ?? ""}|${m.text.body}`),
+              from: `+${m.from.replace(/^\+/, "")}`,
+              body: m.text.body,
+              at: timestampFrom(m.timestamp ?? null) ?? new Date(),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const stops = inbound.filter((m) => isStopReply(m.body));
+  if (stops.length) {
+    // Service pool: an inbound message has no user; each is keyed by its provider message id.
+    await withServiceTx(async (db) => {
+      for (const message of stops) {
+        await recordAndEnqueue(db, {
+          provider: "whatsapp",
+          externalEventId: message.id,
+          eventType: "stop",
+          occurredAt: message.at,
+          payload: { kind: "stop", phone_hash: phoneLookupHash(message.from) },
+          queue: QUEUES.integrationWebhook,
+        });
+      }
+    });
+  }
+
+  // 200 whatever the content: anything else makes the provider retry, and an
+  // ordinary reply is not this endpoint's to process.
+  return env.whatsappProvider === "twilio"
+    ? new NextResponse("<Response/>", { status: 200, headers: { "content-type": "text/xml" } })
+    : NextResponse.json({ received: true });
+}
+
+// ---------------------------------------------------------------------------
+// Zoom — FR-INT-013, FR-INT-014
+// ---------------------------------------------------------------------------
+
+/**
+ * POST /webhooks/zoom — URL validation and app deauthorization.
+ *
+ * Zoom signs `v0:{timestamp}:{body}` with the app's secret token, and the
+ * timestamp is held to the replay window. URL validation is answered inline
+ * (Zoom waits for it); a deauthorisation is recorded, de-duplicated and applied
+ * by the integrations worker, which deletes the connection and everything
+ * synced through it.
+ */
+export async function POST_zoomEvents(request: Request): Promise<Response> {
+  const secret = env.zoomWebhookSecret;
+  if (!secret) return NextResponse.json({ error: "not_configured" }, { status: 503 });
+
+  const raw = await request.text();
+  const ts = request.headers.get("x-zm-request-timestamp") ?? "";
+  const at = timestampFrom(ts);
+  if (!at || !withinWindow(at)) {
+    return NextResponse.json({ error: "stale_request" }, { status: 401 });
+  }
+  const offered = request.headers.get("x-zm-signature") ?? "";
+  if (!safeEqual(offered, `v0=${hmacHex(secret, `v0:${ts}:${raw}`)}`)) {
+    return NextResponse.json({ error: "bad_signature" }, { status: 401 });
+  }
+
+  let event: { event?: string; event_ts?: number; payload?: { plainToken?: string; user_id?: string; account_id?: string } };
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return NextResponse.json({ error: "bad_payload" }, { status: 400 });
+  }
+
+  if (event.event === "endpoint.url_validation" && event.payload?.plainToken) {
+    return NextResponse.json({
+      plainToken: event.payload.plainToken,
+      encryptedToken: hmacHex(secret, event.payload.plainToken),
+    });
+  }
+
+  if (event.event === "app_deauthorized" && event.payload?.user_id) {
+    // Service pool: the event names a Zoom account, not one of our users.
+    await withServiceTx((db) =>
+      recordAndEnqueue(db, {
+        provider: "zoom",
+        externalEventId: `${event.event}:${event.payload!.user_id}:${event.event_ts ?? sha256(raw)}`,
+        eventType: event.event!,
+        occurredAt: typeof event.event_ts === "number" ? new Date(event.event_ts) : at,
+        payload: { event: event.event, user_id: event.payload!.user_id, account_id: event.payload!.account_id ?? null },
+        queue: QUEUES.integrationWebhook,
+      }),
+    );
+  }
+
+  return NextResponse.json({ received: true });
+}
