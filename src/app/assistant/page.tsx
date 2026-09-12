@@ -529,11 +529,24 @@ function KnowledgeBase({
     }
     setKbError(null);
     setUploading(true);
-    const body = new FormData();
-    body.append("file", f);
     try {
-      const doc = await api<DocWire>("/assistant/kb", { method: "POST", body });
-      setDetail((d) => (d ? { ...d, documents: [doc, ...d.documents] } : d));
+      // Reserve, upload straight to storage, confirm: the file never passes
+      // through an API function, whose request body a serverless host caps
+      // (Vercel: 4.5 MB) below the knowledge base's own limit. §6.3
+      const mime = f.type || "application/octet-stream";
+      const slot = await api<{ document_id: string; upload_url: string; upload_headers: Record<string, string> }>(
+        "/assistant/kb/upload",
+        { method: "POST", json: { filename: f.name, bytes: f.size, mime } },
+      );
+      const put = await fetch(slot.upload_url, { method: "PUT", headers: slot.upload_headers, body: f });
+      if (!put.ok) {
+        throw new ApiError(put.status, put.status === 413 ? "payload_too_large" : "internal_error", "upload failed");
+      }
+      const doc = await api<DocWire>(`/assistant/kb/${encodeURIComponent(slot.document_id)}/complete`, {
+        method: "POST",
+        json: { filename: f.name, mime },
+      });
+      setDetail((d) => (d ? { ...d, documents: [doc, ...d.documents.filter((x) => x.id !== doc.id)] } : d));
     } catch (err) {
       setKbError(kbErrorText(err, detail.limits.kb_max_bytes, t));
     } finally {

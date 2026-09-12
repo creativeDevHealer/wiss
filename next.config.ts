@@ -69,6 +69,12 @@ const securityHeaders = [
   ...(dev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
 ];
 
+/** The Linux x64 ffmpeg/ffprobe builds a serverless function needs (see below). */
+const MEDIA_BINARIES = [
+  "./node_modules/ffmpeg-static/ffmpeg",
+  "./node_modules/ffprobe-static/bin/linux/x64/ffprobe",
+];
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -81,6 +87,20 @@ const nextConfig: NextConfig = {
   // resolved by path (lib/server/media.ts), and the document parsers load
   // their own workers and data files.
   serverExternalPackages: ["ffmpeg-static", "ffprobe-static", "unpdf", "mammoth"],
+  // Serverless deploys (Vercel) ship each function with only the files it
+  // traces, and the ffmpeg/ffprobe binaries are resolved by path at runtime,
+  // so tracing cannot see them. They are listed for the routes that reach
+  // media.ts — the job runner (every worker), health (transcoder check) and the
+  // browser live preview. Only the Linux x64 builds: the others would push a
+  // function past the platform's size limit.
+  outputFileTracingIncludes: {
+    "/api/v1/jobs/run": MEDIA_BINARIES,
+    "/api/v1/health": MEDIA_BINARIES,
+    "/api/v1/sessions/[id]/live": MEDIA_BINARIES,
+  },
+  outputFileTracingExcludes: {
+    "*": ["./node_modules/ffprobe-static/bin/darwin/**", "./node_modules/ffprobe-static/bin/win32/**"],
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

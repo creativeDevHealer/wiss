@@ -334,6 +334,51 @@ Code paths exist for all of these; set them and the capability turns on
 | Observability | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`; alert rules in `ops/alerts.yml` |
 | Legal pages | `LEGAL_ENTITY_*`, `PRIVACY_CONTACT_EMAIL`, `ACCESSIBILITY_COORDINATOR_*`, `HOSTING_PROVIDER`/`HOSTING_REGION`, `SUBPROCESSOR_REGIONS` |
 
+## Deploying to Vercel
+
+The repository is ready for Vercel with the project's **Root Directory set to
+`wiss-app`** (the parent folder holds the specs and assets).
+
+- **The job runner is a cron.** `vercel.json` calls `/api/v1/jobs/run` every
+  minute (Vercel sends `CRON_SECRET` as the Bearer token; the route accepts GET
+  for this). Per-minute crons need a **Pro** plan — on Hobby, crons run once a
+  day and the deploy rejects this schedule. On Hobby, remove the `crons` entry
+  and call the endpoint every minute from an external scheduler instead
+  (`curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<app>/api/v1/jobs/run`,
+  or `npm run worker` on any always-on machine with `APP_URL` pointed at the
+  deployment).
+- **Time limits.** Each run stops claiming jobs after 240 s of its 300 s limit;
+  what is left runs on the next tick. Streams (progress, chat, the live
+  assistant) reconnect when the platform ends them.
+- **Region.** Functions run in `iad1`, next to a Supabase project in
+  `us-east-1`. Change `regions` in `vercel.json` if the database is elsewhere.
+- **ffmpeg** ships inside the functions that need it (`outputFileTracingIncludes`
+  in `next.config.ts`); `/api/v1/health` reports `transcoder: true` when it
+  loaded.
+- **Uploads never pass through a function** (Vercel caps request bodies at
+  4.5 MB): media, recording chunks, avatars and knowledge-base documents all go
+  to storage by signed URL.
+- **Database connections.** Serverless instances multiply connections, and
+  Supabase's session pooler (port 5432) admits 15. Use the **transaction
+  pooler** — the same host on port **6543** — for `DATABASE_URL` on Vercel, with
+  `DATABASE_POOL_MAX=2`. The application sets its role and user only inside
+  transactions, which is what transaction pooling needs. Keep port 5432 for
+  `npm run migrate`.
+- **Storage must be `supabase`** (`STORAGE_DRIVER=supabase`): a function's disk
+  is temporary. Run `npm run setup` once against the project to create the
+  buckets.
+- **Environment variables** go in Vercel → Settings → Environment Variables:
+  everything from `.env` except `NODE_ENV` (Vercel sets it), with `APP_URL` and
+  `NEXT_PUBLIC_APP_URL` set to the deployment's https address, and
+  `HOSTING_PROVIDER=Vercel`, `HOSTING_REGION=iad1 (Washington, D.C.)`.
+- **Callbacks to register** with the new address: Supabase → Authentication →
+  URL Configuration (`https://<app>/**`); Google and Zoom OAuth redirect URIs
+  (`/api/v1/oauth/google_calendar/callback`, `/api/v1/oauth/zoom/callback`, and
+  the matching `GOOGLE_REDIRECT_URI` / `ZOOM_REDIRECT_URI`); webhooks for Vexa
+  (`node scripts/vexa-webhook.mjs --apply`), Stripe (`/api/v1/webhooks/psp`),
+  Resend (`/api/v1/webhooks/email`), Zoom (`/api/v1/webhooks/zoom`) and
+  WhatsApp (`/api/v1/webhooks/whatsapp`).
+
 ## Before launch
 
 - **Legal text.** `/privacy`, `/terms` and `/accessibility` are structured drafts

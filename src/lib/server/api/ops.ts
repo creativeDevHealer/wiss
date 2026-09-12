@@ -74,15 +74,29 @@ export const GET_health = publicRoute(async () => {
  * spend. `?secret=` is still accepted for schedulers that cannot set a header.
  */
 export async function POST_jobsRun(request: Request): Promise<Response> {
+  const started = Date.now();
   const denied = cronGuard(request, { allowQuery: true });
   if (denied) return denied;
 
   // Keys from an asynchronous KMS are loaded before any handler decrypts.
   await kmsReady().catch((err) => log.error("kms not ready for the job run", { err: errorFields(err) }));
   const fired = await tickSchedules();
-  const processed = await runOnce();
+  // No new job is claimed after JOB_RUN_BUDGET_MS, so the run finishes inside
+  // the route's maxDuration (scripts/gen-routes.mjs) with room for the job in
+  // hand; whatever is left waits for the next minute's tick.
+  const processed = await runOnce(25, { deadline: started + JOB_RUN_BUDGET_MS });
   return NextResponse.json({ schedules_fired: fired, jobs: processed });
 }
+
+/** 240 s of a 300 s function: a minute's margin for the last job claimed. */
+const JOB_RUN_BUDGET_MS = 240_000;
+
+/**
+ * GET /jobs/run — the same tick for platform schedulers that can only GET.
+ * Vercel Cron calls with GET and sends CRON_SECRET as the Bearer token, which
+ * cronGuard checks exactly as it does for POST.
+ */
+export const GET_jobsRun = POST_jobsRun;
 
 /**
  * GET /jobs/dead?queue=&limit= — dead letters awaiting a decision. §17.4

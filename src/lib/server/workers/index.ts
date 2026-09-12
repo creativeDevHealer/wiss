@@ -75,17 +75,29 @@ export interface RunReport {
  * Round-robin rather than queue-at-a-time, so a deep `understand.embed` backlog
  * cannot starve `capture.dispatch` — where the meeting is starting now.
  */
-export async function runOnce(budget = 25): Promise<RunReport[]> {
+export async function runOnce(
+  budget = 25,
+  options: {
+    /**
+     * Epoch ms after which no new job is claimed. A serverless platform ends the
+     * invocation at its duration limit; stopping early leaves unclaimed work for
+     * the next tick instead of a job cut off mid-run (whose lease would then
+     * have to expire before anyone retried it).
+     */
+    deadline?: number;
+  } = {},
+): Promise<RunReport[]> {
   const reports: RunReport[] = [];
   const queues = Object.keys(HANDLERS) as QueueName[];
+  const inTime = () => options.deadline === undefined || Date.now() < options.deadline;
 
   let processed = 0;
   let madeProgress = true;
 
-  while (processed < budget && madeProgress) {
+  while (processed < budget && madeProgress && inTime()) {
     madeProgress = false;
     for (const queue of queues) {
-      if (processed >= budget) break;
+      if (processed >= budget || !inTime()) break;
       const job = await claim(queue, WORKER_ID);
       if (!job) continue;
 

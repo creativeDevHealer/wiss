@@ -6,5 +6,7 @@ import { POST_ask } from "@/lib/server/api/ask";
 export const runtime = "nodejs";
 // Every endpoint reads request-scoped identity, so none of them are static.
 export const dynamic = "force-dynamic";
+// Long-running on serverless hosts: see scripts/gen-routes.mjs.
+export const maxDuration = 300;
 
 export { POST_ask as POST };
