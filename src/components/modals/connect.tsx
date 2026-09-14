@@ -1,9 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { TriangleAlert } from "@/components/icons";
 import { Modal } from "@/components/ui/Modal";
-import { GCalMark, ZoomMark } from "@/components/icons/brands";
 import { brand } from "@/lib/brand";
 import { useT } from "@/lib/i18n/client";
 import { api, ApiError } from "@/lib/store";
@@ -15,6 +13,11 @@ import { Footer, ScopeNote } from "./shared";
  * The OAuth start carries `return_to`, so the provider sends the person back
  * to the page they started from (onboarding returns to its step), and a
  * failure to start is said here rather than swallowed.
+ *
+ * Drawn as the reference dialogs (16, 17): one sentence and the two buttons.
+ * The Basic-account warning (FR-INT-014) and the read / never-touched scope
+ * (FR-INT-003) must still be said before the attempt, so they follow the
+ * sentence in small type.
  */
 export function useConnect() {
   const t = useT();
@@ -62,20 +65,17 @@ export function ConnectZoomModal({ open, onClose, returnTo }: { open: boolean; o
         />
       }
     >
-      <p className="text-[0.9rem] leading-6 text-[var(--ink-2)]">
+      <p className="text-[0.9375rem] leading-7 text-[var(--ink-2)]">
         {t.rich("cap.connect.zoom.body", { brand: <bdi>{brand.name}</bdi>, zoom: <bdi>Zoom</bdi> })}
       </p>
 
       {/* FR-INT-014: said before the attempt, not discovered after it fails. */}
-      <div className="mt-4 flex gap-2.5 rounded-xl border border-[var(--color-warn)] bg-[var(--color-warn-soft)] p-3.5 text-[0.8125rem] leading-5 text-[var(--ink)]">
-        <TriangleAlert size={16} className="mt-0.5 shrink-0 text-[var(--color-warn)]" />
-        <div>
-          <p className="font-bold">{t("cap.connect.zoom.basicTitle")}</p>
-          <p className="mt-0.5">{t.rich("cap.connect.zoom.basicBody", { zoom: <bdi>Zoom</bdi> })}</p>
-        </div>
-      </div>
+      <p className="mt-3 text-[0.75rem] leading-5 text-[var(--muted)]">
+        <span className="font-semibold text-[var(--ink-2)]">{t("cap.connect.zoom.basicTitle")}.</span>{" "}
+        {t.rich("cap.connect.zoom.basicBody", { zoom: <bdi>Zoom</bdi> })}
+      </p>
 
-      <ScopeNote icon={<ZoomMark size={18} />} reads={t("cap.connect.zoom.reads")} never={t("cap.connect.zoom.never")} />
+      <ScopeNote reads={t("cap.connect.zoom.reads")} never={t("cap.connect.zoom.never")} />
       {error ? (
         <p role="alert" className="mt-3 text-[0.8125rem] text-[var(--color-danger)]">
           {error}
@@ -105,19 +105,17 @@ export function ConnectCalendarModal({ open, onClose, returnTo }: { open: boolea
         />
       }
     >
-      <p className="text-[0.9rem] leading-6 text-[var(--ink-2)]">
+      <p className="text-[0.9375rem] leading-7 text-[var(--ink-2)]">
         {t.rich("cap.connect.calendar.body", {
           brand: <bdi>{brand.name}</bdi>,
-          meet: <bdi>Google Meet</bdi>,
+          meet: <bdi>Meet</bdi>,
           zoom: <bdi>Zoom</bdi>,
-          teams: <bdi>Microsoft Teams</bdi>,
         })}
       </p>
-      <ScopeNote
-        icon={<GCalMark size={18} />}
-        reads={t("cap.connect.calendar.reads")}
-        never={t("cap.connect.calendar.never")}
-      />
+      <p className="mt-3 text-[0.75rem] leading-5 text-[var(--muted)]">
+        {t.rich("cap.connect.calendar.more", { teams: <bdi>Microsoft Teams</bdi> })}
+      </p>
+      <ScopeNote reads={t("cap.connect.calendar.reads")} never={t("cap.connect.calendar.never")} />
       {error ? (
         <p role="alert" className="mt-3 text-[0.8125rem] text-[var(--color-danger)]">
           {error}

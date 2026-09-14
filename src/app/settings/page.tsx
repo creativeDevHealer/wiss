@@ -8,7 +8,7 @@ import {
   Bell,
   CreditCard,
   Settings as SettingsIcon,
-  Shield,
+  ShieldTick,
   User,
   UserPlus,
   UsersRound,
@@ -32,7 +32,7 @@ const TABS = [
   { key: "notifications", icon: Bell },
   { key: "team", icon: UserPlus },
   { key: "billing", icon: CreditCard },
-  { key: "security", icon: Shield },
+  { key: "security", icon: ShieldTick },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -55,38 +55,44 @@ function SettingsInner() {
 
   return (
     <>
-      <PageHeader title={t("settings.title")} />
+      {/* The reference header: "הגדרות חשבון" over the content column. The
+          sidebar keeps its short "הגדרות" (settings.title). */}
+      <PageHeader title={t("settings.pageTitle")} width="narrow" />
 
       {/* FR-SET-001: every tab is independently addressable by URL. */}
       <nav
         aria-label={t("settings.tabsLabel")}
         className="sticky top-0 z-20 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur"
       >
-        <ul className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-6 scroll-thin">
-          {TABS.map(({ key, icon: Icon }) => {
-            const active = key === tab;
-            return (
-              <li key={key}>
-                <button
-                  type="button"
-                  onClick={() => router.replace(`/settings?tab=${key}`, { scroll: false })}
-                  aria-current={active ? "page" : undefined}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 py-3.5 text-[0.875rem] font-semibold transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
-                    active
-                      ? "border-[var(--color-brand-600)] text-[var(--accent-brand-strong)]"
-                      : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
-                  }`}
-                >
-                  <Icon size={15} />
-                  {t(`settings.tabs.${key}` as TKey)}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        {/* Centred as in the reference; w-max + mx-auto still scrolls from the
+            start when the tabs are wider than the screen. */}
+        <div className="overflow-x-auto scroll-thin">
+          <ul className="mx-auto flex w-max gap-1 px-6">
+            {TABS.map(({ key, icon: Icon }) => {
+              const active = key === tab;
+              return (
+                <li key={key}>
+                  <button
+                    type="button"
+                    onClick={() => router.replace(`/settings?tab=${key}`, { scroll: false })}
+                    aria-current={active ? "page" : undefined}
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-3.5 text-[0.875rem] transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+                      active
+                        ? "border-[var(--color-brand-600)] font-semibold text-[var(--accent-brand-strong)]"
+                        : "border-transparent font-medium text-[var(--ink-2)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    <Icon size={15} variant="Bold" className={active ? "" : "text-[var(--muted)]"} />
+                    {t(`settings.tabs.${key}` as TKey)}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       </nav>
 
-      <main id="main" className="mx-auto max-w-3xl space-y-5 px-6 py-8">
+      <main id="main" className="mx-auto max-w-[49.5rem] space-y-5 px-6 py-6">
         {/* The tabs read the store, so they wait for the first load; before it
             they would present defaults as though they were this account's. */}
         {!ready ? (

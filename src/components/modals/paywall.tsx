@@ -6,14 +6,12 @@ import { Briefcase, Check, FileText, Sparkles, TriangleAlert, Zap } from "@/comp
 import { useDialogBehaviour } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { planCopy, type PlanAccent } from "@/lib/plans";
+import { planCopy, planHighlights, type PlanAccent } from "@/lib/plans";
 import {
   annualSaving,
   bestAnnualSaving,
   formatAgorot,
-  formatHours,
-  formatSessionLength,
-  normalisePlanCode,
+  hasFeature,
   planPrice,
   usePlans,
   type LivePlan,
@@ -23,14 +21,15 @@ import { useStore } from "@/lib/store";
 import type { Cycle } from "./shared";
 
 /**
- * The upgrade dialog. FR-BIL-011, FR-BIL-010, FR-ONB-013.
+ * The upgrade dialog. FR-BIL-011, FR-BIL-010.
  *
- * Live plans only (usePlans): prices, hours, seats and session lengths come
- * from the plan table, a missing price is an error that blocks the choice, and
- * Free is offered with the same card and the same button as every paid plan.
- * Choosing a paid plan goes to /checkout, which states the exact charge and
- * takes the terms before anything is charged — the dialog used to call the
- * checkout endpoint directly, without the terms, and so could never succeed.
+ * Live plans only (usePlans): Basic, Pro and Business, with the pricing page's
+ * lines, prices and calls to action (screenshots 40/41); a missing price is an
+ * error that blocks the choice. The trial is where a workspace already is, so
+ * it is not offered. Choosing a plan goes to /checkout, which states the exact
+ * charge and takes the terms before anything is charged — the dialog used to
+ * call the checkout endpoint directly, without the terms, and so could never
+ * succeed.
  */
 
 const ICON: Record<PlanAccent, React.ReactNode> = {
@@ -51,8 +50,8 @@ export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => 
 
   if (!open) return null;
 
-  const current = normalisePlanCode(user.plan);
-  const best = plans ? bestAnnualSaving(plans) : null;
+  const cards = plans?.filter((p) => !p.is_free) ?? null;
+  const best = cards ? bestAnnualSaving(cards) : null;
 
   return (
     <div
@@ -68,7 +67,7 @@ export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => 
         aria-modal="true"
         aria-labelledby="paywall-title"
         tabIndex={-1}
-        className="relative w-full max-w-[62rem] rounded-2xl bg-[var(--surface)] px-6 py-7 shadow-[var(--shadow-pop)] outline-none animate-pop-in sm:px-7"
+        className="relative w-full max-w-[56rem] rounded-2xl bg-[var(--surface)] px-6 py-7 shadow-[var(--shadow-pop)] outline-none animate-pop-in sm:px-7"
       >
         <button
           type="button"
@@ -119,32 +118,28 @@ export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => 
               {t("plat.common.tryAgain")}
             </Button>
           </div>
-        ) : loading || !plans ? (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-busy="true" aria-label={t("plat.plans.loading")}>
-            {[0, 1, 2, 3].map((i) => (
+        ) : loading || !cards ? (
+          <div className="mt-4 grid gap-3 md:grid-cols-3" aria-busy="true" aria-label={t("plat.plans.loading")}>
+            {[0, 1, 2].map((i) => (
               <div key={i} className="space-y-3 rounded-xl border border-[var(--line)] p-5">
                 <Skeleton w="50%" h={16} />
                 <Skeleton w="40%" h={28} />
-                <Skeleton w="100%" h={70} r={10} />
+                <Skeleton w="100%" h={120} r={10} />
                 <Skeleton w="100%" h={44} r={12} />
               </div>
             ))}
           </div>
         ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {plans.map((plan) => (
+          <div className="mt-4 grid gap-3 md:grid-cols-3">
+            {cards.map((plan) => (
               <PaywallPlanCard
                 key={plan.code}
                 plan={plan}
                 cycle={cycle}
-                current={current === plan.code}
+                current={user.plan === plan.code}
                 onChoose={() => {
                   onClose();
-                  router.push(
-                    plan.is_free
-                      ? "/settings?tab=billing"
-                      : `/checkout?plan=${encodeURIComponent(plan.code)}&interval=${cycle}`,
-                  );
+                  router.push(`/checkout?plan=${encodeURIComponent(plan.code)}&interval=${cycle}`);
                 }}
               />
             ))}
@@ -226,7 +221,9 @@ function PaywallPlanCard({
               <span className="text-[1.75rem] font-extrabold leading-none text-[var(--ink)]">
                 <bdi>{formatAgorot(perMonth, t.locale)}</bdi>
               </span>
-              {!plan.is_free ? <span className="text-[0.8125rem] text-[var(--muted)]">{t("plat.pricing.perMonth")}</span> : null}
+              <span className="text-[0.8125rem] text-[var(--muted)]">
+                {t(hasFeature(plan, "workspace") ? "plat.pricing.perMonthTeam" : "plat.pricing.perMonth")}
+              </span>
             </div>
             {saving ? (
               <p className="mt-1 text-[0.75rem] text-[var(--accent-brand)]">
@@ -241,18 +238,18 @@ function PaywallPlanCard({
       </div>
 
       <ul className="mt-4 flex-1 space-y-2 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-        {[
-          t("plat.plans.hoursPerMonth", { hours: formatHours(plan.quota_seconds, t.locale) }),
-          t("plat.plans.sessionUpTo", { length: formatSessionLength(plan.max_session_seconds, t.locale) }),
-          plan.seats_included === 1 ? t("plat.plans.oneUser") : t("plat.plans.upToUsers", { n: plan.seats_included }),
-          ...(copy?.highlights ?? []),
-        ].map((line) => (
+        {planHighlights(plan, t.locale).map((line) => (
           <li key={line} className="flex items-start gap-2">
             <Check size={15} variant="Bold" className="mt-0.5 shrink-0 text-[var(--color-brand-400)]" />
             <span>{line}</span>
           </li>
         ))}
       </ul>
+      {plan.overage_cents_hour > 0 ? (
+        <p className="mt-3 text-[0.75rem] text-[var(--muted)]">
+          {t.rich("plat.pricing.overage", { price: <bdi>{formatAgorot(plan.overage_cents_hour, t.locale)}</bdi> })}
+        </p>
+      ) : null}
 
       <Button
         size="lg"
@@ -264,11 +261,11 @@ function PaywallPlanCard({
       >
         {current
           ? t("plat.paywall.current")
-          : plan.is_free
-            ? t("plat.paywall.toFree")
-            : plan.trial_days
-              ? t("plat.paywall.trialDays", { days: plan.trial_days })
-              : t("plat.paywall.choose", { plan: plan.display_name })}
+          : plan.trial_days
+            ? plan.trial_days === 7
+              ? t("plat.pricing.startWeekFree")
+              : t("plat.pricing.startTrial", { days: plan.trial_days })
+            : (copy?.cta ?? plan.display_name)}
       </Button>
     </section>
   );

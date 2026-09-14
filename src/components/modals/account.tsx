@@ -3,14 +3,16 @@
 import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Field, Input, Textarea } from "@/components/ui/primitives";
-import { SaveStatus, useSaveState } from "@/components/ui/SaveStatus";
+import { useSaveState } from "@/components/ui/SaveStatus";
+import { InlineSaveStatus } from "@/components/settings/ui";
 import { api, useStore } from "@/lib/store";
 import { useT } from "@/lib/i18n/client";
 import { Footer } from "./shared";
 
 /**
- * The quick profile editor from the utility rail. The same fields as
- * Settings → General's professional profile (C4), saved to the same endpoint.
+ * The quick profile editor from the utility rail ("הגדרות חשבון", reference
+ * 19). The same fields as Settings → General's professional profile (C4),
+ * saved to the same endpoint.
  *
  * It used to hand companyName and the rest to the store's patchUser, which
  * sent only the name and role — so everything else looked saved and was lost.
@@ -92,62 +94,86 @@ export function AccountSettingsModal({ open, onClose }: { open: boolean; onClose
     <Modal
       open={open}
       onClose={onClose}
-      title={t("general.professional.title")}
-      width="lg"
+      title={t("general.modal.title")}
       footer={
-        <div className="flex w-full flex-wrap items-center justify-between gap-3">
-          <SaveStatus state={save.state} message={save.message} />
-          <Footer primary={t("common.save")} onCancel={onClose} onPrimary={() => void submit()} />
-        </div>
+        <Footer
+          primary={t("common.save")}
+          disabled={save.state === "saving"}
+          onCancel={onClose}
+          onPrimary={() => void submit()}
+        />
       }
     >
-      <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">{t("general.professional.subtitle")}</p>
+      <p className="text-[0.9375rem] leading-7 text-[var(--ink-2)]">{t("general.modal.intro")}</p>
 
-      <div className="mt-4 space-y-3" aria-busy={loading}>
-        <Field label={t("general.name.title")} id="ac-name">
-          <Input
-            id="ac-name"
-            maxLength={120}
-            value={form.displayName}
-            onChange={(e) => setForm({ ...form, displayName: e.target.value })}
-          />
-        </Field>
-        <Field label={t("general.professional.role")} id="ac-role">
-          <Input
-            id="ac-role"
-            maxLength={120}
-            placeholder={t("general.professional.rolePlaceholder")}
-            value={form.role}
-            onChange={(e) => setForm({ ...form, role: e.target.value })}
-          />
-        </Field>
-        <Field label={t("general.professional.company")} id="ac-company">
-          <Input
-            id="ac-company"
-            maxLength={200}
-            placeholder={t("general.professional.companyPlaceholder")}
-            value={form.company}
-            onChange={(e) => setForm({ ...form, company: e.target.value })}
-          />
-        </Field>
-        <Field label={t("general.professional.description")} id="ac-does">
-          <Textarea
-            id="ac-does"
-            maxLength={2000}
-            placeholder={t("general.professional.descriptionPlaceholder")}
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-          />
-        </Field>
-        <Field label={t("general.professional.topics")} id="ac-topics" hint={t("general.professional.topicsHint")}>
-          <Textarea
-            id="ac-topics"
-            placeholder={t("general.professional.topicsPlaceholder")}
-            value={form.topics}
-            onChange={(e) => setForm({ ...form, topics: e.target.value })}
-          />
-        </Field>
+      <div aria-busy={loading}>
+        <h3 className="mt-5 text-[0.8125rem] font-bold text-[var(--ink)]">{t("general.modal.identity")}</h3>
+        <div className="mt-2">
+          <Field label={t("general.name.title")} id="ac-name">
+            <Input
+              id="ac-name"
+              className="py-2"
+              maxLength={120}
+              value={form.displayName}
+              onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+            />
+          </Field>
+        </div>
+
+        <h3 className="mt-5 text-[0.8125rem] font-bold text-[var(--ink)]">{t("general.modal.professional")}</h3>
+        <p className="mt-0.5 text-[0.75rem] text-[var(--muted)]">{t("general.modal.professionalHint")}</p>
+
+        <div className="mt-3 space-y-3">
+          <Field label={t("general.professional.role")} id="ac-role">
+            <Input
+              id="ac-role"
+              className="py-2"
+              maxLength={120}
+              placeholder={t("general.modal.rolePlaceholder")}
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
+            />
+          </Field>
+          <Field label={t("general.professional.company")} id="ac-company">
+            <Input
+              id="ac-company"
+              className="py-2"
+              maxLength={200}
+              placeholder={t("general.professional.companyPlaceholder")}
+              value={form.company}
+              onChange={(e) => setForm({ ...form, company: e.target.value })}
+            />
+          </Field>
+          <Field label={t("general.professional.description")} id="ac-does">
+            <Textarea
+              id="ac-does"
+              rows={2}
+              className="min-h-[3.5rem]"
+              maxLength={2000}
+              placeholder={t("general.professional.descriptionPlaceholder")}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+            />
+          </Field>
+          <Field label={t("general.professional.topics")} id="ac-topics">
+            <Textarea
+              id="ac-topics"
+              rows={2}
+              className="min-h-[3.5rem]"
+              aria-describedby="ac-topics-hint"
+              placeholder={t("general.professional.topicsPlaceholder")}
+              value={form.topics}
+              onChange={(e) => setForm({ ...form, topics: e.target.value })}
+            />
+            <p id="ac-topics-hint" className="sr-only">
+              {t("general.professional.topicsHint")}
+            </p>
+          </Field>
+        </div>
       </div>
+
+      {/* FR-SET-003: a save is said out loud; the line has no height until it does. */}
+      <InlineSaveStatus state={save.state} message={save.message} className="mt-3 empty:mt-0" />
     </Modal>
   );
 }

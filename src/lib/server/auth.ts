@@ -9,6 +9,7 @@ import { hashToken, newToken } from "./crypto";
 import { notify } from "./notify";
 import { audit } from "./audit";
 import { env } from "./env";
+import { retireOrphanedAccount } from "./accountDeletion";
 
 /**
  * The request principal. §16.1, §5.2
@@ -142,11 +143,11 @@ async function provisionRows(
      returning id`,
     [input.email, input.displayName, input.authUserId, input.verified],
   );
-  // Free is the entry plan (billing's 0037 retired "trial": the trial is now a
-  // card-gated trial of Pro, chosen after the first summary — FR-ONB-012).
+  // The trial ("התנסות") is the entry plan (billing's 0043); the card-gated
+  // trial of Pro is chosen separately — FR-ONB-012.
   const workspace = await db.one<{ id: string }>(
     `insert into app.workspaces (name, owner_user_id, plan_code, seat_limit)
-     values ($1, $2, 'free', (select seats_included from app.plans where code = 'free'))
+     values ($1, $2, 'trial', (select seats_included from app.plans where code = 'trial'))
      returning id`,
     [`${input.displayName}'s workspace`, user.id],
   );
@@ -454,6 +455,10 @@ async function appUserIdFor(authUser: User): Promise<string> {
     throw problem.forbidden("The signed-in account has no email address.");
   }
 
+  // Set when this sign-up retired an account whose login was deleted, so the
+  // deletion is audited once the transaction has committed.
+  let retiredOrphan: string | null = null;
+
   const result = await withServiceTx(async (db) => {
     // Service pool: provisioning runs before an app identity exists. Every
     // statement is keyed by this Supabase account's id or address.
@@ -486,10 +491,28 @@ async function appUserIdFor(authUser: User): Promise<string> {
       null;
 
     if (proven) {
-      // Adoption keeps a name the user chose, and only that. Before onboarding
-      // is completed the stored name was never confirmed by anyone: it is the
-      // email-local-part default the pre-0011 sign-up wrote. So until then the
-      // provider's name wins; afterwards it never overwrites.
+      // Fresh start. An account whose Supabase login was deleted outside the
+      // application (the dashboard) is treated as deleted: its data goes to the
+      // purge now and its address is released, so this sign-up provisions a
+      // new account with its own onboarding instead of inheriting the old one.
+      // Reading auth.users needs the service pool's owner role, which this
+      // transaction already runs under.
+      const orphan = await db.maybe<{ id: string }>(
+        `select id from app.users
+          where email = $1 and deleted_at is null and auth_user_id is not null
+            and not exists (select 1 from auth.users a where a.id = app.users.auth_user_id)`,
+        [email],
+      );
+      if (orphan) {
+        await retireOrphanedAccount(db, orphan.id);
+        retiredOrphan = orphan.id;
+      }
+
+      // Adoption is for accounts from before Supabase Auth (0011), which never
+      // had a login to lose. It keeps a name the user chose, and only that.
+      // Before onboarding is completed the stored name was never confirmed by
+      // anyone: it is the email-local-part default the pre-0011 sign-up wrote.
+      // So until then the provider's name wins; afterwards it never overwrites.
       const adopted = await db.maybe<{ id: string }>(
         `update app.users
             set auth_user_id = $1,
@@ -498,12 +521,7 @@ async function appUserIdFor(authUser: User): Promise<string> {
                   when onboarding_done_at is null and $3::text is not null then $3::text
                   else display_name
                 end
-          where email = $2 and deleted_at is null
-            and (auth_user_id is null
-                 -- Orphaned: the linked Supabase account was deleted. Reading
-                 -- auth.users needs the service pool's owner role, which this
-                 -- transaction already runs under.
-                 or not exists (select 1 from auth.users a where a.id = app.users.auth_user_id))
+          where email = $2 and deleted_at is null and auth_user_id is null
           returning id`,
         [authUser.id, email, providerName],
       );
@@ -545,6 +563,15 @@ async function appUserIdFor(authUser: User): Promise<string> {
     return { userId: created.userId, autojoin: null };
   });
 
+  if (retiredOrphan) {
+    await audit({
+      actorUserId: result.userId,
+      action: "account.deleted",
+      targetType: "user",
+      targetId: retiredOrphan,
+      metadata: { reason: "login_deleted_outside_app" },
+    });
+  }
   if (result.autojoin) await announceAutojoin(result.userId, email, result.autojoin);
   return result.userId;
 }

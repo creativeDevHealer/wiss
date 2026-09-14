@@ -202,9 +202,11 @@ export const POST_uploadCheck = route(async ({ principal, request }) => {
   return withUser(principal.userId, async (db) => {
     const state = await readQuota(db, principal.workspaceId);
     return {
-      ok: seconds <= state.remaining_seconds,
+      // A plan metered in meetings also needs a meeting left this month.
+      ok: seconds <= state.remaining_seconds && (!state.meetings || state.meetings.remaining > 0),
       requested_seconds: seconds,
       remaining_seconds: state.remaining_seconds,
+      meetings: state.meetings,
       period: state.period,
       topup_url: "/api/v1/billing/topup",
       billing_url: "/settings?tab=billing",

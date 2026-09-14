@@ -1,11 +1,13 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { useT } from "@/lib/i18n/client";
 
 export const WA_NUMBER = "055-989-9532";
 export type Cycle = "annual" | "monthly";
 
+/** The reference dialogs' footer: a wide blue primary and a small outlined "ביטול" on the end side. */
 export function Footer({
   primary,
   onPrimary,
@@ -30,28 +32,22 @@ export function Footer({
   );
 }
 
-/** FR-INT-003 / §10: say both what is read and what is never touched, at consent time. */
-export function ScopeNote({
-  icon,
-  reads,
-  never,
-}: {
-  icon: React.ReactNode;
-  reads: string;
-  never: string;
-}) {
+/**
+ * FR-INT-003 / §10: say both what is read and what is never touched, at
+ * consent time. Two small lines under the dialog's sentence — the reference
+ * dialogs (16, 17) carry no box here, so this stays secondary to them.
+ * `icon` is accepted for existing callers and no longer drawn.
+ */
+export function ScopeNote({ reads, never }: { icon?: ReactNode; reads: string; never: string }) {
   const t = useT();
   return (
-    <div className="mt-4 flex gap-3 rounded-xl bg-[var(--sunken)] p-3.5">
-      <span className="mt-0.5 shrink-0">{icon}</span>
-      <ul className="space-y-1 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-        <li>
-          <strong className="font-bold">{t("cap.connect.reads")}</strong> {reads}
-        </li>
-        <li>
-          <strong className="font-bold">{t("cap.connect.never")}</strong> {never}
-        </li>
-      </ul>
-    </div>
+    <ul className="mt-3 space-y-0.5 text-[0.75rem] leading-5 text-[var(--muted)]">
+      <li>
+        <span className="font-semibold text-[var(--ink-2)]">{t("cap.connect.reads")}</span> {reads}
+      </li>
+      <li>
+        <span className="font-semibold text-[var(--ink-2)]">{t("cap.connect.never")}</span> {never}
+      </li>
+    </ul>
   );
 }

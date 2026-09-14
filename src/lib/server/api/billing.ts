@@ -49,6 +49,8 @@ export const GET_plans = publicRoute(async () => {
         display_name: plan.display_name,
         currency: plan.currency,
         quota_seconds: plan.quota_seconds,
+        // A plan metered in meetings (the trial, 0043); null = hours only.
+        quota_meetings: plan.quota_meetings ?? null,
         seats_included: plan.seats_included,
         extra_seat_cents: plan.extra_seat_cents,
         overage_cents_hour: plan.overage_cents_hour,
@@ -644,7 +646,8 @@ export async function mirrorSubscription(
     ],
   );
 
-  const target = live ? plan.code : sub.status === "incomplete" ? null : "free";
+  // A subscription that ends falls back to the trial (0043), the entry plan.
+  const target = live ? plan.code : sub.status === "incomplete" ? null : "trial";
   let planFrom: string | null = null;
   let planTo: string | null = null;
   if (target) {
@@ -896,7 +899,7 @@ async function applyEvent(
             notifyBilling(
               workspaceId,
               "billing.plan_changed",
-              r.planTo === "free" ? "billing.downgraded.body" : "billing.plan_changed.body",
+              r.planTo === "trial" ? "billing.downgraded.body" : "billing.plan_changed.body",
             ),
           () =>
             audit({

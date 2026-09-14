@@ -453,7 +453,7 @@ export const GET_subscription = route(async ({ principal }) => {
   // Tenant predicate: the caller's own workspace.
   const eligible = await withService((db) => trialEligible(db, principal.workspaceId));
   return {
-    plan_code: principal.planCode === "trial" ? "free" : principal.planCode,
+    plan_code: principal.planCode,
     is_admin: principal.role === "admin",
     subscription: sub
       ? {
@@ -937,7 +937,7 @@ export const POST_refund = route(
           );
           await db.query(
             `update app.workspaces
-                set plan_code = 'free', seat_limit = (select seats_included from app.plans where code = 'free')
+                set plan_code = 'trial', seat_limit = (select seats_included from app.plans where code = 'trial')
               where id = $1`,
             [principal.workspaceId],
           );

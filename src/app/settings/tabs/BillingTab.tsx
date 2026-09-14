@@ -4,10 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import {
   CircleCheck,
   CircleX,
-  Clock,
   CreditCard,
+  Crown,
   Download,
   FileText,
+  RotateCw,
   TriangleAlert,
   Users,
 } from "@/components/icons";
@@ -15,7 +16,6 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { Chip, Field, Input, Pill, SectionCard, Toggle } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { QuotaBanner } from "@/components/shell/NavSidebar";
-import { featureLabel, type FeatureKey } from "@/lib/plans";
 import {
   formatAgorot,
   formatHours,
@@ -23,7 +23,7 @@ import {
   formatSessionLength,
   hasFeature,
   lastValidDay,
-  normalisePlanCode,
+  planPrice,
   refreshQuotaStatus,
   usePlans,
   useQuotaStatus,
@@ -34,14 +34,20 @@ import type { TKey } from "@/lib/i18n/translate";
 import { api, ApiError, useStore } from "@/lib/store";
 
 /**
- * Settings → Billing. FR-BIL-002 … -005, -012, -013, -015, FR-TEA-008, FR-SET-004.
+ * Settings → Billing — screenshots 37/38. FR-BIL-002 … -005, -012, -013, -015,
+ * FR-TEA-008, FR-SET-004.
  *
- * Every plan name, price, hour count and entitlement here is read from live
+ * Every plan name, price, quota figure and entitlement here is read from live
  * plan data (usePlans) — the table enforcement reads — and every action goes
  * to the server that performs it: cancelling, resuming, refunding a specific
  * purchase, buying hours, switching auto-recharge, changing extra seats and
  * editing the details printed on tax invoices. Card entry stays on the
  * provider's hosted pages (FR-BIL-014).
+ *
+ * The screenshots show a workspace on the trial: the subscription, the quota in
+ * meetings, what the plan includes, the payment method and auto-recharge, then
+ * "בחר תוכנית". Top-ups, seats, invoice details, invoices and purchases appear
+ * once they apply — a plan that sells hours, a subscription that has existed.
  */
 
 interface SubPayload {
@@ -86,20 +92,18 @@ const SUB_STATUSES = [
 type SubStatus = (typeof SUB_STATUSES)[number];
 const isSubStatus = (s: string): s is SubStatus => (SUB_STATUSES as readonly string[]).includes(s);
 
-const FEATURE_ORDER: FeatureKey[] = [
-  "transcript",
-  "summary",
-  "chat",
-  "keyword_search",
-  "delivery",
-  "auto_join",
-  "custom_vocab",
-  "cross_meeting",
-  "assistant",
-  "live_interim",
-  "knowledge_base",
-  "video",
-  "workspace",
+/**
+ * "מה כולל המנוי", in the order of 37.jpg. Each row is answered by the live
+ * plan: team members by the seats it includes, the rest by its feature flags.
+ */
+const INCLUDED: { key: "seats" | "summary" | "chat" | "assistant" | "live_interim" | "video" | "workspace"; on: (p: LivePlan) => boolean }[] = [
+  { key: "seats", on: (p) => p.seats_included > 1 },
+  { key: "summary", on: (p) => hasFeature(p, "summary") },
+  { key: "chat", on: (p) => hasFeature(p, "chat") },
+  { key: "assistant", on: (p) => hasFeature(p, "assistant") },
+  { key: "live_interim", on: (p) => hasFeature(p, "live_interim") },
+  { key: "video", on: (p) => hasFeature(p, "video") },
+  { key: "workspace", on: (p) => hasFeature(p, "workspace") },
 ];
 
 /** Problem codes this tab explains in its own words (plat.billing.errors.*). */
@@ -197,17 +201,66 @@ function LoadFailed({ onRetry, text }: { onRetry: () => void; text?: string }) {
   );
 }
 
+/**
+ * The card of 37.jpg: a small icon beside the title, an optional control at the
+ * inline end, and the content straight under the header — no icon tile, no
+ * divider.
+ */
+function BillingCard({
+  icon,
+  title,
+  subtitle,
+  action,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle?: string;
+  action?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  return (
+    <section className="surface px-6 py-5">
+      <header className="flex items-start gap-2.5">
+        <span className="mt-1 shrink-0 text-[var(--accent-brand)]" aria-hidden>
+          {icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[0.95rem] font-bold leading-6 text-[var(--ink)]">{title}</h2>
+          {subtitle ? <p className="text-[0.8125rem] leading-5 text-[var(--muted)]">{subtitle}</p> : null}
+        </div>
+        {action}
+      </header>
+      {children ? <div className="mt-4 space-y-3">{children}</div> : null}
+    </section>
+  );
+}
+
+/** The dashed empty-state box of 37/38 — no card, no auto-recharge. */
+function DashedNote({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="flex items-center gap-2.5 rounded-xl border border-dashed border-[var(--line-strong)] px-4 py-3.5 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
+      <CreditCard size={16} className="shrink-0 text-[var(--faint)]" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
 // ---------------------------------------------------------------------------
 
 export function BillingTab() {
   const t = useT();
   const { user } = useStore();
   const { byCode, error: plansError, reload: reloadPlans } = usePlans();
-  const plan = byCode(normalisePlanCode(user.plan));
+  const plan = byCode(user.plan);
   const sub = useLoad<SubPayload>("/billing/subscription");
   const isAdmin = sub.data?.is_admin ?? false;
   const pm = useLoad<PaymentMethodPayload>(isAdmin ? "/billing/payment-method" : null);
   const [flash, setFlash] = useState<TKey | null>(null);
+  const s = sub.data?.subscription ?? null;
+  const live = !!s && LIVE.includes(s.status);
+  // Hours are sold only on a plan that prices them; the trial counts meetings.
+  const sellsHours = !!plan && plan.overage_cents_hour > 0;
 
   // Back from the provider's hosted page. The plan and the hours change when
   // the provider's webhook lands, usually within seconds, so re-read a few times.
@@ -257,20 +310,36 @@ export function BillingTab() {
         <p className="surface px-6 py-4 text-[0.8125rem] leading-6 text-[var(--muted)]">{t("plat.billing.adminsOnly")}</p>
       ) : null}
 
-      <div id="topup" className="scroll-mt-24">
-        <TopUpCard plan={plan} isAdmin={isAdmin} />
-      </div>
-
       {isAdmin ? (
         <>
-          <AutoRechargeCard pm={pm} />
-          {plan && plan.extra_seat_cents !== null ? <SeatsCard state={sub} plan={plan} /> : null}
           <PaymentMethodCard pm={pm} />
+          <AutoRechargeCard pm={pm} sellsHours={sellsHours} />
+        </>
+      ) : null}
+
+      {sellsHours && plan ? (
+        <div id="topup" className="scroll-mt-24">
+          <TopUpCard plan={plan} isAdmin={isAdmin} />
+        </div>
+      ) : null}
+
+      {isAdmin && plan && plan.extra_seat_cents !== null ? <SeatsCard state={sub} plan={plan} /> : null}
+
+      {/* The invoice details, the invoices and the 14-day cancellations belong
+          to a workspace that has had a subscription (FR-BIL-013, FR-BIL-015). */}
+      {isAdmin && s ? (
+        <>
           <ProfileCard />
           <DocumentsCard />
           <PurchasesCard onChanged={() => void sub.reload()} windowDays={sub.data?.refund_window_days ?? 14} />
         </>
       ) : null}
+
+      <div className="flex justify-end">
+        <ButtonLink href="/pricing">
+          {t(live ? "plat.billing.subscription.changePlan" : "plat.billing.subscription.toPlans")}
+        </ButtonLink>
+      </div>
     </>
   );
 }
@@ -289,6 +358,7 @@ function SubscriptionCard({ state, plan }: { state: ReturnType<typeof useLoad<Su
   const until = s?.trial_end && trialing ? s.trial_end : s?.current_period_end;
   const date = (iso: string) => formatIsraelDate(iso, t.locale);
   const untilText = () => (until ? date(until) : t("plat.billing.subscription.periodEnd"));
+  const perMonth = plan && s && live ? planPrice(plan, s.interval === "annual" ? "annual" : "monthly") : null;
 
   async function act(path: "cancel" | "resume") {
     if (path === "cancel") {
@@ -319,188 +389,244 @@ function SubscriptionCard({ state, plan }: { state: ReturnType<typeof useLoad<Su
   }
 
   return (
-    <SectionCard icon={<CreditCard size={17} />} title={t("plat.billing.subscription.title")}>
-      <div className="space-y-4 border-t border-[var(--line)] px-6 py-5">
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[1.5rem] font-extrabold text-[var(--ink)]">
-            {plan ? <bdi>{plan.display_name}</bdi> : <Skeleton w={90} h={24} />}
-          </span>
-          {state.loading && !data ? (
-            <Skeleton w={70} h={20} r={999} />
+    <section aria-labelledby="billing-subscription" className="surface bg-clouds-soft overflow-hidden px-6 py-5">
+      <div className="flex items-start gap-3">
+        <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[var(--tint-brand-strong)] text-[var(--accent-brand)]">
+          <Crown size={22} variant="Bold" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 id="billing-subscription" className="text-[0.75rem] font-medium text-[var(--muted)]">
+            {t("plat.billing.subscription.title")}
+          </h2>
+          <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
+            <span className="text-[1.5rem] font-extrabold leading-8 text-[var(--ink)]">
+              {plan ? <bdi>{plan.display_name}</bdi> : <Skeleton w={90} h={24} />}
+            </span>
+            <span className="text-[0.875rem] text-[var(--muted)]">
+              {perMonth !== null ? (
+                <>
+                  <bdi>{formatAgorot(perMonth, t.locale)}</bdi> {t("plat.billing.subscription.perMonth")}
+                </>
+              ) : (
+                <span aria-hidden>--</span>
+              )}
+            </span>
+          </p>
+        </div>
+        {state.loading && !data ? (
+          <Skeleton w={70} h={20} r={999} />
+        ) : (
+          <Pill tone={s?.status === "past_due" ? "danger" : live ? (s!.cancel_at_period_end ? "warn" : "ok") : "neutral"}>
+            {!s || !live
+              ? t("plat.billing.subscription.noPaid")
+              : s.cancel_at_period_end
+                ? t("plat.billing.subscription.endsAtPeriodEnd")
+                : isSubStatus(s.status)
+                  ? t(`plat.billing.status.${s.status}` as const)
+                  : s.status}
+          </Pill>
+        )}
+      </div>
+
+      {state.error && !data ? (
+        <div className="mt-3">
+          <LoadFailed onRetry={() => void state.reload()} />
+        </div>
+      ) : null}
+
+      <div className="mt-5 grid overflow-hidden rounded-xl bg-[var(--surface)] text-[0.8125rem] sm:grid-cols-2">
+        <div className="px-4 py-3">
+          <p className="text-[var(--muted)]">{t("plat.cycle.label")}</p>
+          <p className="mt-1 font-semibold text-[var(--ink)]">
+            {s && live ? t(s.interval === "annual" ? "plat.cycle.annual" : "plat.cycle.monthly") : "-"}
+          </p>
+        </div>
+        {s && live ? (
+          <div className="px-4 py-3">
+            <p className="text-[var(--muted)]">
+              {t(
+                s.cancel_at_period_end
+                  ? "plat.billing.subscription.accessUntil"
+                  : trialing
+                    ? "plat.billing.subscription.firstCharge"
+                    : "plat.billing.subscription.nextCharge",
+              )}
+            </p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">{until ? <bdi>{date(until)}</bdi> : "—"}</p>
+          </div>
+        ) : (
+          <div aria-hidden className="hidden bg-[var(--sunken)] sm:block" />
+        )}
+      </div>
+
+      {s && trialing && !s.cancel_at_period_end ? (
+        <p className="mt-3 text-[0.8125rem] leading-6 text-[var(--muted)]">
+          {t.rich("plat.billing.subscription.trialEnds", { date: <bdi>{date(s.trial_end!)}</bdi> })}
+        </p>
+      ) : null}
+
+      {s?.status === "past_due" ? (
+        <p role="alert" className="mt-3 flex items-start gap-2 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2.5 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
+          <TriangleAlert size={15} className="mt-0.5 shrink-0" />
+          {t("plat.billing.subscription.pastDue")}
+        </p>
+      ) : null}
+
+      {note ? (
+        <div className="mt-3">
+          <NoteLine note={note} />
+        </div>
+      ) : null}
+
+      {data?.is_admin && s && live ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {s.cancel_at_period_end ? (
+            <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void act("resume")}>
+              {busy === "resume" ? t("plat.billing.subscription.resuming") : t("plat.billing.subscription.resume")}
+            </Button>
           ) : (
-            <Pill tone={s?.status === "past_due" ? "danger" : live ? (s!.cancel_at_period_end ? "warn" : "ok") : "neutral"}>
-              {!s || !live
-                ? t("plat.billing.subscription.noPaid")
-                : s.cancel_at_period_end
-                  ? t("plat.billing.subscription.endsAtPeriodEnd")
-                  : isSubStatus(s.status)
-                    ? t(`plat.billing.status.${s.status}` as const)
-                    : s.status}
-            </Pill>
+            <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void act("cancel")}>
+              {busy === "cancel"
+                ? t("plat.common.cancelling")
+                : trialing
+                  ? t("plat.billing.subscription.cancelTrial")
+                  : t("plat.billing.subscription.cancel")}
+            </Button>
           )}
         </div>
-
-        {state.error && !data ? <LoadFailed onRetry={() => void state.reload()} /> : null}
-
-        {s && live ? (
-          <dl className="grid gap-3 border-t border-[var(--line)] pt-4 text-[0.8125rem] sm:grid-cols-2">
-            <div>
-              <dt className="text-[var(--muted)]">{t("plat.cycle.label")}</dt>
-              <dd className="mt-0.5 text-[var(--ink)]">
-                {t(s.interval === "annual" ? "plat.cycle.annual" : "plat.cycle.monthly")}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--muted)]">
-                {t(
-                  s.cancel_at_period_end
-                    ? "plat.billing.subscription.accessUntil"
-                    : trialing
-                      ? "plat.billing.subscription.firstCharge"
-                      : "plat.billing.subscription.nextCharge",
-                )}
-              </dt>
-              <dd className="mt-0.5 text-[var(--ink)]">{until ? <bdi>{date(until)}</bdi> : "—"}</dd>
-            </div>
-            {trialing && !s.cancel_at_period_end ? (
-              <div className="sm:col-span-2 text-[var(--muted)]">
-                {t.rich("plat.billing.subscription.trialEnds", { date: <bdi>{date(s.trial_end!)}</bdi> })}
-              </div>
-            ) : null}
-          </dl>
-        ) : data && !state.loading ? (
-          <p className="text-[0.8125rem] leading-6 text-[var(--muted)]">
-            {t("plat.billing.subscription.freeWorkspace", {
-              trial: data.trial_eligible ? t("plat.billing.subscription.freeTrialNote") : "",
-            })}
-          </p>
-        ) : null}
-
-        {s?.status === "past_due" ? (
-          <p role="alert" className="flex items-start gap-2 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2.5 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
-            <TriangleAlert size={15} className="mt-0.5 shrink-0" />
-            {t("plat.billing.subscription.pastDue")}
-          </p>
-        ) : null}
-
-        <NoteLine note={note} />
-
-        <div className="flex flex-wrap gap-2">
-          {data?.is_admin && s && live ? (
-            s.cancel_at_period_end ? (
-              <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void act("resume")}>
-                {busy === "resume" ? t("plat.billing.subscription.resuming") : t("plat.billing.subscription.resume")}
-              </Button>
-            ) : (
-              <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void act("cancel")}>
-                {busy === "cancel"
-                  ? t("plat.common.cancelling")
-                  : trialing
-                    ? t("plat.billing.subscription.cancelTrial")
-                    : t("plat.billing.subscription.cancel")}
-              </Button>
-            )
-          ) : null}
-          <ButtonLink size="sm" variant={live ? "ghost" : "primary"} href="/pricing">
-            {live ? t("plat.billing.subscription.changePlan") : t("plat.billing.subscription.toPlans")}
-          </ButtonLink>
-        </div>
-      </div>
-    </SectionCard>
+      ) : null}
+    </section>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Quota. FR-BIL-002, FR-BIL-005
+// Quota — in the plan's own unit: meetings for the trial, hours for a paid
+// plan. FR-BIL-001, FR-BIL-002, FR-BIL-005
 // ---------------------------------------------------------------------------
 function QuotaCard() {
   const t = useT();
   const { quota, failed, refresh } = useQuotaStatus();
   const hours = (seconds: number) => formatHours(seconds, t.locale);
+  const meetings = quota?.meetings ?? null;
   const tone =
     quota?.warning === "exhausted"
       ? "bg-[var(--color-danger)]"
       : quota?.warning === "warning"
         ? "bg-[var(--color-warn)]"
         : "bg-[var(--color-brand-500)]";
-  const pct = quota && quota.entitled_seconds > 0 ? Math.min(100, (quota.consumed_seconds / quota.entitled_seconds) * 100) : 0;
+  const pct = !quota
+    ? 0
+    : meetings
+      ? meetings.limit > 0
+        ? Math.min(100, (meetings.used / meetings.limit) * 100)
+        : 100
+      : quota.entitled_seconds > 0
+        ? Math.min(100, (quota.consumed_seconds / quota.entitled_seconds) * 100)
+        : 0;
 
   return (
-    <SectionCard icon={<Clock size={17} />} title={t("plat.billing.quota.title")}>
-      <div className="space-y-2.5 border-t border-[var(--line)] px-6 py-5">
-        {!quota ? (
-          failed ? (
-            <LoadFailed onRetry={refresh} text={t("plat.billing.quota.loadFailed")} />
-          ) : (
-            <>
-              <Skeleton w="60%" h={14} />
-              <Skeleton w="100%" h={8} r={999} />
-            </>
-          )
+    <BillingCard icon={<CircleCheck size={17} variant="Bold" />} title={t("plat.billing.quota.title")}>
+      {!quota ? (
+        failed ? (
+          <LoadFailed onRetry={refresh} text={t("plat.billing.quota.loadFailed")} />
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[0.875rem]">
-              {/* One unit on every surface (FR-BIL-001). */}
-              <span className="text-[var(--muted)]">
-                {t.rich("plat.billing.quota.used", {
-                  used: <bdi>{hours(quota.consumed_seconds)}</bdi>,
-                  total: <bdi>{hours(quota.entitled_seconds)}</bdi>,
-                })}
-              </span>
-              <span className="font-semibold text-[var(--ink)]">
-                {t.rich("plat.billing.quota.remaining", { n: <bdi>{hours(quota.remaining_seconds)}</bdi> })}
-              </span>
-            </div>
-            <div
-              className="h-2 overflow-hidden rounded-full bg-[var(--sunken)]"
-              role="progressbar"
-              aria-label={t("plat.billing.quota.progressLabel")}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(pct)}
-              aria-valuetext={t("plat.billing.quota.used", {
-                used: hours(quota.consumed_seconds),
-                total: hours(quota.entitled_seconds),
+            <Skeleton w="60%" h={14} />
+            <Skeleton w="100%" h={8} r={999} />
+          </>
+        )
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[0.875rem]">
+            <span className="text-[var(--ink-2)]">
+              {t(meetings ? "plat.billing.quota.meetingsLabel" : "plat.billing.quota.hoursLabel")}
+            </span>
+            <span className="text-[var(--muted)]">
+              {meetings
+                ? t.rich("plat.billing.quota.meetingsFigures", {
+                    usage: (
+                      <strong className="font-bold text-[var(--ink)]">
+                        <bdi dir="ltr">
+                          {meetings.used} / {meetings.limit}
+                        </bdi>
+                      </strong>
+                    ),
+                    n: <bdi>{meetings.remaining}</bdi>,
+                  })
+                : t.rich("plat.billing.quota.hoursFigures", {
+                    usage: (
+                      <strong className="font-bold text-[var(--ink)]">
+                        <bdi dir="ltr">
+                          {hours(quota.consumed_seconds)} / {hours(quota.entitled_seconds)}
+                        </bdi>
+                      </strong>
+                    ),
+                    n: <bdi>{hours(quota.remaining_seconds)}</bdi>,
+                  })}
+            </span>
+          </div>
+          <div
+            className="h-2 overflow-hidden rounded-full bg-[var(--sunken)]"
+            role="progressbar"
+            aria-label={t("plat.billing.quota.progressLabel")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(pct)}
+            aria-valuetext={
+              meetings
+                ? t("plat.billing.quota.usedMeetings", { used: meetings.used, total: meetings.limit })
+                : t("plat.billing.quota.used", {
+                    used: hours(quota.consumed_seconds),
+                    total: hours(quota.entitled_seconds),
+                  })
+            }
+          >
+            <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} />
+          </div>
+          {!meetings && quota.topup_seconds > 0 ? (
+            <p className="text-[0.75rem] text-[var(--muted)]">
+              {t.rich("plat.billing.quota.topup", {
+                hours: <bdi>{hours(quota.topup_seconds)}</bdi>,
+                date: <bdi>{lastValidDay(quota.resets_at, t.locale)}</bdi>,
               })}
-            >
-              <div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} />
-            </div>
-            {quota.topup_seconds > 0 ? (
-              <p className="text-[0.75rem] text-[var(--muted)]">
-                {t.rich("plat.billing.quota.topup", {
-                  hours: <bdi>{hours(quota.topup_seconds)}</bdi>,
-                  date: <bdi>{lastValidDay(quota.resets_at, t.locale)}</bdi>,
-                })}
+            </p>
+          ) : null}
+          {!meetings && quota.held_seconds > 0 ? (
+            <p className="text-[0.75rem] text-[var(--muted)]">
+              {t.rich("plat.billing.quota.held", { hours: <bdi>{hours(quota.held_seconds)}</bdi> })}
+            </p>
+          ) : null}
+          <div aria-live="polite">
+            {quota.warning !== "none" ? (
+              <p
+                className={`flex items-start gap-2 text-[0.8125rem] font-semibold leading-5 ${
+                  quota.warning === "exhausted" ? "text-[var(--color-danger)]" : "text-[var(--color-warn)]"
+                }`}
+              >
+                <TriangleAlert size={15} className="mt-0.5 shrink-0" />
+                {t(
+                  quota.warning === "exhausted"
+                    ? meetings
+                      ? "plat.billing.quota.exhaustedMeetings"
+                      : "plat.billing.quota.exhausted"
+                    : "plat.billing.quota.warning",
+                )}
               </p>
             ) : null}
-            {quota.held_seconds > 0 ? (
-              <p className="text-[0.75rem] text-[var(--muted)]">
-                {t.rich("plat.billing.quota.held", { hours: <bdi>{hours(quota.held_seconds)}</bdi> })}
-              </p>
-            ) : null}
-            <div aria-live="polite">
-              {quota.warning !== "none" ? (
-                <p
-                  className={`flex items-start gap-2 text-[0.8125rem] font-semibold leading-5 ${
-                    quota.warning === "exhausted" ? "text-[var(--color-danger)]" : "text-[var(--color-warn)]"
-                  }`}
-                >
-                  <TriangleAlert size={15} className="mt-0.5 shrink-0" />
-                  {t(quota.warning === "exhausted" ? "plat.billing.quota.exhausted" : "plat.billing.quota.warning")}
-                </p>
-              ) : null}
-            </div>
-            {/* FR-BIL-002: state the reset rule wherever a quota is shown. */}
+          </div>
+          {/* FR-BIL-002: the reset rule beside a quota in hours. The trial's
+              card, as in 37.jpg, carries the figures alone. */}
+          {!meetings ? (
             <p className="text-[0.75rem] leading-5 text-[var(--muted)]">
               {t("plat.plans.quotaReset")}{" "}
               {t.rich("plat.billing.quota.nextReset", {
                 date: <bdi>{formatIsraelDate(quota.resets_at, t.locale)}</bdi>,
               })}
             </p>
-          </>
-        )}
-      </div>
-    </SectionCard>
+          ) : null}
+        </>
+      )}
+    </BillingCard>
   );
 }
 
@@ -510,47 +636,256 @@ function QuotaCard() {
 function IncludedCard({ plan }: { plan: LivePlan | null }) {
   const t = useT();
   return (
-    <SectionCard icon={<CircleCheck size={17} />} title={t("plat.billing.included.title")}>
-      <div className="space-y-3 border-t border-[var(--line)] px-6 py-5">
-        {!plan ? (
-          <Skeleton w="100%" h={80} r={10} />
-        ) : (
-          <>
-            <p className="text-[0.8125rem] text-[var(--muted)]">
-              {t.rich("plat.billing.included.summary", {
-                plan: <bdi>{plan.display_name}</bdi>,
-                hours: <bdi>{formatHours(plan.quota_seconds, t.locale)}</bdi>,
-                length: formatSessionLength(plan.max_session_seconds, t.locale),
-                users:
-                  plan.seats_included === 1
-                    ? t("plat.plans.oneUser")
-                    : t.rich("plat.plans.upToUsers", { n: <bdi>{plan.seats_included}</bdi> }),
+    <BillingCard
+      icon={<Crown size={17} variant="Bold" />}
+      title={t("plat.billing.included.title")}
+      action={
+        plan ? (
+          <span className="mt-1 text-[0.75rem] text-[var(--muted)]">
+            <bdi>{plan.display_name}</bdi>
+          </span>
+        ) : null
+      }
+    >
+      {!plan ? (
+        <Skeleton w="100%" h={80} r={10} />
+      ) : (
+        <ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+          {INCLUDED.map((item) => {
+            const on = item.on(plan);
+            return (
+              <li key={item.key} className="flex items-center gap-2 text-[0.875rem]">
+                {on ? (
+                  <CircleCheck
+                    size={16}
+                    variant="Bold"
+                    className="shrink-0 text-[color-mix(in_oklab,var(--color-brand-500)_60%,var(--surface))]"
+                  />
+                ) : (
+                  <CircleX size={16} variant="Bold" className="shrink-0 text-[var(--line-strong)]" />
+                )}
+                <span className={on ? "text-[var(--ink)]" : "text-[var(--faint)] line-through decoration-1"}>
+                  {t(`plat.billing.included.items.${item.key}` as const, { n: plan.seats_included })}
+                  <span className="sr-only">{t(on ? "plat.billing.included.on" : "plat.billing.included.off")}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </BillingCard>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Payment method — on the provider's hosted page (FR-BIL-014).
+// ---------------------------------------------------------------------------
+function PaymentMethodCard({ pm }: { pm: ReturnType<typeof useLoad<PaymentMethodPayload>> }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const card = pm.data?.card ?? null;
+
+  async function open() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await api<{ url: string }>("/billing/portal", { method: "POST", json: {} });
+      window.location.href = r.url;
+    } catch (err) {
+      setNote({ tone: "error", text: errorText(t, err, "plat.billing.payment.openFailed") });
+      setBusy(false);
+    }
+  }
+
+  return (
+    <BillingCard
+      icon={<CreditCard size={17} variant="Bold" />}
+      title={t("plat.billing.payment.title")}
+      action={
+        <Button size="sm" variant="soft" onClick={() => void open()} disabled={busy}>
+          {busy ? t("plat.common.opening") : card ? t("plat.billing.payment.manage") : t("plat.billing.payment.add")}
+        </Button>
+      }
+    >
+      {pm.loading ? (
+        <Skeleton w="100%" h={48} r={12} />
+      ) : pm.error ? (
+        <LoadFailed onRetry={() => void pm.reload()} />
+      ) : card ? (
+        <p className="flex items-center gap-2.5 rounded-xl border border-[var(--line)] px-4 py-3.5 text-[0.8125rem] text-[var(--ink-2)]">
+          <CreditCard size={16} className="shrink-0 text-[var(--accent-brand)]" />
+          <span>
+            <bdi dir="ltr">
+              {card.brand ?? "card"} •••• {card.last4 ?? "????"}
+            </bdi>
+            {card.exp_month && card.exp_year ? (
+              <>
+                {" "}
+                ·{" "}
+                {t.rich("plat.billing.payment.validUntil", {
+                  date: (
+                    <bdi dir="ltr">
+                      {String(card.exp_month).padStart(2, "0")}/{card.exp_year}
+                    </bdi>
+                  ),
+                })}
+              </>
+            ) : null}
+          </span>
+        </p>
+      ) : (
+        <DashedNote>{t("plat.billing.payment.none")}</DashedNote>
+      )}
+      <NoteLine note={note} />
+    </BillingCard>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Auto-recharge. FR-BIL-004 — off by default, needs a stored card, can be
+// switched off at any time. A plan that sells no hours (the trial) has nothing
+// to recharge, so the switch stays off there.
+// ---------------------------------------------------------------------------
+interface AutoState {
+  enabled: boolean;
+  hours: number;
+  threshold_seconds: number;
+  disabled_reason: string | null;
+  price_per_hour_agorot: number;
+  block_price_agorot: number;
+  max_per_period: number;
+}
+
+/** Why the server switched auto-recharge off (plat.billing.auto.disabled.*). */
+const DISABLED_REASONS = ["card_declined", "charge_refused", "authentication_required", "no_card"] as const;
+type DisabledReason = (typeof DISABLED_REASONS)[number];
+const isDisabledReason = (r: string): r is DisabledReason => (DISABLED_REASONS as readonly string[]).includes(r);
+
+function AutoRechargeCard({
+  pm,
+  sellsHours,
+}: {
+  pm: ReturnType<typeof useLoad<PaymentMethodPayload>>;
+  sellsHours: boolean;
+}) {
+  const t = useT();
+  const state = useLoad<AutoState>("/billing/auto-recharge");
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const s = state.data;
+  const card = pm.data?.card ?? null;
+
+  async function save(patch: Partial<{ enabled: boolean; hours: number; threshold_minutes: number }>) {
+    if (!s) return;
+    setSaving(true);
+    setNote(null);
+    try {
+      const next = await api<AutoState>("/billing/auto-recharge", {
+        method: "PUT",
+        json: {
+          enabled: patch.enabled ?? s.enabled,
+          hours: patch.hours ?? s.hours,
+          threshold_minutes: patch.threshold_minutes ?? Math.round(s.threshold_seconds / 60),
+        },
+      });
+      state.setData(next);
+      if (patch.enabled !== undefined) {
+        setNote({ tone: "ok", text: t(patch.enabled ? "plat.billing.auto.enabled" : "plat.billing.auto.turnedOff") });
+      }
+    } catch (err) {
+      setNote({ tone: "error", text: errorText(t, err, "plat.billing.saveFailed") });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const canEnable = !!card && sellsHours;
+  return (
+    <BillingCard
+      icon={<RotateCw size={17} />}
+      title={t("plat.billing.auto.title")}
+      subtitle={t("plat.billing.auto.subtitle")}
+      action={
+        <Toggle
+          label={t("plat.billing.auto.title")}
+          checked={!!s?.enabled}
+          onChange={(v) => void save({ enabled: v })}
+          disabled={!s || saving || (!s.enabled && !canEnable)}
+        />
+      }
+    >
+      {state.error && !s ? (
+        <LoadFailed onRetry={() => void state.reload()} />
+      ) : !s ? (
+        <Skeleton w="80%" h={14} />
+      ) : (
+        <>
+          {pm.loading ? (
+            <p className="text-[0.8125rem] text-[var(--muted)]" aria-live="polite">
+              {t("plat.billing.auto.checkingCard")}
+            </p>
+          ) : !card ? (
+            <DashedNote>
+              {pm.data && !pm.data.configured ? t("plat.billing.auto.notConfigured") : t("plat.billing.auto.noCard")}
+            </DashedNote>
+          ) : (
+            <p className="text-[0.8125rem] text-[var(--ink-2)]" aria-live="polite">
+              {t.rich("plat.billing.auto.savedCard", {
+                card: (
+                  <bdi dir="ltr">
+                    {card.brand ?? "card"} •••• {card.last4 ?? "????"}
+                  </bdi>
+                ),
               })}
             </p>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {FEATURE_ORDER.map((f) => {
-                const on = hasFeature(plan, f);
-                return (
-                  <li key={f} className="flex items-center gap-2 text-[0.875rem]">
-                    {on ? (
-                      <CircleCheck size={15} className="shrink-0 text-[var(--accent-brand)]" />
-                    ) : (
-                      <CircleX size={15} className="shrink-0 text-[var(--faint)]" />
-                    )}
-                    <span className={on ? "text-[var(--ink)]" : "text-[var(--faint)]"}>
-                      {featureLabel(f, t.locale)}
-                      <span className="sr-only">
-                        {t(on ? "plat.billing.included.on" : "plat.billing.included.off")}
-                      </span>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
-        )}
-      </div>
-    </SectionCard>
+          )}
+          {s.disabled_reason && !s.enabled ? (
+            <p role="status" className="flex items-start gap-2 text-[0.8125rem] text-[var(--color-warn)]">
+              <TriangleAlert size={15} className="mt-0.5 shrink-0" />
+              {isDisabledReason(s.disabled_reason)
+                ? t(`plat.billing.auto.disabled.${s.disabled_reason}` as const)
+                : t("plat.billing.auto.disabled.generic")}
+            </p>
+          ) : null}
+          {card && sellsHours ? (
+            <>
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("plat.billing.auto.hoursGroup")}>
+                <span className="me-1 text-[0.8125rem] text-[var(--muted)]">{t("plat.billing.auto.perCharge")}</span>
+                {[2, 5, 10, 20].map((h) => (
+                  <Chip key={h} selected={s.hours === h} onClick={() => !saving && void save({ hours: h })}>
+                    {t.rich("plat.format.hours", { n: <bdi>{h}</bdi> })}
+                  </Chip>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("plat.billing.auto.whenGroup")}>
+                <span className="me-1 text-[0.8125rem] text-[var(--muted)]">{t("plat.billing.auto.whenBelow")}</span>
+                {[30, 60, 120].map((m) => (
+                  <Chip
+                    key={m}
+                    selected={Math.round(s.threshold_seconds / 60) === m}
+                    onClick={() => !saving && void save({ threshold_minutes: m })}
+                  >
+                    {formatSessionLength(m * 60, t.locale)}
+                  </Chip>
+                ))}
+              </div>
+              <p className="rounded-xl bg-[var(--sunken)] px-4 py-3 text-[0.8125rem] leading-6 text-[var(--ink-2)]">
+                {t.rich("plat.billing.auto.explain", {
+                  threshold: formatSessionLength(s.threshold_seconds, t.locale),
+                  price: <bdi>{formatAgorot(s.block_price_agorot, t.locale)}</bdi>,
+                  hours: <bdi>{s.hours}</bdi>,
+                  max: <bdi>{s.max_per_period}</bdi>,
+                })}
+              </p>
+            </>
+          ) : null}
+          {/* FR-BIL-003: stated before any purchase, not after. */}
+          <p className="text-[0.75rem] leading-5 text-[var(--muted)]">{t("plat.billing.auto.hoursNote")}</p>
+          <NoteLine note={note} />
+        </>
+      )}
+    </BillingCard>
   );
 }
 
@@ -620,139 +955,6 @@ function TopUpCard({ plan, isAdmin }: { plan: LivePlan | null; isAdmin: boolean 
           {busy ? t("plat.billing.topup.opening") : t("plat.billing.topup.pay")}
         </Button>
         {!isAdmin ? <p className="text-[0.75rem] text-[var(--muted)]">{t("plat.billing.topup.adminsOnly")}</p> : null}
-      </div>
-    </SectionCard>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Auto-recharge. FR-BIL-004 — off by default, needs a stored card, can be
-// switched off at any time.
-// ---------------------------------------------------------------------------
-interface AutoState {
-  enabled: boolean;
-  hours: number;
-  threshold_seconds: number;
-  disabled_reason: string | null;
-  price_per_hour_agorot: number;
-  block_price_agorot: number;
-  max_per_period: number;
-}
-
-/** Why the server switched auto-recharge off (plat.billing.auto.disabled.*). */
-const DISABLED_REASONS = ["card_declined", "charge_refused", "authentication_required", "no_card"] as const;
-type DisabledReason = (typeof DISABLED_REASONS)[number];
-const isDisabledReason = (r: string): r is DisabledReason => (DISABLED_REASONS as readonly string[]).includes(r);
-
-function AutoRechargeCard({ pm }: { pm: ReturnType<typeof useLoad<PaymentMethodPayload>> }) {
-  const t = useT();
-  const state = useLoad<AutoState>("/billing/auto-recharge");
-  const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState<Note>(null);
-  const s = state.data;
-  const card = pm.data?.card ?? null;
-
-  async function save(patch: Partial<{ enabled: boolean; hours: number; threshold_minutes: number }>) {
-    if (!s) return;
-    setSaving(true);
-    setNote(null);
-    try {
-      const next = await api<AutoState>("/billing/auto-recharge", {
-        method: "PUT",
-        json: {
-          enabled: patch.enabled ?? s.enabled,
-          hours: patch.hours ?? s.hours,
-          threshold_minutes: patch.threshold_minutes ?? Math.round(s.threshold_seconds / 60),
-        },
-      });
-      state.setData(next);
-      if (patch.enabled !== undefined) {
-        setNote({ tone: "ok", text: t(patch.enabled ? "plat.billing.auto.enabled" : "plat.billing.auto.turnedOff") });
-      }
-    } catch (err) {
-      setNote({ tone: "error", text: errorText(t, err, "plat.billing.saveFailed") });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const canEnable = !!card;
-  return (
-    <SectionCard
-      icon={<CreditCard size={17} />}
-      title={t("plat.billing.auto.title")}
-      subtitle={t("plat.billing.auto.subtitle")}
-      action={
-        <Toggle
-          label={t("plat.billing.auto.title")}
-          checked={!!s?.enabled}
-          onChange={(v) => void save({ enabled: v })}
-          disabled={!s || saving || (!s.enabled && !canEnable)}
-        />
-      }
-    >
-      <div className="space-y-3 border-t border-[var(--line)] px-6 py-5">
-        {state.error && !s ? (
-          <LoadFailed onRetry={() => void state.reload()} />
-        ) : !s ? (
-          <Skeleton w="80%" h={14} />
-        ) : (
-          <>
-            <p className="text-[0.8125rem] text-[var(--ink-2)]" aria-live="polite">
-              {pm.loading
-                ? t("plat.billing.auto.checkingCard")
-                : card
-                  ? t.rich("plat.billing.auto.savedCard", {
-                      card: (
-                        <bdi dir="ltr">
-                          {card.brand ?? "card"} •••• {card.last4 ?? "????"}
-                        </bdi>
-                      ),
-                    })
-                  : pm.data && !pm.data.configured
-                    ? t("plat.billing.auto.notConfigured")
-                    : t("plat.billing.auto.noCard")}
-            </p>
-            {s.disabled_reason && !s.enabled ? (
-              <p role="status" className="flex items-start gap-2 text-[0.8125rem] text-[var(--color-warn)]">
-                <TriangleAlert size={15} className="mt-0.5 shrink-0" />
-                {isDisabledReason(s.disabled_reason)
-                  ? t(`plat.billing.auto.disabled.${s.disabled_reason}` as const)
-                  : t("plat.billing.auto.disabled.generic")}
-              </p>
-            ) : null}
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("plat.billing.auto.hoursGroup")}>
-              <span className="me-1 text-[0.8125rem] text-[var(--muted)]">{t("plat.billing.auto.perCharge")}</span>
-              {[2, 5, 10, 20].map((h) => (
-                <Chip key={h} selected={s.hours === h} onClick={() => !saving && void save({ hours: h })}>
-                  {t.rich("plat.format.hours", { n: <bdi>{h}</bdi> })}
-                </Chip>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("plat.billing.auto.whenGroup")}>
-              <span className="me-1 text-[0.8125rem] text-[var(--muted)]">{t("plat.billing.auto.whenBelow")}</span>
-              {[30, 60, 120].map((m) => (
-                <Chip
-                  key={m}
-                  selected={Math.round(s.threshold_seconds / 60) === m}
-                  onClick={() => !saving && void save({ threshold_minutes: m })}
-                >
-                  {formatSessionLength(m * 60, t.locale)}
-                </Chip>
-              ))}
-            </div>
-            <p className="rounded-xl bg-[var(--sunken)] px-4 py-3 text-[0.8125rem] leading-6 text-[var(--ink-2)]">
-              {t.rich("plat.billing.auto.explain", {
-                threshold: formatSessionLength(s.threshold_seconds, t.locale),
-                price: <bdi>{formatAgorot(s.block_price_agorot, t.locale)}</bdi>,
-                hours: <bdi>{s.hours}</bdi>,
-                max: <bdi>{s.max_per_period}</bdi>,
-              })}{" "}
-              {t("plat.plans.topupExpiry")}
-            </p>
-            <NoteLine note={note} />
-          </>
-        )}
       </div>
     </SectionCard>
   );
@@ -846,71 +1048,6 @@ function SeatsCard({ state, plan }: { state: ReturnType<typeof useLoad<SubPayloa
             </Button>
           </>
         )}
-      </div>
-    </SectionCard>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Payment method — on the provider's hosted page (FR-BIL-014).
-// ---------------------------------------------------------------------------
-function PaymentMethodCard({ pm }: { pm: ReturnType<typeof useLoad<PaymentMethodPayload>> }) {
-  const t = useT();
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<Note>(null);
-
-  async function open() {
-    setBusy(true);
-    setNote(null);
-    try {
-      const r = await api<{ url: string }>("/billing/portal", { method: "POST", json: {} });
-      window.location.href = r.url;
-    } catch (err) {
-      setNote({ tone: "error", text: errorText(t, err, "plat.billing.payment.openFailed") });
-      setBusy(false);
-    }
-  }
-
-  const card = pm.data?.card ?? null;
-  return (
-    <SectionCard
-      icon={<CreditCard size={17} />}
-      title={t("plat.billing.payment.title")}
-      subtitle={t("plat.billing.payment.subtitle")}
-      action={
-        <Button size="sm" variant="soft" onClick={() => void open()} disabled={busy}>
-          {busy ? t("plat.common.opening") : t("plat.billing.payment.manage")}
-        </Button>
-      }
-    >
-      <div className="space-y-2 border-t border-[var(--line)] px-6 py-4 text-[0.8125rem] text-[var(--ink-2)]">
-        {pm.loading ? (
-          <Skeleton w="45%" h={12} />
-        ) : pm.error ? (
-          <LoadFailed onRetry={() => void pm.reload()} />
-        ) : card ? (
-          <p>
-            <bdi dir="ltr">
-              {card.brand ?? "card"} •••• {card.last4 ?? "????"}
-            </bdi>
-            {card.exp_month && card.exp_year ? (
-              <>
-                {" "}
-                ·{" "}
-                {t.rich("plat.billing.payment.validUntil", {
-                  date: (
-                    <bdi dir="ltr">
-                      {String(card.exp_month).padStart(2, "0")}/{card.exp_year}
-                    </bdi>
-                  ),
-                })}
-              </>
-            ) : null}
-          </p>
-        ) : (
-          <p className="text-[var(--muted)]">{t("plat.billing.payment.none")}</p>
-        )}
-        <NoteLine note={note} />
       </div>
     </SectionCard>
   );

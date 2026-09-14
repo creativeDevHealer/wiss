@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Monitor, Shield, Trash2 } from "@/components/icons";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { CircleX, Download, Monitor, ShieldTick } from "@/components/icons";
 import { MfaEnrollment, RecoveryCodes } from "@/components/auth/MfaEnrollment";
 import { ReauthDialog, type ReauthMode } from "@/components/auth/ReauthDialog";
 import { SettingsSkeleton } from "@/components/skeletons";
 import { RetentionSetting } from "@/components/settings/RetentionSetting";
 import { Button } from "@/components/ui/Button";
-import { Input, Pill, SectionCard, SettingRow } from "@/components/ui/primitives";
+import { Input, Pill } from "@/components/ui/primitives";
+import { PillButton, SettingsCard, SettingsRow, StatusLine, pillClass } from "@/components/settings/ui";
 import { api, ApiError, useStore } from "@/lib/store";
 import { formatBytes } from "@/lib/format";
 import { useT, type Translator } from "@/lib/i18n/client";
@@ -17,11 +18,16 @@ import { useT, type Translator } from "@/lib/i18n/client";
  *
  *   Password           re-proves the current one; signs every session out
  *   Two-step           TOTP enrolment, ten recovery codes shown once, regenerate
+ *   Danger zone        account deletion: 30-day grace (NFR-042), typed
+ *                      confirmation, an explicit choice for meetings in shared
+ *                      workspaces (FR-TEA-007) — opened from its row
  *   Active sessions    every Supabase session for the account; sign one out, or
  *                      all others — each needs a sign-in from the last minutes
  *   Your data          the asynchronous archive (§21.3), downloadable for 24 h
- *   Delete account     30-day grace (NFR-042), typed confirmation, an explicit
- *                      choice for meetings in shared workspaces (FR-TEA-007)
+ *   Retention          workspace media auto-delete (C11, NFR-047)
+ *
+ * The first two cards are the reference capture (39); sessions, the archive
+ * and retention have no place in it, so they follow below.
  */
 
 interface MfaState {
@@ -81,12 +87,12 @@ export function SecurityTab() {
 
   return (
     <>
-      <SectionCard icon={<Shield size={17} />} title={t("security.card.title")} subtitle={t("security.card.subtitle")}>
-        <div className="border-t border-[var(--line)]">
-          <PasswordSetting hasPassword={deletion?.has_password ?? true} mfaEnabled={mfa.enabled} />
-          <MfaSetting state={mfa} email={user.email} onChange={loadMfa} />
-        </div>
-      </SectionCard>
+      <SettingsCard icon={<ShieldTick size={18} variant="Bold" />} title={t("security.card.title")} subtitle={t("security.card.subtitle")}>
+        <PasswordSetting hasPassword={deletion?.has_password ?? true} mfaEnabled={mfa.enabled} />
+        <MfaSetting state={mfa} email={user.email} onChange={loadMfa} />
+      </SettingsCard>
+
+      <DangerZone info={deletion} />
 
       <SessionsCard onNeedReauth={(then) => setReauth({ then })} />
 
@@ -94,14 +100,6 @@ export function SecurityTab() {
 
       {/* C11 (ops): workspace media auto-delete, NFR-047. */}
       <RetentionSetting />
-
-      {deletion ? (
-        <DeleteAccountCard info={deletion} />
-      ) : (
-        <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
-          {t("security.delete.loadFailed")}
-        </p>
-      )}
 
       <ReauthDialog
         open={reauth !== null}
@@ -163,27 +161,28 @@ function PasswordSetting({ hasPassword, mfaEnabled }: { hasPassword: boolean; mf
 
   return (
     <>
-      <SettingRow
+      <SettingsRow
         title={t("security.password.title")}
-        description={hasPassword ? t("security.password.hint") : t("security.password.noPassword")}
+        description={hasPassword ? t("security.password.recommend") : t("security.password.noPassword")}
         control={
           hasPassword ? (
-            <Button size="sm" variant="secondary" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+            <PillButton onClick={() => setOpen((v) => !v)} aria-expanded={open}>
               {open ? t("security.password.close") : t("security.password.change")}
-            </Button>
+            </PillButton>
           ) : null
         }
       />
       {open && hasPassword ? (
         done ? (
-          <p role="status" className="border-b border-[var(--line)] px-6 py-4 text-[0.875rem] text-[var(--color-ok)]">
+          <p role="status" className="border-b border-[var(--line)] py-4 text-[0.8125rem] text-[var(--color-ok)]">
             {t("security.password.done")}
           </p>
         ) : (
-          <form onSubmit={submit} className="space-y-3 border-b border-[var(--line)] px-6 py-4">
+          <form onSubmit={submit} className="space-y-3 border-b border-[var(--line)] py-4">
             <Input
               type="password"
               autoComplete="current-password"
+              className="py-2"
               aria-label={t("security.password.current")}
               placeholder={t("security.password.current")}
               value={current}
@@ -192,6 +191,7 @@ function PasswordSetting({ hasPassword, mfaEnabled }: { hasPassword: boolean; mf
             <Input
               type="password"
               autoComplete="new-password"
+              className="py-2"
               aria-label={t("security.password.new")}
               placeholder={t("security.password.new")}
               value={next}
@@ -203,25 +203,28 @@ function PasswordSetting({ hasPassword, mfaEnabled }: { hasPassword: boolean; mf
                 autoComplete="one-time-code"
                 maxLength={6}
                 dir="ltr"
+                className="py-2"
                 aria-label={t("security.password.code")}
                 placeholder={t("security.password.code")}
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
               />
             ) : null}
+            {/* The row carries the reference's advice; what a change does is said here, before it happens. */}
+            <p className="text-[0.75rem] text-[var(--muted)]">{t("security.password.hint")}</p>
             {error ? (
               <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
                 {error}
               </p>
             ) : null}
             <div className="flex gap-2">
-              <Button
-                size="sm"
+              <PillButton
+                variant="primary"
                 type="submit"
                 disabled={busy || !current || next.length < 10 || (mfaEnabled && code.length !== 6)}
               >
                 {busy ? t("security.password.saving") : t("security.password.submit")}
-              </Button>
+              </PillButton>
               <Button size="sm" variant="ghost" type="button" onClick={() => setOpen(false)}>
                 {t("common.cancel")}
               </Button>
@@ -274,11 +277,11 @@ function MfaSetting({ state, email, onChange }: { state: MfaState; email: string
   return (
     <>
       {state.reenroll_required && !state.enabled ? (
-        <p role="status" className="border-b border-[var(--line)] bg-[var(--color-warn-soft)] px-6 py-3 text-[0.8125rem] leading-5 text-[var(--ink)]">
+        <p role="status" className="mt-4 rounded-xl bg-[var(--color-warn-soft)] px-3 py-2 text-[0.75rem] leading-5 text-[var(--ink)]">
           {t("security.mfa.reenroll")}
         </p>
       ) : null}
-      <SettingRow
+      <SettingsRow
         last={!state.enabled && !enrolling && !error}
         title={t("security.mfa.title")}
         description={state.enabled ? t("security.mfa.on") : t("security.mfa.off")}
@@ -286,19 +289,19 @@ function MfaSetting({ state, email, onChange }: { state: MfaState; email: string
           state.enabled ? (
             <div className="flex items-center gap-2">
               <Pill tone="ok">{t("security.mfa.active")}</Pill>
-              <Button size="sm" variant="secondary" onClick={() => void disable()} disabled={busy}>
+              <PillButton onClick={() => void disable()} disabled={busy}>
                 {t("security.mfa.disable")}
-              </Button>
+              </PillButton>
             </div>
           ) : enrolling ? null : (
-            <Button size="sm" onClick={() => setEnrolling(true)}>
+            <PillButton variant="primary" onClick={() => setEnrolling(true)}>
               {t("security.mfa.enable")}
-            </Button>
+            </PillButton>
           )
         }
       />
       {enrolling ? (
-        <div className="border-b border-[var(--line)] px-6 py-4">
+        <div className="py-4">
           <MfaEnrollment
             email={email}
             autoStart
@@ -311,7 +314,7 @@ function MfaSetting({ state, email, onChange }: { state: MfaState; email: string
         </div>
       ) : null}
       {state.enabled ? (
-        <SettingRow
+        <SettingsRow
           last={!fresh && !error}
           title={t("security.recovery.title")}
           description={
@@ -320,14 +323,14 @@ function MfaSetting({ state, email, onChange }: { state: MfaState; email: string
               : `${t("security.recovery.subtitle")} ${t("security.recovery.remaining", { n: state.recovery_codes_remaining })}`
           }
           control={
-            <Button size="sm" variant="secondary" onClick={() => void regenerate()} disabled={busy}>
+            <PillButton onClick={() => void regenerate()} disabled={busy}>
               {t("security.recovery.regenerate")}
-            </Button>
+            </PillButton>
           }
         />
       ) : null}
       {fresh ? (
-        <div className="px-6 py-4">
+        <div className="py-4">
           <RecoveryCodes
             codes={fresh}
             email={email}
@@ -339,7 +342,7 @@ function MfaSetting({ state, email, onChange }: { state: MfaState; email: string
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="px-6 py-3 text-[0.8125rem] text-[var(--color-danger)]">
+        <p role="alert" className="pt-3 text-[0.8125rem] text-[var(--color-danger)]">
           {error}
         </p>
       ) : null}
@@ -461,35 +464,35 @@ function SessionsCard({ onNeedReauth }: { onNeedReauth: (then: () => void) => vo
   const others = data?.data.filter((s) => !s.current) ?? [];
 
   return (
-    <SectionCard
-      icon={<Monitor size={17} />}
+    <SettingsCard
+      icon={<Monitor size={18} variant="Bold" />}
       title={t("security.sessions.title")}
       subtitle={t("security.sessions.subtitle")}
       action={
         others.length > 0 ? (
-          <Button size="sm" variant="secondary" onClick={revokeOthers} disabled={busy !== null}>
+          <PillButton onClick={revokeOthers} disabled={busy !== null}>
             {busy === "others" ? t("security.sessions.revoking") : t("security.sessions.revokeOthers")}
-          </Button>
+          </PillButton>
         ) : undefined
       }
     >
       {loadError ? (
-        <div role="alert" className="flex items-center gap-3 border-t border-[var(--line)] px-6 py-4 text-[0.8125rem] text-[var(--color-danger)]">
+        <div role="alert" className="flex items-center gap-3 pt-4 text-[0.8125rem] text-[var(--color-danger)]">
           {t("security.sessions.loadFailed")}
           <Button size="sm" variant="ghost" onClick={() => void load()}>
             {t("common.retry")}
           </Button>
         </div>
       ) : !data ? (
-        <p role="status" className="border-t border-[var(--line)] px-6 py-4 text-[0.8125rem] text-[var(--muted)]">
+        <p role="status" className="pt-4 text-[0.8125rem] text-[var(--muted)]">
           {t("common.loading")}
         </p>
       ) : (
-        <ul className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+        <ul className="divide-y divide-[var(--line)]">
           {data.data.map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-3 px-6 py-3">
+            <li key={s.id} className="flex flex-wrap items-center gap-3 py-3">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-[0.875rem] font-semibold text-[var(--ink)]">
+                <div className="flex items-center gap-2 text-[0.875rem] font-bold text-[var(--ink)]">
                   <bdi>{describeAgent(s.user_agent, t)}</bdi>
                   {s.current ? <Pill tone="ok">{t("security.sessions.current")}</Pill> : null}
                 </div>
@@ -511,17 +514,12 @@ function SessionsCard({ onNeedReauth }: { onNeedReauth: (then: () => void) => vo
             </li>
           ))}
           {others.length === 0 ? (
-            <li className="px-6 py-3 text-[0.8125rem] text-[var(--muted)]">{t("security.sessions.empty")}</li>
+            <li className="py-3 text-[0.8125rem] text-[var(--muted)]">{t("security.sessions.empty")}</li>
           ) : null}
         </ul>
       )}
-      <p
-        role={message?.tone === "error" ? "alert" : "status"}
-        className={`px-6 pb-3 text-[0.8125rem] empty:hidden ${message?.tone === "error" ? "text-[var(--color-danger)]" : "text-[var(--color-ok)]"}`}
-      >
-        {message?.text ?? ""}
-      </p>
-    </SectionCard>
+      <StatusLine tone={message?.tone} text={message?.text} />
+    </SettingsCard>
   );
 }
 
@@ -585,78 +583,130 @@ function DataExportCard() {
 
   const busy = info?.status === "queued" || info?.status === "running";
   const canRequest = !busy && !requesting;
+  const hasBody = loadError || !!error || (!!info && (info.status !== "ready" || !!info.download_url));
 
   return (
-    <SectionCard
-      icon={<Download size={17} />}
+    <SettingsCard
+      icon={<Download size={18} variant="Bold" />}
       title={t("security.data.title")}
       subtitle={t("security.data.subtitle")}
       action={
         info?.status !== "ready" ? (
-          <Button size="sm" variant="secondary" onClick={() => void request()} disabled={!canRequest || info === undefined}>
-            {requesting ? t("security.data.requesting") : info && info.status !== "queued" && info.status !== "running" ? t("security.data.again") : t("security.data.request")}
-          </Button>
+          <PillButton onClick={() => void request()} disabled={!canRequest || info === undefined}>
+            {requesting
+              ? t("security.data.requesting")
+              : info && info.status !== "queued" && info.status !== "running"
+                ? t("security.data.again")
+                : t("security.data.request")}
+          </PillButton>
         ) : undefined
       }
     >
-      <div aria-live="polite" className="border-t border-[var(--line)] px-6 py-4 text-[0.8125rem] empty:hidden">
-        {loadError ? <p className="text-[var(--color-danger)]">{t("security.data.loadFailed")}</p> : null}
-        {info?.status === "queued" || info?.status === "running" ? (
-          <div className="space-y-1">
-            <p className="font-semibold text-[var(--ink)]">
-              {info.status === "queued" ? t("security.data.queued") : t("security.data.running")}
-            </p>
-            <p className="text-[var(--muted)]">{t("security.data.notifyNote")}</p>
-          </div>
-        ) : info?.status === "ready" && info.download_url ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="font-semibold text-[var(--ink)]">{t("security.data.ready")}</p>
-              <p className="text-[var(--muted)]">
-                {t("security.data.readyUntil", {
-                  when: info.expires_at
-                    ? new Date(info.expires_at).toLocaleString(t.intl, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jerusalem" })
-                    : "—",
-                })}
+      {hasBody ? (
+        <div aria-live="polite" className="pt-4 text-[0.8125rem]">
+          {loadError ? <p className="text-[var(--color-danger)]">{t("security.data.loadFailed")}</p> : null}
+          {info?.status === "queued" || info?.status === "running" ? (
+            <div className="space-y-1">
+              <p className="font-semibold text-[var(--ink)]">
+                {info.status === "queued" ? t("security.data.queued") : t("security.data.running")}
               </p>
-              <p className="text-[var(--muted)]">
-                <bdi>
-                  {t("security.data.counts", {
-                    sessions: info.counts?.sessions ?? 0,
-                    actions: info.counts?.action_items ?? 0,
-                    size: formatBytes(info.bytes ?? 0),
-                  })}
-                </bdi>
-              </p>
+              <p className="text-[var(--muted)]">{t("security.data.notifyNote")}</p>
             </div>
-            <a
-              href={info.download_url}
-              className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--color-brand-600)] px-4 text-[0.8125rem] font-bold text-white transition hover:bg-[var(--color-brand-700)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)]"
-            >
-              <Download size={15} />
-              {t("security.data.download")}
-            </a>
-          </div>
-        ) : info?.status === "failed" ? (
-          <p className="text-[var(--color-danger)]">
-            {info.error_code === "not_configured" ? t("security.data.notConfigured") : t("security.data.failed")}
-          </p>
-        ) : info?.status === "expired" ? (
-          <p className="text-[var(--muted)]">{t("security.data.expired")}</p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="mt-2 text-[var(--color-danger)]">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </SectionCard>
+          ) : info?.status === "ready" && info.download_url ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-[var(--ink)]">{t("security.data.ready")}</p>
+                <p className="text-[var(--muted)]">
+                  {t("security.data.readyUntil", {
+                    when: info.expires_at
+                      ? new Date(info.expires_at).toLocaleString(t.intl, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jerusalem" })
+                      : "—",
+                  })}
+                </p>
+                <p className="text-[var(--muted)]">
+                  <bdi>
+                    {t("security.data.counts", {
+                      sessions: info.counts?.sessions ?? 0,
+                      actions: info.counts?.action_items ?? 0,
+                      size: formatBytes(info.bytes ?? 0),
+                    })}
+                  </bdi>
+                </p>
+              </div>
+              <a href={info.download_url} className={pillClass("primary")}>
+                <Download size={15} />
+                {t("security.data.download")}
+              </a>
+            </div>
+          ) : info?.status === "failed" ? (
+            <p className="text-[var(--color-danger)]">
+              {info.error_code === "not_configured" ? t("security.data.notConfigured") : t("security.data.failed")}
+            </p>
+          ) : info?.status === "expired" ? (
+            <p className="text-[var(--muted)]">{t("security.data.expired")}</p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="mt-2 text-[var(--color-danger)]">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </SettingsCard>
   );
 }
 
 /* ------------------------------------------------------------------ */
 
-function DeleteAccountCard({ info }: { info: DeletionInfo }) {
+/**
+ * The reference's danger card (39): one row and a red "מחיקת חשבון" button.
+ * The button opens the whole deletion flow under the row — what is destroyed
+ * and when, the shared-workspace choice, the typed confirmation — so nothing
+ * is lost from it, and nothing is deleted by the first press.
+ */
+function DangerZone({ info }: { info: DeletionInfo | null }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const flowId = useId();
+  return (
+    <SettingsCard
+      tone="danger"
+      icon={<CircleX size={18} variant="Bold" />}
+      title={t("security.danger.title")}
+      subtitle={t("security.danger.subtitle")}
+    >
+      <SettingsRow
+        tone="danger"
+        last={!open && !!info}
+        title={t("security.delete.title")}
+        description={t("security.delete.subtitle")}
+        control={
+          <PillButton
+            variant="danger"
+            disabled={!info}
+            aria-expanded={open}
+            aria-controls={flowId}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? t("common.cancel") : t("security.delete.title")}
+          </PillButton>
+        }
+      />
+      {!info ? (
+        <p role="alert" className="pt-3 text-[0.8125rem] text-[var(--color-danger)]">
+          {t("security.delete.loadFailed")}
+        </p>
+      ) : null}
+      {info && open ? (
+        <div id={flowId}>
+          <DeleteAccountFlow info={info} />
+        </div>
+      ) : null}
+    </SettingsCard>
+  );
+}
+
+function DeleteAccountFlow({ info }: { info: DeletionInfo }) {
   const t = useT();
   const [confirm, setConfirm] = useState("");
   const [password, setPassword] = useState("");
@@ -711,130 +761,130 @@ function DeleteAccountCard({ info }: { info: DeletionInfo }) {
   }
 
   return (
-    <SectionCard tone="danger" icon={<Trash2 size={17} />} title={t("security.delete.title")} subtitle={t("security.delete.subtitle")}>
-      <div className="space-y-4 border-t border-[color-mix(in_oklab,var(--color-danger)_20%,transparent)] px-6 py-5">
-        {/* FR-AUTH-008: it says plainly what is destroyed, and when. */}
-        <ul className="list-disc space-y-1 ps-5 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-          <li>{t("security.delete.explainNow")}</li>
-          <li>{t("security.delete.explainLater", { days: info.grace_days })}</li>
-          <li>{t("security.delete.explainKept")}</li>
-        </ul>
+    <div className="space-y-4 pt-4">
+      {/* FR-AUTH-008: it says plainly what is destroyed, and when. */}
+      <ul className="list-disc space-y-1 ps-5 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
+        <li>{t("security.delete.explainNow")}</li>
+        <li>{t("security.delete.explainLater", { days: info.grace_days })}</li>
+        <li>{t("security.delete.explainKept")}</li>
+      </ul>
 
-        {blocked.length ? (
-          <p role="alert" className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] text-[var(--color-danger)]">
-            {t.rich("security.delete.ownershipBlocked", { list: <bdi>{blocked.map((w) => w.name).join(", ")}</bdi> })}
-          </p>
-        ) : null}
-        {transferring.length ? (
+      {blocked.length ? (
+        <p role="alert" className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] text-[var(--color-danger)]">
+          {t.rich("security.delete.ownershipBlocked", { list: <bdi>{blocked.map((w) => w.name).join(", ")}</bdi> })}
+        </p>
+      ) : null}
+      {transferring.length ? (
+        <p className="text-[0.8125rem] text-[var(--ink-2)]">
+          {t.rich("security.delete.ownedTeams", {
+            list: (
+              <bdi>
+                {transferring.map((w) => (w.successor_name ? `${w.name} → ${w.successor_name}` : w.name)).join(", ")}
+              </bdi>
+            ),
+          })}
+        </p>
+      ) : null}
+
+      {sharedCount > 0 ? (
+        <fieldset className="space-y-2">
+          <legend className="text-[0.875rem] font-bold text-[var(--ink)]">{t("security.delete.sharedTitle")}</legend>
           <p className="text-[0.8125rem] text-[var(--ink-2)]">
-            {t.rich("security.delete.ownedTeams", {
-              list: (
-                <bdi>
-                  {transferring.map((w) => (w.successor_name ? `${w.name} → ${w.successor_name}` : w.name)).join(", ")}
-                </bdi>
-              ),
+            {t.rich("security.delete.sharedHint", {
+              count: <bdi>{sharedCount}</bdi>,
+              workspaces: <bdi>{info.shared_workspaces.map((w) => w.name).join(", ")}</bdi>,
             })}
           </p>
-        ) : null}
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t("security.delete.sharedTitle")}>
+            {(
+              [
+                ["transfer", t("security.delete.transfer"), t("security.delete.transferHint")],
+                ["delete", t("security.delete.deleteThem"), t("security.delete.deleteHint")],
+              ] as const
+            ).map(([v, label, hint]) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={shared === v}
+                onClick={() => setShared(v)}
+                className={`rounded-xl border p-3 text-start transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+                  shared === v
+                    ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)]"
+                    : "border-[var(--line-strong)] bg-[var(--surface)] hover:border-[var(--color-brand-300)]"
+                }`}
+              >
+                <div className="text-[0.875rem] font-bold text-[var(--ink)]">{label}</div>
+                <p className="mt-0.5 text-[0.75rem] text-[var(--muted)]">{hint}</p>
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      ) : null}
 
-        {sharedCount > 0 ? (
-          <fieldset className="space-y-2">
-            <legend className="text-[0.875rem] font-bold text-[var(--ink)]">{t("security.delete.sharedTitle")}</legend>
-            <p className="text-[0.8125rem] text-[var(--ink-2)]">
-              {t.rich("security.delete.sharedHint", {
-                count: <bdi>{sharedCount}</bdi>,
-                workspaces: <bdi>{info.shared_workspaces.map((w) => w.name).join(", ")}</bdi>,
-              })}
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t("security.delete.sharedTitle")}>
-              {(
-                [
-                  ["transfer", t("security.delete.transfer"), t("security.delete.transferHint")],
-                  ["delete", t("security.delete.deleteThem"), t("security.delete.deleteHint")],
-                ] as const
-              ).map(([v, label, hint]) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="radio"
-                  aria-checked={shared === v}
-                  onClick={() => setShared(v)}
-                  className={`rounded-xl border p-3 text-start transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
-                    shared === v
-                      ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)]"
-                      : "border-[var(--line-strong)] hover:border-[var(--color-brand-300)]"
-                  }`}
-                >
-                  <div className="text-[0.875rem] font-bold text-[var(--ink)]">{label}</div>
-                  <p className="mt-0.5 text-[0.75rem] text-[var(--muted)]">{hint}</p>
-                </button>
-              ))}
-            </div>
-          </fieldset>
-        ) : null}
-
-        <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <label htmlFor="del-confirm" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
+            {t("security.delete.confirmLabel")}
+          </label>
+          <Input
+            id="del-confirm"
+            dir="ltr"
+            autoComplete="off"
+            className="py-2"
+            placeholder={info.email}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            aria-invalid={confirm.length > 0 && !confirmOk}
+          />
+        </div>
+        {info.has_password ? (
           <div className="space-y-1.5">
-            <label htmlFor="del-confirm" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-              {t("security.delete.confirmLabel")}
+            <label htmlFor="del-password" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
+              {t("security.delete.passwordLabel")}
             </label>
             <Input
-              id="del-confirm"
-              dir="ltr"
-              autoComplete="off"
-              placeholder={info.email}
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              aria-invalid={confirm.length > 0 && !confirmOk}
+              id="del-password"
+              type="password"
+              autoComplete="current-password"
+              className="py-2"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
             />
           </div>
-          {info.has_password ? (
-            <div className="space-y-1.5">
-              <label htmlFor="del-password" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-                {t("security.delete.passwordLabel")}
-              </label>
-              <Input
-                id="del-password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-          ) : (
-            <div className="flex flex-col justify-end gap-1.5 text-[0.8125rem]">
-              {needsGoogle ? (
-                <>
-                  <p className="text-[var(--ink-2)]">{t("security.delete.googleNeeded")}</p>
-                  <a
-                    href={`/api/v1/auth/google?reauth=1&next=${encodeURIComponent("/settings?tab=security")}`}
-                    className="inline-flex h-9 items-center justify-center rounded-xl border border-[var(--line-strong)] px-3 font-medium text-[var(--ink)] transition hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-                  >
-                    {t("security.delete.googleCta")}
-                  </a>
-                </>
-              ) : (
-                <p className="text-[var(--color-ok)]">{t("security.delete.googleDone")}</p>
-              )}
-            </div>
-          )}
-        </div>
-
-        {sharedCount > 0 && shared === null && confirmOk ? (
-          <p className="text-[0.75rem] text-[var(--muted)]">{t("security.delete.chooseShared")}</p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
-            {error}
-          </p>
-        ) : null}
-
-        <div className="flex justify-end">
-          <Button variant="danger" disabled={!ready} onClick={() => void remove()}>
-            {busy ? t("security.delete.deleting") : t("security.delete.submit")}
-          </Button>
-        </div>
+        ) : (
+          <div className="flex flex-col justify-end gap-1.5 text-[0.8125rem]">
+            {needsGoogle ? (
+              <>
+                <p className="text-[var(--ink-2)]">{t("security.delete.googleNeeded")}</p>
+                <a
+                  href={`/api/v1/auth/google?reauth=1&next=${encodeURIComponent("/settings?tab=security")}`}
+                  className={pillClass("outline")}
+                >
+                  {t("security.delete.googleCta")}
+                </a>
+              </>
+            ) : (
+              <p className="text-[var(--color-ok)]">{t("security.delete.googleDone")}</p>
+            )}
+          </div>
+        )}
       </div>
-    </SectionCard>
+
+      {sharedCount > 0 && shared === null && confirmOk ? (
+        <p className="text-[0.75rem] text-[var(--muted)]">{t("security.delete.chooseShared")}</p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex justify-end">
+        <PillButton variant="danger" disabled={!ready} onClick={() => void remove()}>
+          {busy ? t("security.delete.deleting") : t("security.delete.submit")}
+        </PillButton>
+      </div>
+    </div>
   );
 }

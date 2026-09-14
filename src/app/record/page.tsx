@@ -4,11 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AudioMix,
-  Check,
   ChevronDown,
   FileText,
   Headphones,
-  InfoCircle,
   Mic,
   Monitor,
   Pause,
@@ -23,7 +21,6 @@ import { LanguagePicker } from "@/components/capture/LanguagePicker";
 import { AssistantOverride, overridePayload, type AssistantOverrideValue } from "@/components/capture/AssistantOverride";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { Pill } from "@/components/ui/primitives";
 import { ChunkUploader, type UploadProgress } from "@/lib/chunkUploader";
 import { canStore } from "@/lib/consent";
 import { formatClock, formatDateTime } from "@/lib/format";
@@ -45,22 +42,16 @@ import { hasFeature, usePlans } from "@/lib/usePlans";
 
 type Source = "mic" | "system" | "both";
 
-/** Words for each source: cap.record.sources.<v>.label / .description. */
-const SOURCES: {
-  v: Source;
-  icon: React.ReactNode;
-  tone: string;
-  recommended?: boolean;
-}[] = [
-  {
-    v: "both",
-    icon: <Headphones size={16} />,
-    tone: "bg-[#f1ecfd] text-[#7c3aed]",
-    // FR-CAP-020: the only mode where diarization is meaningful, so it is the default.
-    recommended: true,
-  },
-  { v: "mic", icon: <Mic size={16} />, tone: "bg-[var(--tint-brand)] text-[var(--accent-brand)]" },
-  { v: "system", icon: <Monitor size={16} />, tone: "bg-[#e6f6ec] text-[#16a34a]" },
+/**
+ * Words for each source: cap.record.sources.<v>.label / .description. In the
+ * order of the reference screen, the microphone first and chosen by default;
+ * "both" says in its description that it is the mode that tells speakers
+ * apart (FR-CAP-020).
+ */
+const SOURCES: { v: Source; icon: (size: number) => React.ReactNode; tone: string }[] = [
+  { v: "mic", icon: (size) => <Mic size={size} />, tone: "bg-[var(--tint-brand)] text-[var(--accent-brand)]" },
+  { v: "system", icon: (size) => <Monitor size={size} />, tone: "bg-[#e6f6ec] text-[#16a34a]" },
+  { v: "both", icon: (size) => <Headphones size={size} />, tone: "bg-[#f1ecfd] text-[#7c3aed]" },
 ];
 
 const FEATURES = [
@@ -89,10 +80,11 @@ export default function RecordPage() {
   const router = useRouter();
   const consent = useRecordingConsent();
 
-  const [source, setSource] = useState<Source>("both");
+  const [source, setSource] = useState<Source>("mic");
   const [language, setLanguage] = useState<TranscriptLang>("he");
   const languageTouched = useRef(false);
   const [open, setOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [state, setState] = useState<RecState>("idle");
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
@@ -516,7 +508,7 @@ export default function RecordPage() {
     <>
       <PageHeader title={t("cap.record.title")} subtitle={t("cap.record.subtitle")} width="narrow" />
 
-      <main id="main" className={`mx-auto px-6 py-9 ${showPanel ? "max-w-5xl" : "max-w-[39rem]"}`}>
+      <main id="main" className={`mx-auto px-6 pb-12 pt-12 ${showPanel ? "max-w-5xl" : "max-w-[42rem]"}`}>
         {recoverable.length > 0 && !recording && state !== "finishing" ? (
           <section
             aria-label={t("cap.record.recover.label")}
@@ -555,7 +547,7 @@ export default function RecordPage() {
         ) : null}
 
         <div className={showPanel ? "grid items-start gap-5 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]" : ""}>
-          <div className="bg-clouds-soft rounded-lg border border-dashed border-[var(--color-brand-200)] px-6 py-10">
+          <div className="bg-clouds-soft rounded-2xl border border-dashed border-[var(--color-brand-200)] px-6 py-16">
             {recording || state === "finishing" ? (
               <RecordingPanel
                 elapsed={elapsed}
@@ -582,29 +574,27 @@ export default function RecordPage() {
                 onShowAssistant={() => setPanelOpen(true)}
               />
             ) : (
-              <div className="mx-auto flex max-w-sm flex-col items-center gap-4 text-center">
-                <span className="grid size-14 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
-                  <Mic size={24} />
+              <div className="mx-auto flex max-w-[24rem] flex-col items-center text-center">
+                <span className="grid size-16 place-items-center rounded-2xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] text-[var(--accent-brand)]">
+                  <Mic size={28} />
                 </span>
-                <div>
-                  <h2 className="text-[1.25rem] font-extrabold text-[var(--ink)]">{t("cap.record.title")}</h2>
-                  <p className="mt-1 text-[0.875rem] leading-6 text-[var(--muted)]">{t("cap.record.idle.hint")}</p>
-                </div>
+                <h2 className="mt-6 text-[1.1875rem] font-extrabold text-[var(--ink)]">{t("cap.record.title")}</h2>
+                <p className="mt-2 text-[0.875rem] leading-6 text-[var(--ink-2)]">{t("cap.record.idle.hint")}</p>
 
-                <div className="relative w-full">
+                {/* The source list opens in place, pushing the start button down. */}
+                <div className="mt-6 w-full max-w-[20rem]">
                   <button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
                     aria-expanded={open}
                     aria-haspopup="listbox"
                     aria-label={t("cap.record.idle.sourceAria", { source: currentLabel })}
-                    className="flex h-12 w-full items-center gap-2.5 rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-start transition hover:border-[var(--color-brand-300)]"
+                    className="flex h-[2.625rem] w-full items-center gap-2.5 rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] pe-3 ps-2 text-start transition hover:border-[var(--color-brand-300)]"
                   >
-                    <span className={`grid size-7 shrink-0 place-items-center rounded-lg ${current.tone}`}>{current.icon}</span>
-                    <span className="min-w-0 flex-1 truncate text-[0.9rem] font-semibold text-[var(--ink)]">{currentLabel}</span>
-                    {current.recommended ? <Pill tone="brand">{t("cap.record.idle.recommended")}</Pill> : null}
+                    <span className={`grid size-6 shrink-0 place-items-center rounded-full ${current.tone}`}>{current.icon(13)}</span>
+                    <span className="min-w-0 flex-1 truncate text-[0.875rem] font-medium text-[var(--ink)]">{currentLabel}</span>
                     <ChevronDown
-                      size={16}
+                      size={14}
                       className={`shrink-0 text-[var(--faint)] transition-transform ${open ? "rotate-180" : ""}`}
                     />
                   </button>
@@ -613,102 +603,67 @@ export default function RecordPage() {
                     <ul
                       role="listbox"
                       aria-label={t("cap.record.idle.sourceList")}
-                      className="absolute inset-x-0 top-[calc(100%+0.5rem)] z-20 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-1.5 shadow-[var(--shadow-pop)] animate-pop-in"
+                      className="mt-2 space-y-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-2 text-start animate-pop-in"
                     >
-                      {SOURCES.map((s) => (
-                        <li key={s.v}>
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={source === s.v}
-                            onClick={() => {
-                              setSource(s.v);
-                              setOpen(false);
-                            }}
-                            className={`flex w-full items-start gap-3 rounded-xl p-3 text-start transition ${
-                              source === s.v ? "bg-[var(--tint-brand)]" : "hover:bg-[var(--sunken)]"
-                            }`}
-                          >
-                            <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${s.tone}`}>{s.icon}</span>
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-center gap-2">
-                                <span className="text-[0.875rem] font-bold text-[var(--ink)]">
-                                  {t(`cap.record.sources.${s.v}.label` as TKey)}
+                      {SOURCES.map((s) => {
+                        const chosen = source === s.v;
+                        return (
+                          <li key={s.v}>
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={chosen}
+                              onClick={() => {
+                                setSource(s.v);
+                                setOpen(false);
+                              }}
+                              className={`flex w-full items-center gap-3 rounded-xl border p-3 text-start transition ${
+                                chosen
+                                  ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)]"
+                                  : "border-transparent hover:bg-[var(--sunken)]"
+                              }`}
+                            >
+                              <span className={`grid size-8 shrink-0 place-items-center rounded-full ${s.tone}`}>{s.icon(15)}</span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center gap-2">
+                                  <span className="text-[0.875rem] font-medium text-[var(--ink)]">
+                                    {t(`cap.record.sources.${s.v}.label` as TKey)}
+                                  </span>
+                                  {chosen ? (
+                                    <span className="text-[0.6875rem] text-[var(--accent-brand)]">{t("cap.record.idle.selected")}</span>
+                                  ) : null}
                                 </span>
-                                {s.recommended ? <Pill tone="brand">{t("cap.record.idle.recommended")}</Pill> : null}
+                                <span className="mt-0.5 block max-w-[12rem] text-[0.75rem] leading-4 text-[var(--muted)]">
+                                  {t(`cap.record.sources.${s.v}.description` as TKey)}
+                                </span>
                               </span>
-                              <span className="mt-0.5 block text-[0.75rem] leading-5 text-[var(--muted)]">
-                                {t(`cap.record.sources.${s.v}.description` as TKey)}
-                              </span>
-                            </span>
-                            {source === s.v ? <Check size={15} className="mt-1 shrink-0 text-[var(--accent-brand)]" /> : null}
-                          </button>
-                        </li>
-                      ))}
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : null}
                 </div>
 
-                <div className="w-full text-start">
-                  <LanguagePicker
-                    value={language}
-                    onChange={(l) => {
-                      languageTouched.current = true;
-                      setLanguage(l);
-                    }}
-                  />
-                </div>
-
-                {/* FR-RTA-001 — the assistant and the live transcript, together. */}
-                <label className="flex w-full items-start gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-start">
-                  <input
-                    type="checkbox"
-                    checked={assistantOn}
-                    onChange={(e) => {
-                      assistantTouched.current = true;
-                      setAssistantOn(e.target.checked);
-                    }}
-                    className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand-600)]"
-                  />
-                  <span>
-                    <span className="block text-[0.8125rem] font-bold text-[var(--ink)]">{t("cap.record.idle.assistant")}</span>
-                    <span className="block text-[0.75rem] leading-5 text-[var(--muted)]">{t("cap.record.idle.assistantHint")}</span>
-                  </span>
-                </label>
-
-                {assistantOn ? (
-                  <div className="w-full text-start">
-                    <AssistantOverride value={override} onChange={setOverride} disabled={busy} />
-                  </div>
-                ) : null}
-
-                <Button size="lg" block icon={<Mic size={16} />} onClick={() => void start()} disabled={busy}>
+                <button
+                  type="button"
+                  onClick={() => void start()}
+                  disabled={busy}
+                  className="mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-brand-600)] px-6 text-[0.875rem] font-bold text-white shadow-[var(--shadow-lift)] transition hover:bg-[var(--color-brand-700)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  <Mic size={16} />
                   {state === "starting" ? t("cap.record.idle.starting") : t("cap.record.idle.start")}
-                </Button>
+                </button>
 
-                {/* FR-CAP-021: what will be asked for, and why, before the browser asks. */}
-                <div className="w-full rounded-xl bg-[var(--sunken)] px-3 py-2.5 text-start text-[0.75rem] leading-5 text-[var(--ink-2)]">
-                  <p className="mb-1 flex items-center gap-1.5 font-bold text-[var(--ink)]">
-                    <InfoCircle size={13} />
-                    {t("cap.record.idle.willAsk")}
-                  </p>
-                  <ul className="list-disc space-y-1 ps-5">
-                    {needsMic ? (
-                      <li>
-                        {t("cap.record.idle.micAccess")}
-                        {micPermission === "granted"
-                          ? t("cap.record.idle.micGranted")
-                          : micPermission === "denied"
-                            ? t("cap.record.idle.micBlockedNote")
-                            : ""}
-                      </li>
-                    ) : null}
-                    {needsDisplay ? <li>{t("cap.record.idle.displayAccess")}</li> : null}
-                  </ul>
-                </div>
+                {/* FR-CAP-021: what the browser will ask for, before it asks; the
+                    explainer dialog then says why. */}
+                <p className="mt-3 text-[0.75rem] text-[var(--muted)]">
+                  {t(`cap.record.idle.needs.${source}` as TKey)}
+                  {needsMic && micPermission === "granted" ? t("cap.record.idle.micGranted") : null}
+                </p>
 
                 {micPermission === "denied" && needsMic ? (
-                  <p className="w-full rounded-xl bg-[var(--color-warn-soft)] px-3 py-2 text-start text-[0.8125rem] leading-5 text-[var(--ink)]">
+                  <p className="mt-3 w-full rounded-xl bg-[var(--color-warn-soft)] px-3 py-2 text-start text-[0.8125rem] leading-5 text-[var(--ink)]">
                     {t("cap.record.idle.micBlocked")}
                   </p>
                 ) : null}
@@ -716,7 +671,7 @@ export default function RecordPage() {
                 {error ? (
                   <p
                     role="alert"
-                    className="rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--color-danger)]"
+                    className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--color-danger)]"
                   >
                     {error}
                   </p>
@@ -737,17 +692,67 @@ export default function RecordPage() {
         </div>
 
         {!recording && state !== "finishing" ? (
-          <ul className="mt-8 grid gap-6 sm:grid-cols-3">
-            {FEATURES.map((f) => (
-              <li key={f.key}>
-                <div className="flex items-center gap-2 text-[var(--accent-brand)]">
-                  {f.icon}
-                  <span className="text-[0.875rem] font-bold text-[var(--ink)]">{t(`cap.features.${f.key}.title` as TKey)}</span>
-                </div>
-                <p className="mt-1 text-[0.8125rem] leading-5 text-[var(--muted)]">{t(`cap.features.${f.key}.body` as TKey)}</p>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="mt-10 grid gap-9 sm:grid-cols-3">
+              {FEATURES.map((f) => (
+                <li key={f.key} className="flex items-start gap-2">
+                  <span className="mt-0.5 shrink-0 text-[var(--accent-brand)]">{f.icon}</span>
+                  <span>
+                    <span className="block text-[0.8125rem] font-bold text-[var(--ink)]">{t(`cap.features.${f.key}.title` as TKey)}</span>
+                    <span className="mt-0.5 block text-[0.6875rem] leading-[1.125rem] text-[var(--muted)]">
+                      {t(`cap.features.${f.key}.body` as TKey)}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {/* FR-ASR-002 (this recording's language) and FR-RTA-001/016 (the
+                live assistant and its settings for this recording): one quiet
+                line under the page. The account's defaults apply until opened. */}
+            <div className="mt-10 text-center">
+              <button
+                type="button"
+                onClick={() => setOptionsOpen((v) => !v)}
+                aria-expanded={optionsOpen}
+                aria-controls="record-options"
+                className="inline-flex items-center gap-1 rounded text-[0.75rem] text-[var(--muted)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+              >
+                {t("cap.record.idle.options")}
+                <ChevronDown size={12} className={`transition-transform ${optionsOpen ? "rotate-180" : ""}`} />
+              </button>
+            </div>
+            {optionsOpen ? (
+              <div id="record-options" className="surface mx-auto mt-3 max-w-[26rem] space-y-4 p-5 animate-fade-up">
+                <LanguagePicker
+                  value={language}
+                  onChange={(l) => {
+                    languageTouched.current = true;
+                    setLanguage(l);
+                  }}
+                />
+
+                {/* FR-RTA-001 — the assistant and the live transcript, together. */}
+                <label className="flex w-full items-start gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-start">
+                  <input
+                    type="checkbox"
+                    checked={assistantOn}
+                    onChange={(e) => {
+                      assistantTouched.current = true;
+                      setAssistantOn(e.target.checked);
+                    }}
+                    className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand-600)]"
+                  />
+                  <span>
+                    <span className="block text-[0.8125rem] font-bold text-[var(--ink)]">{t("cap.record.idle.assistant")}</span>
+                    <span className="block text-[0.75rem] leading-5 text-[var(--muted)]">{t("cap.record.idle.assistantHint")}</span>
+                  </span>
+                </label>
+
+                {assistantOn ? <AssistantOverride value={override} onChange={setOverride} disabled={busy} /> : null}
+              </div>
+            ) : null}
+          </>
         ) : null}
       </main>
 

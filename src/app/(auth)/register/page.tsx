@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Eye, EyeOff, UserPlus } from "@/components/icons";
-import { AuthAlert, AuthShell, GoogleButton } from "@/components/auth/AuthShell";
+import { AuthAlert, AuthShell, GoogleButton, authSubmitClass } from "@/components/auth/AuthShell";
 import { Divider } from "@/components/ui/primitives";
 import { useStore, api, ApiError } from "@/lib/store";
 import { useT } from "@/lib/i18n/client";
@@ -95,7 +95,7 @@ function RegisterForm() {
   }
 
   return (
-    <AuthShell heading={t("auth.register.heading")} sub={t.rich("auth.register.sub", {})}>
+    <AuthShell heading={t("auth.register.heading")} sub={t("auth.register.sub")}>
       <h2 className="mb-3 text-center text-[1.125rem] font-extrabold text-[#0f172a]">
         {sent ? t("auth.register.checkInbox") : t("auth.register.title")}
       </h2>
@@ -135,7 +135,7 @@ function RegisterForm() {
         <>
           {error ? <AuthAlert>{error}</AuthAlert> : null}
 
-          <label className="mb-4 flex cursor-pointer items-start justify-center gap-2 text-[0.75rem] leading-5 text-[var(--ink-2)]">
+          <label className="mb-3 flex cursor-pointer items-start justify-start gap-2 text-[0.75rem] leading-5 text-[var(--ink-2)]">
             <input
               type="checkbox"
               checked={accepted}
@@ -187,7 +187,7 @@ function RegisterForm() {
           {expanded ? (
             <form
               id="register-form"
-              className="mt-4 space-y-3 animate-fade-up"
+              className="mt-3 space-y-3 animate-fade-up"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!accepted) {
@@ -199,7 +199,7 @@ function RegisterForm() {
             >
               <input
                 type="email"
-                className="field"
+                className="field rounded-xl"
                 placeholder={t("common.email")}
                 autoComplete="email"
                 aria-label={t("common.email")}
@@ -227,7 +227,7 @@ function RegisterForm() {
               <div className="relative">
                 <input
                   type={reveal ? "text" : "password"}
-                  className="field pe-11"
+                  className="field rounded-xl pe-11"
                   placeholder={t("auth.register.passwordPlaceholder")}
                   autoComplete="new-password"
                   aria-label={t("common.password")}
@@ -250,15 +250,7 @@ function RegisterForm() {
                 {password.length > 0 && !passwordOk ? t("auth.register.passwordTooShort") : ""}
               </p>
 
-              <button
-                type="submit"
-                disabled={!canSubmit || submitting}
-                className={`h-12 w-full rounded-xl text-[0.9375rem] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
-                  canSubmit
-                    ? "bg-[var(--color-brand-600)] text-white hover:bg-[var(--color-brand-700)]"
-                    : "cursor-not-allowed bg-[#f1f4f9] text-[#64748b]"
-                }`}
-              >
+              <button type="submit" disabled={!canSubmit || submitting} className={authSubmitClass(canSubmit)}>
                 {submitting ? t("auth.register.submitting") : t("auth.register.submit")}
               </button>
             </form>
@@ -270,7 +262,7 @@ function RegisterForm() {
         {t("auth.register.haveAccount")}{" "}
         <Link
           href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"}
-          className="font-bold text-[var(--accent-brand)] hover:underline"
+          className="font-medium text-[var(--accent-brand)] hover:underline"
         >
           {t("auth.register.signIn")}
         </Link>
@@ -281,7 +273,7 @@ function RegisterForm() {
 
 function Fallback() {
   const t = useT();
-  return <AuthShell heading={t("auth.register.heading")} sub="">{null}</AuthShell>;
+  return <AuthShell heading={t("auth.register.heading")} sub={t("auth.register.sub")}>{null}</AuthShell>;
 }
 
 export default function RegisterPage() {

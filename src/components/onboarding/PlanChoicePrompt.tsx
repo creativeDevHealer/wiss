@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { canStore } from "@/lib/consent";
 import { api, ApiError } from "@/lib/store";
 import { formatAgorot, formatHours, planPrice, usePlans, type LivePlan } from "@/lib/usePlans";
+import { planName } from "@/lib/plans";
 import { useT } from "@/lib/i18n/client";
 
 /**
@@ -16,12 +17,13 @@ import { useT } from "@/lib/i18n/client";
  *
  * The benchmark ends onboarding on a card wall before the first transcript,
  * with the free path styled as the lesser option. Here the choice waits until
- * GET /onboarding/plan-choice says a summary is ready, and Free and the trial
- * sit side by side in identical cards with identical buttons. Every name,
- * price, hour count and trial length is read from app.plans (usePlans, C6).
+ * GET /onboarding/plan-choice says a summary is ready, and staying on the
+ * trial ("התנסות", 5 meetings a month) and the Pro trial sit side by side in
+ * identical cards with identical buttons. Every name, price, meeting or hour
+ * count and trial length is read from app.plans (usePlans, C6).
  *
  * Mounted on the dashboard by the meetings area. Renders nothing unless the
- * caller is eligible (the workspace admin, on the free plan, with a ready
+ * caller is eligible (the workspace admin, on the trial, with a ready
  * summary, who has not chosen yet). "Decide later" hides it for this browser
  * session (remembered across reloads only with storage consent, NFR-044); the
  * choice itself is recorded on the server.
@@ -95,7 +97,9 @@ export function PlanChoicePrompt() {
   }
   if (!eligible || hidden) return null;
 
-  const free: LivePlan | null = plans?.find((p) => p.is_free) ?? byCode("free");
+  // The plan a workspace is on before it pays: the trial (0043).
+  const free: LivePlan | null = byCode("trial") ?? plans?.find((p) => p.is_free) ?? null;
+  const freeName = free ? planName(free.code, free.display_name, t.locale) : null;
   const trial: LivePlan | null = byCode("pro");
   const trialPrice = trial ? formatAgorot(planPrice(trial, "monthly"), t.locale) : null;
 
@@ -133,10 +137,16 @@ export function PlanChoicePrompt() {
             {/* FR-ONB-013: equal visual weight — the same card, the same button. */}
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <ChoiceCard
-                title={t("planChoice.freeTitle", { plan: free?.display_name ?? t("common.free") })}
+                title={t("planChoice.freeTitle", { plan: freeName ?? t("common.free") })}
                 lines={[
                   t("planChoice.freePrice"),
-                  ...(free ? [t("planChoice.hours", { hours: formatHours(free.quota_seconds, t.locale) })] : []),
+                  ...(free
+                    ? [
+                        free.quota_meetings
+                          ? t("planChoice.meetings", { n: free.quota_meetings })
+                          : t("planChoice.hours", { hours: formatHours(free.quota_seconds, t.locale) }),
+                      ]
+                    : []),
                   t("planChoice.noCard"),
                 ]}
                 cta={t("planChoice.freeCta")}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Eye, EyeOff } from "@/components/icons";
-import { AuthAlert, AuthShell, GoogleButton } from "@/components/auth/AuthShell";
+import { AuthAlert, AuthShell, GoogleButton, authSubmitClass } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Divider } from "@/components/ui/primitives";
 import { useStore, api, ApiError } from "@/lib/store";
@@ -37,6 +37,9 @@ function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [reveal, setReveal] = useState(false);
+  // The reference's "זכור אותי", ticked. POST /auth/login does not read it yet
+  // — the session is kept either way — so it is sent for the server to honour.
+  const [remember, setRemember] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(
     callbackError
@@ -59,7 +62,7 @@ function LoginForm() {
     setError(null);
     setUnverified(null);
     try {
-      await api("/auth/login", { method: "POST", json: { email: email.trim(), password } });
+      await api("/auth/login", { method: "POST", json: { email: email.trim(), password, remember } });
       // The store holds server-owned data, so re-read rather than patching a
       // guess into it. Middleware then sends an account that has not finished
       // onboarding there first.
@@ -106,7 +109,7 @@ function LoginForm() {
 
   return (
     <AuthShell heading={t("auth.login.heading")} sub={t("auth.login.sub")}>
-      <h2 className="mb-4 text-center text-[1.125rem] font-extrabold text-[#0f172a]">{t("auth.login.title")}</h2>
+      <h2 className="mb-3 text-center text-[1.125rem] font-extrabold text-[#0f172a]">{t("auth.login.title")}</h2>
 
       {notice ? <AuthAlert tone="ok">{notice}</AuthAlert> : null}
       {error ? <AuthAlert>{error}</AuthAlert> : null}
@@ -156,7 +159,7 @@ function LoginForm() {
       {expanded ? (
         <form
           id="login-form"
-          className="mt-4 space-y-3 animate-fade-up"
+          className="mt-3 space-y-3 animate-fade-up"
           onSubmit={(e) => {
             e.preventDefault();
             if (canSubmit && !submitting) void submitLogin();
@@ -164,7 +167,7 @@ function LoginForm() {
         >
           <input
             type="email"
-            className="field"
+            className="field rounded-xl"
             placeholder={t("common.email")}
             autoComplete="email"
             aria-label={t("common.email")}
@@ -176,7 +179,7 @@ function LoginForm() {
           <div className="relative">
             <input
               type={reveal ? "text" : "password"}
-              className="field pe-11"
+              className="field rounded-xl pe-11"
               placeholder={t("common.password")}
               autoComplete="current-password"
               aria-label={t("common.password")}
@@ -194,21 +197,22 @@ function LoginForm() {
             </button>
           </div>
 
-          <div className="flex items-center justify-end pt-0.5">
+          <div className="flex items-center justify-between pt-0.5">
+            <label className="flex cursor-pointer items-center gap-2 text-[0.8125rem] text-[var(--ink-2)]">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+                className="size-4 accent-[var(--color-brand-600)]"
+              />
+              {t("auth.login.remember")}
+            </label>
             <Link href="/reset" className="text-[0.8125rem] font-medium text-[var(--accent-brand)] hover:underline">
               {t("auth.login.forgot")}
             </Link>
           </div>
 
-          <button
-            type="submit"
-            disabled={!canSubmit || submitting}
-            className={`h-12 w-full rounded-xl text-[0.9375rem] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
-              canSubmit
-                ? "bg-[var(--color-brand-600)] text-white hover:bg-[var(--color-brand-700)]"
-                : "cursor-not-allowed bg-[#f1f4f9] text-[#64748b]"
-            }`}
-          >
+          <button type="submit" disabled={!canSubmit || submitting} className={authSubmitClass(canSubmit)}>
             {submitting ? t("auth.login.submitting") : t("auth.login.submit")}
           </button>
         </form>
@@ -218,7 +222,7 @@ function LoginForm() {
         {t("auth.login.noAccount")}{" "}
         <Link
           href={params.get("next") ? `/register?next=${encodeURIComponent(next)}` : "/register"}
-          className="font-bold text-[var(--accent-brand)] hover:underline"
+          className="font-medium text-[var(--accent-brand)] hover:underline"
         >
           {t("auth.login.register")}
         </Link>

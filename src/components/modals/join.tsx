@@ -202,7 +202,7 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
                 id="join-url"
                 dir="ltr"
                 className="text-start"
-                placeholder="https://meet.google.com/... · https://zoom.us/j/... · https://teams.microsoft.com/..."
+                placeholder={t("cap.join.urlPlaceholder")}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 aria-invalid={touched && !valid}
@@ -246,21 +246,21 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
               {submitting ? t("cap.join.sending") : t("cap.join.send")}
             </Button>
 
-            <p className="text-[0.75rem] leading-5 text-[var(--muted)]">{t("cap.join.botNote")}</p>
-
-            <div className="flex items-center justify-center gap-5 border-t border-[var(--line)] pt-3.5 text-[0.8125rem] text-[var(--muted)]">
+            {/* The reference's platform line (21). Teams links are accepted too;
+                the invalid-link message names every supported platform. */}
+            <div className="flex items-center gap-4 border-t border-[var(--line)] pt-3.5 text-[0.75rem] text-[var(--muted)]">
               <span className="inline-flex items-center gap-1.5">
-                <MeetMark size={16} />
+                <MeetMark size={15} />
                 <bdi>Google Meet</bdi>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <ZoomMark size={16} />
+                <ZoomMark size={15} />
                 <bdi>Zoom</bdi>
               </span>
-              <span className="inline-flex items-center gap-1.5">
-                <bdi>Microsoft Teams</bdi>
-              </span>
             </div>
+
+            {/* Who sees the bot and the waiting room: kept, in the smallest type, under the reference's last line. */}
+            <p className="-mt-2 text-[0.6875rem] leading-4 text-[var(--faint)]">{t("cap.join.botNote")}</p>
           </div>
         ) : (
           <div className="space-y-4">

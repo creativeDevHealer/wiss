@@ -119,8 +119,9 @@ export interface Integration {
   account?: string;
 }
 
-// [billing] "free" is the entry plan; "trial" is retired (0037) and kept only so
-// old values still type-check — usePlans().byCode resolves it to Free.
+// [billing] "trial" ("התנסות") is the entry plan and the floor a lapsed
+// subscription returns to (0043); "free" is a hidden legacy row kept only so
+// old values still type-check.
 export type PlanCode = "free" | "trial" | "basic" | "pro" | "business";
 
 export interface AssistantProfile {

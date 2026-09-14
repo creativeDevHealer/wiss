@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Bell, Mail, Shield, Trash2 } from "@/components/icons";
+import { Bell, ChevronDown, Mail, Send, Shield, Trash2 } from "@/components/icons";
 import { WhatsAppMark } from "@/components/icons/brands";
 import { Button } from "@/components/ui/Button";
-import { SectionCard, Toggle } from "@/components/ui/primitives";
+import { Toggle } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
+import { PillButton, SettingsCard, SettingsRow, StatusLine } from "@/components/settings/ui";
 import {
   NOTIFICATION_EVENTS,
   channelEnabled,
@@ -27,40 +28,222 @@ import { api, ApiError, useStore } from "@/lib/store";
  * Settings → notifications. FR-NOT-003, FR-NOT-004, FR-DLV-001, FR-DLV-004.
  *
  * Three things, each saved as it changes:
+ *   - the full matrix of notification events × email / in-app, which the
+ *     server's notify() reads — drawn as the reference's two cards (34, 35):
+ *     "התראות מייל" and "התראות באפליקציה" with the reference's rows first,
+ *     and every other event behind a "more" disclosure at the foot of each;
  *   - summary delivery: channels, the user's recipients default and the
  *     workspace default, and the precedence between them;
- *   - the full matrix of notification events × email / in-app, which the
- *     server's notify() now reads (it used to save switches nothing read);
  *   - the workspace suppression list.
  */
+
+type Status = { tone: "ok" | "error" | "busy"; text: string } | null;
+
 export function NotificationsTab() {
   const settings = useDeliverySettings(true);
   return (
     <>
+      <NotificationCards emailAvailable={settings.data?.capabilities.email ?? true} />
       <DeliverySection settings={settings} />
-      <NotificationMatrix emailAvailable={settings.data?.capabilities.email ?? true} />
       <SuppressionSection />
     </>
   );
 }
 
-function Status({ state }: { state: { tone: "ok" | "error" | "busy"; text: string } | null }) {
+// ---------------------------------------------------------------------------
+// The notification matrix. FR-NOT-003 (every C8 event × email / in-app) and
+// FR-NOT-004 (reminders: C9 reminders_enabled / reminder_minutes).
+// ---------------------------------------------------------------------------
+const REMINDER_MINUTES = [5, 10, 15, 30, 60];
+
+/** The reference's rows, in its order; the rest of the events follow under "more". */
+const EMAIL_ROWS = ["transcript_ready", "summary_ready", "meeting_reminder"] as const;
+const IN_APP_ROWS = ["summary_ready", "bot_joined", "bot_failed", "shared_with_you", "new_tasks", "billing"] as const;
+
+interface MePrefs {
+  preferences: (Record<string, unknown> & { notification_prefs?: NotificationPrefsJson | null }) | null;
+}
+
+function eventByKey(key: string): NotificationEvent | undefined {
+  return NOTIFICATION_EVENTS.find((e) => e.key === key);
+}
+
+function NotificationCards({ emailAvailable }: { emailAvailable: boolean }) {
+  const t = useT();
+  const { notifications, set } = useStore();
+  const [prefs, setPrefs] = useState<NotificationPrefsJson>({ email: notifications.email, inApp: notifications.inApp });
+  const [reminders, setReminders] = useState<{ enabled: boolean; minutes: number }>({ enabled: false, minutes: 10 });
+  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<(Status & { channel?: NotificationChannel }) | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const me = await api<MePrefs>("/me");
+      const p = me.preferences ?? {};
+      if (p.notification_prefs) setPrefs({ email: p.notification_prefs.email ?? {}, inApp: p.notification_prefs.inApp ?? {} });
+      setReminders({
+        enabled: typeof p.reminders_enabled === "boolean" ? p.reminders_enabled : !!p.notification_prefs?.email?.meeting_reminder,
+        minutes: typeof p.reminder_minutes === "number" ? p.reminder_minutes : 10,
+      });
+    } catch {
+      /* the store's copy stands in */
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function save(
+    next: NotificationPrefsJson,
+    nextReminders: { enabled: boolean; minutes: number },
+    channel: NotificationChannel,
+  ) {
+    const before = { prefs, reminders };
+    setPrefs(next);
+    setReminders(nextReminders);
+    setStatus({ tone: "busy", text: t("common.saving"), channel });
+    try {
+      await api("/preferences", {
+        method: "PATCH",
+        json: {
+          notification_prefs: next,
+          reminders_enabled: nextReminders.enabled,
+          reminder_minutes: nextReminders.minutes,
+        },
+      });
+      set("notifications", { email: next.email ?? {}, inApp: next.inApp ?? {} });
+      setStatus({ tone: "ok", text: t("common.saved"), channel });
+    } catch {
+      setPrefs(before.prefs);
+      setReminders(before.reminders);
+      setStatus({ tone: "error", text: t("cap.common.saveFailed"), channel });
+    }
+  }
+
+  function isOn(event: NotificationEvent, channel: NotificationChannel): boolean {
+    const on = channelEnabled(prefs, event, channel);
+    return event.key === "meeting_reminder" ? reminders.enabled && on : on;
+  }
+
+  function toggle(event: NotificationEvent, channel: NotificationChannel) {
+    const value = !isOn(event, channel);
+    const next: NotificationPrefsJson = {
+      email: { ...(prefs.email ?? {}) },
+      inApp: { ...(prefs.inApp ?? {}) },
+    };
+    next[channel]![event.key] = value;
+    if (event.key === "meeting_reminder") {
+      // Both channels off switches the reminder job off (C9); either on switches it on.
+      const other: NotificationChannel = channel === "email" ? "inApp" : "email";
+      const otherOn = reminders.enabled && channelEnabled(next, event, other);
+      if (!reminders.enabled && value) next[other]![event.key] = false;
+      void save(next, { ...reminders, enabled: value || otherOn }, channel);
+      return;
+    }
+    void save(next, reminders, channel);
+  }
+
+  const channelName = (channel: NotificationChannel) =>
+    channel === "email" ? t("cap.notificationsTab.matrix.email") : t("cap.notificationsTab.matrix.inApp");
+
+  const reminderEvent = eventByKey("meeting_reminder");
+  const reminderOn = !!reminderEvent && (isOn(reminderEvent, "email") || isOn(reminderEvent, "inApp"));
+
+  function row(event: NotificationEvent, channel: NotificationChannel, label: string, description: string, last: boolean) {
+    return (
+      <SettingsRow
+        key={`${channel}-${event.key}`}
+        last={last}
+        title={label}
+        description={description}
+        extra={
+          <>
+            {event.key === "meeting_reminder" && reminderOn ? (
+              <label className="mt-1.5 flex items-center gap-2 text-[0.75rem] text-[var(--ink-2)]">
+                {t("cap.notificationsTab.matrix.howLong")}
+                <select
+                  value={reminders.minutes}
+                  disabled={!loaded}
+                  onChange={(e) => void save(prefs, { ...reminders, minutes: Number(e.target.value) }, channel)}
+                  className="field field-outline h-8 w-28 py-0 text-[0.75rem]"
+                >
+                  {REMINDER_MINUTES.map((m) => (
+                    <option key={m} value={m}>
+                      {t("cap.notificationsTab.matrix.minutes", { n: m })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {event.required ? (
+              <p className="mt-0.5 text-[0.6875rem] text-[var(--faint)]">{t("cap.notificationsTab.matrix.alwaysOn")}</p>
+            ) : null}
+          </>
+        }
+        control={
+          <Toggle
+            label={t("cap.notificationsTab.matrix.toggle", { event: label, channel: channelName(channel) })}
+            checked={isOn(event, channel)}
+            disabled={!!event.required || !loaded || (channel === "email" && !emailAvailable)}
+            onChange={() => toggle(event, channel)}
+          />
+        }
+      />
+    );
+  }
+
+  function card(channel: NotificationChannel) {
+    const primary: readonly string[] = channel === "email" ? EMAIL_ROWS : IN_APP_ROWS;
+    const area = channel === "email" ? "email" : "inApp";
+    const rest = NOTIFICATION_EVENTS.filter((e) => !primary.includes(e.key));
+    return (
+      <SettingsCard
+        icon={channel === "email" ? <Mail size={18} variant="Bold" /> : <Bell size={18} variant="Bold" />}
+        title={t(`cap.notificationsTab.${area}.title` as TKey)}
+        subtitle={t(`cap.notificationsTab.${area}.subtitle` as TKey)}
+      >
+        {channel === "email" && !emailAvailable ? (
+          <p className="mt-4 rounded-xl bg-[var(--sunken)] p-3 text-[0.75rem] leading-5 text-[var(--ink-2)]">
+            {t("cap.notificationsTab.matrix.noEmail")}
+          </p>
+        ) : null}
+        {primary.map((key, i) => {
+          const event = eventByKey(key);
+          return event
+            ? row(
+                event,
+                channel,
+                t(`cap.notificationsTab.${area}.rows.${key}.label` as TKey),
+                t(`cap.notificationsTab.${area}.rows.${key}.description` as TKey),
+                i === primary.length - 1,
+              )
+            : null;
+        })}
+        {rest.length ? (
+          <details className="group border-t border-[var(--line)] pt-3">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded text-[0.75rem] font-medium text-[var(--accent-brand)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] [&::-webkit-details-marker]:hidden">
+              <ChevronDown size={14} className="transition-transform group-open:rotate-180" />
+              {t(`cap.notificationsTab.${area}.more` as TKey)}
+            </summary>
+            {rest.map((event, i) => row(event, channel, t(eventLabelKey(event)), t(eventDescriptionKey(event)), i === rest.length - 1))}
+          </details>
+        ) : null}
+        <StatusLine
+          tone={status?.channel === channel ? status.tone : undefined}
+          text={status?.channel === channel ? status.text : null}
+        />
+      </SettingsCard>
+    );
+  }
+
   return (
-    <p role="status" aria-live="polite" className="min-h-[1.25rem] px-6 pb-3 text-[0.75rem]">
-      {state ? (
-        <span
-          className={
-            state.tone === "ok"
-              ? "text-[var(--color-ok)]"
-              : state.tone === "error"
-                ? "text-[var(--color-danger)]"
-                : "text-[var(--muted)]"
-          }
-        >
-          {state.text}
-        </span>
-      ) : null}
-    </p>
+    <>
+      {card("email")}
+      {card("inApp")}
+    </>
   );
 }
 
@@ -70,7 +253,7 @@ function Status({ state }: { state: { tone: "ok" | "error" | "busy"; text: strin
 function DeliverySection({ settings }: { settings: ReturnType<typeof useDeliverySettings> }) {
   const t = useT();
   const { delivery, meetingSettings, set } = useStore();
-  const [status, setStatus] = useState<{ tone: "ok" | "error" | "busy"; text: string } | null>(null);
+  const [status, setStatus] = useState<Status>(null);
   const [waForm, setWaForm] = useState(false);
   const s = settings.data;
 
@@ -129,31 +312,31 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
     : undefined;
 
   return (
-    <SectionCard
-      icon={<Mail size={17} />}
+    <SettingsCard
+      icon={<Send size={18} variant="Bold" />}
       title={t("cap.notificationsTab.delivery.title")}
       subtitle={t("cap.notificationsTab.delivery.subtitle")}
     >
       {settings.loading && !s ? (
-        <p role="status" className="flex items-center gap-2 px-6 pb-5 text-[0.8125rem] text-[var(--muted)]">
+        <p role="status" className="flex items-center gap-2 pt-4 text-[0.8125rem] text-[var(--muted)]">
           <Spinner size={14} /> {t("cap.common.loading")}
         </p>
       ) : settings.error || !s ? (
-        <p role="alert" className="px-6 pb-5 text-[0.8125rem] text-[var(--color-danger)]">
+        <p role="alert" className="pt-4 text-[0.8125rem] text-[var(--color-danger)]">
           {t("cap.notificationsTab.delivery.loadFailed")}{" "}
           <button type="button" className="underline" onClick={() => void settings.reload()}>
             {t("common.retry")}
           </button>
         </p>
       ) : (
-        <div className="border-t border-[var(--line)]">
+        <>
           {!s.plan.delivery ? (
-            <p className="mx-6 mt-4 rounded-xl bg-[var(--sunken)] p-3 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
+            <p className="mt-4 rounded-xl bg-[var(--sunken)] p-3 text-[0.75rem] leading-5 text-[var(--ink-2)]">
               {t.rich("cap.notificationsTab.delivery.notInPlan", { whatsapp: <bdi>WhatsApp</bdi> })}
             </p>
           ) : null}
 
-          <Row
+          <SettingsRow
             title={t("cap.notificationsTab.delivery.emailTitle")}
             description={
               s.capabilities.email ? t("cap.notificationsTab.delivery.emailDesc") : t("cap.deliveryModal.emailNotConfigured")
@@ -167,12 +350,12 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
             }
           />
 
-          <div className="border-b border-[var(--line)] px-6 py-4">
+          <div className="border-b border-[var(--line)] py-4">
             <div className="flex items-center gap-4">
               <WhatsAppMark size={19} />
               <div className="min-w-0 flex-1">
-                <div className="text-[0.9rem] font-semibold text-[var(--ink)]">{t("cap.notificationsTab.delivery.waTitle")}</div>
-                <p className="mt-0.5 text-[0.8125rem] text-[var(--muted)]">
+                <div className="text-[0.875rem] font-bold text-[var(--ink)]">{t("cap.notificationsTab.delivery.waTitle")}</div>
+                <p className="mt-0.5 text-[0.75rem] leading-5 text-[var(--muted)]">
                   {s.channels.whatsapp && s.channels.phone_masked ? (
                     <>
                       {t.rich("cap.notificationsTab.delivery.connectedTo", {
@@ -190,13 +373,9 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
                 </p>
               </div>
               {s.channels.whatsapp ? (
-                <Button size="sm" variant="secondary" onClick={() => void disconnect()}>
-                  {t("cap.common.disconnect")}
-                </Button>
+                <PillButton onClick={() => void disconnect()}>{t("cap.common.disconnect")}</PillButton>
               ) : !waForm ? (
-                <Button size="sm" variant="secondary" onClick={() => setWaForm(true)}>
-                  {t("cap.common.connect")}
-                </Button>
+                <PillButton onClick={() => setWaForm(true)}>{t("cap.common.connect")}</PillButton>
               ) : null}
             </div>
             {!s.channels.whatsapp && waForm ? (
@@ -217,7 +396,7 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
             ) : null}
           </div>
 
-          <Row
+          <SettingsRow
             title={t("cap.notificationsTab.delivery.userTitle")}
             description={t("cap.notificationsTab.delivery.userDesc")}
             control={
@@ -225,7 +404,7 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
                 aria-label={t("cap.notificationsTab.delivery.userAria")}
                 value={s.recipients.user_default ?? "default"}
                 onChange={(e) => void setUserDefault(e.target.value)}
-                className="field field-outline w-56 max-w-full"
+                className="field field-outline w-56 max-w-full py-1.5"
               >
                 <option value="default">
                   {t("cap.notificationsTab.delivery.sameAsWorkspace", {
@@ -239,7 +418,7 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
             }
           />
 
-          <Row
+          <SettingsRow
             title={t("cap.notificationsTab.delivery.workspaceTitle")}
             description={
               s.recipients.can_edit_workspace
@@ -252,7 +431,7 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
                   aria-label={t("cap.notificationsTab.delivery.workspaceAria")}
                   value={s.recipients.workspace_default}
                   onChange={(e) => void setWorkspaceDefault(e.target.value as RecipientMode)}
-                  className="field field-outline w-56 max-w-full"
+                  className="field field-outline w-56 max-w-full py-1.5"
                 >
                   <option value="owner_only">{t("cap.recipients.mode.owner_only")}</option>
                   <option value="owner_and_organiser">{t("cap.recipients.mode.owner_and_organiser")}</option>
@@ -264,7 +443,7 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
             }
           />
 
-          <div className="px-6 py-4 text-[0.8125rem] leading-6 text-[var(--ink-2)]">
+          <div className="pt-4 text-[0.75rem] leading-5 text-[var(--ink-2)]">
             <p>
               {t.rich("cap.notificationsTab.delivery.precedence", {
                 label: <strong className="font-bold">{t("cap.notificationsTab.delivery.precedenceLabel")}</strong>,
@@ -279,188 +458,10 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
                 : t("cap.notificationsTab.delivery.notConfirmed")}
             </p>
           </div>
-        </div>
+        </>
       )}
-      <Status state={status} />
-    </SectionCard>
-  );
-}
-
-function Row({ title, description, control }: { title: string; description: string; control: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--line)] px-6 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="text-[0.9rem] font-semibold text-[var(--ink)]">{title}</div>
-        <p className="mt-0.5 text-[0.8125rem] leading-5 text-[var(--muted)]">{description}</p>
-      </div>
-      <div className="shrink-0">{control}</div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// The notification matrix. FR-NOT-003 (every C8 event × email / in-app) and
-// FR-NOT-004 (reminders: C9 reminders_enabled / reminder_minutes).
-// ---------------------------------------------------------------------------
-const REMINDER_MINUTES = [5, 10, 15, 30, 60];
-
-interface MePrefs {
-  preferences: (Record<string, unknown> & { notification_prefs?: NotificationPrefsJson | null }) | null;
-}
-
-function NotificationMatrix({ emailAvailable }: { emailAvailable: boolean }) {
-  const t = useT();
-  const { notifications, set } = useStore();
-  const [prefs, setPrefs] = useState<NotificationPrefsJson>({ email: notifications.email, inApp: notifications.inApp });
-  const [reminders, setReminders] = useState<{ enabled: boolean; minutes: number }>({ enabled: false, minutes: 10 });
-  const [loaded, setLoaded] = useState(false);
-  const [status, setStatus] = useState<{ tone: "ok" | "error" | "busy"; text: string } | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const me = await api<MePrefs>("/me");
-      const p = me.preferences ?? {};
-      if (p.notification_prefs) setPrefs({ email: p.notification_prefs.email ?? {}, inApp: p.notification_prefs.inApp ?? {} });
-      setReminders({
-        enabled: typeof p.reminders_enabled === "boolean" ? p.reminders_enabled : !!p.notification_prefs?.email?.meeting_reminder,
-        minutes: typeof p.reminder_minutes === "number" ? p.reminder_minutes : 10,
-      });
-    } catch {
-      /* the store's copy stands in */
-    } finally {
-      setLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function save(next: NotificationPrefsJson, nextReminders: { enabled: boolean; minutes: number }) {
-    const before = { prefs, reminders };
-    setPrefs(next);
-    setReminders(nextReminders);
-    setStatus({ tone: "busy", text: t("common.saving") });
-    try {
-      await api("/preferences", {
-        method: "PATCH",
-        json: {
-          notification_prefs: next,
-          reminders_enabled: nextReminders.enabled,
-          reminder_minutes: nextReminders.minutes,
-        },
-      });
-      set("notifications", { email: next.email ?? {}, inApp: next.inApp ?? {} });
-      setStatus({ tone: "ok", text: t("common.saved") });
-    } catch {
-      setPrefs(before.prefs);
-      setReminders(before.reminders);
-      setStatus({ tone: "error", text: t("cap.common.saveFailed") });
-    }
-  }
-
-  function isOn(event: NotificationEvent, channel: NotificationChannel): boolean {
-    const on = channelEnabled(prefs, event, channel);
-    return event.key === "meeting_reminder" ? reminders.enabled && on : on;
-  }
-
-  function toggle(event: NotificationEvent, channel: NotificationChannel) {
-    const value = !isOn(event, channel);
-    const next: NotificationPrefsJson = {
-      email: { ...(prefs.email ?? {}) },
-      inApp: { ...(prefs.inApp ?? {}) },
-    };
-    next[channel]![event.key] = value;
-    if (event.key === "meeting_reminder") {
-      // Both channels off switches the reminder job off (C9); either on switches it on.
-      const other: NotificationChannel = channel === "email" ? "inApp" : "email";
-      const otherOn = reminders.enabled && channelEnabled(next, event, other);
-      if (!reminders.enabled && value) next[other]![event.key] = false;
-      void save(next, { ...reminders, enabled: value || otherOn });
-      return;
-    }
-    void save(next, reminders);
-  }
-
-  const channelName = (channel: NotificationChannel) =>
-    channel === "email" ? t("cap.notificationsTab.matrix.email") : t("cap.notificationsTab.matrix.inApp");
-
-  return (
-    <SectionCard
-      icon={<Bell size={17} />}
-      title={t("cap.notificationsTab.matrix.title")}
-      subtitle={t("cap.notificationsTab.matrix.subtitle")}
-    >
-      {!emailAvailable ? (
-        <p className="mx-6 mb-3 rounded-xl bg-[var(--sunken)] p-3 text-[0.8125rem] text-[var(--ink-2)]">
-          {t("cap.notificationsTab.matrix.noEmail")}
-        </p>
-      ) : null}
-      <div className="overflow-x-auto border-t border-[var(--line)]">
-        <table className="w-full text-start">
-          <caption className="sr-only">{t("cap.notificationsTab.matrix.caption")}</caption>
-          <thead>
-            <tr className="border-b border-[var(--line)] text-[0.75rem] text-[var(--muted)]">
-              <th scope="col" className="px-6 py-2 text-start font-medium">
-                {t("cap.notificationsTab.matrix.event")}
-              </th>
-              <th scope="col" className="w-20 px-2 py-2 text-center font-medium">
-                {t("cap.notificationsTab.matrix.email")}
-              </th>
-              <th scope="col" className="w-24 px-2 py-2 text-center font-medium">
-                {t("cap.notificationsTab.matrix.inApp")}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {NOTIFICATION_EVENTS.map((event) => (
-              <tr key={event.key} className="border-b border-[var(--line)] last:border-b-0">
-                <th scope="row" className="px-6 py-3 text-start align-top font-normal">
-                  <div className="text-[0.875rem] font-semibold text-[var(--ink)]">{t(eventLabelKey(event))}</div>
-                  <p className="mt-0.5 text-[0.75rem] leading-5 text-[var(--muted)]">{t(eventDescriptionKey(event))}</p>
-                  {event.key === "meeting_reminder" ? (
-                    <label className="mt-1.5 flex items-center gap-2 text-[0.75rem] text-[var(--ink-2)]">
-                      {t("cap.notificationsTab.matrix.howLong")}
-                      <select
-                        value={reminders.minutes}
-                        disabled={!loaded}
-                        onChange={(e) => void save(prefs, { ...reminders, minutes: Number(e.target.value) })}
-                        className="field field-outline h-8 w-28 py-0 text-[0.75rem]"
-                      >
-                        {REMINDER_MINUTES.map((m) => (
-                          <option key={m} value={m}>
-                            {t("cap.notificationsTab.matrix.minutes", { n: m })}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                  {event.required ? (
-                    <p className="mt-0.5 text-[0.6875rem] text-[var(--faint)]">{t("cap.notificationsTab.matrix.alwaysOn")}</p>
-                  ) : null}
-                </th>
-                {(["email", "inApp"] as const).map((channel) => (
-                  <td key={channel} className="px-2 py-3 text-center align-top">
-                    <span className="inline-flex">
-                      <Toggle
-                        label={t("cap.notificationsTab.matrix.toggle", {
-                          event: t(eventLabelKey(event)),
-                          channel: channelName(channel),
-                        })}
-                        checked={isOn(event, channel)}
-                        disabled={!!event.required || !loaded || (channel === "email" && !emailAvailable)}
-                        onChange={() => toggle(event, channel)}
-                      />
-                    </span>
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <Status state={status} />
-    </SectionCard>
+      <StatusLine tone={status?.tone} text={status?.text} />
+    </SettingsCard>
   );
 }
 
@@ -485,7 +486,7 @@ function SuppressionSection() {
   const [error, setError] = useState(false);
   const [address, setAddress] = useState("");
   const [note, setNote] = useState("");
-  const [status, setStatus] = useState<{ tone: "ok" | "error" | "busy"; text: string } | null>(null);
+  const [status, setStatus] = useState<Status>(null);
 
   const load = useCallback(async () => {
     try {
@@ -537,12 +538,12 @@ function SuppressionSection() {
   }
 
   return (
-    <SectionCard
-      icon={<Shield size={17} />}
+    <SettingsCard
+      icon={<Shield size={18} variant="Bold" />}
       title={t("cap.notificationsTab.suppression.title")}
       subtitle={t("cap.notificationsTab.suppression.subtitle")}
     >
-      <div className="border-t border-[var(--line)] px-6 py-4">
+      <div className="pt-4">
         {error ? (
           <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
             {t("cap.notificationsTab.suppression.loadFailed")}{" "}
@@ -623,7 +624,7 @@ function SuppressionSection() {
           <p className="mt-3 text-[0.75rem] text-[var(--muted)]">{t("cap.notificationsTab.suppression.adminsOnly")}</p>
         ) : null}
       </div>
-      <Status state={status} />
-    </SectionCard>
+      <StatusLine tone={status?.tone} text={status?.text} />
+    </SettingsCard>
   );
 }

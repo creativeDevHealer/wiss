@@ -2,7 +2,7 @@ import "server-only";
 import { lockWorkspace, withService, withServiceTx, type Db } from "./db";
 import { enqueue, QUEUES } from "./jobs";
 import { notify } from "./notify";
-import { problem } from "./problem";
+import { problem, ProblemError } from "./problem";
 
 /**
  * Quota. §14
@@ -49,10 +49,80 @@ export interface QuotaState {
   warning: "none" | "warning" | "exhausted";
   /** 00:00 on the next 1st, Asia/Jerusalem. FR-BIL-002 */
   resets_at: string;
+  /** This month's meetings, for a plan metered in meetings (the trial); null otherwise. */
+  meetings: MeetingsState | null;
 }
 
 /** The share of the month's entitlement at which the warning starts. FR-BIL-005 */
 export const WARNING_RATIO = 0.8;
+
+/**
+ * A plan metered in meetings (app.plans.quota_meetings, 0043) — the trial's
+ * "5 meetings a month". Counted, not summed: every session held in the current
+ * Asia/Jerusalem month, except one whose hold was given back without a charge —
+ * a meeting that failed before a usable transcript existed, or was cancelled
+ * or discarded first (FR-BIL-007). The seconds ledger still runs underneath,
+ * capped at count × maximum meeting length.
+ */
+export interface MeetingsState {
+  used: number;
+  limit: number;
+  remaining: number;
+  /** Same thresholds as the hours: 'warning' from 80% used, 'exhausted' at the limit. */
+  warning: QuotaState["warning"];
+}
+
+/** The meeting figures for a count and a plan's limit. Pure; exported for tests. */
+export function meetingsState(used: number, limit: number): MeetingsState {
+  const u = Math.max(0, Math.floor(used));
+  const l = Math.max(0, Math.floor(limit));
+  const remaining = Math.max(0, l - u);
+  return {
+    used: u,
+    limit: l,
+    remaining,
+    warning: remaining <= 0 ? "exhausted" : u >= l * WARNING_RATIO ? "warning" : "none",
+  };
+}
+
+/** Whether one more meeting may start. A null limit is a plan metered in hours only. Pure. */
+export function meetingAllowed(used: number, limit: number | null): boolean {
+  return limit === null || meetingsState(used, limit).remaining > 0;
+}
+
+const WARNING_RANK: Record<QuotaState["warning"], number> = { none: 0, warning: 1, exhausted: 2 };
+
+/**
+ * The workspace's meetings this month, or null when its plan is not metered in
+ * meetings. `excludeSessionId` leaves one session's own hold out of the count —
+ * hold() passes the session it is holding for, so a redelivered hold is not
+ * counted against itself.
+ */
+export async function readMeetings(
+  db: Db,
+  workspaceId: string,
+  excludeSessionId: string | null = null,
+): Promise<MeetingsState | null> {
+  const row = await db.maybe<{ meetings_limit: number | null; used: number }>(
+    `select p.quota_meetings as meetings_limit,
+            (select count(*)::int
+               from app.quota_ledger h
+              where h.workspace_id = w.id and h.period = app.quota_period() and h.kind = 'hold'
+                and h.session_id is distinct from $2
+                and (exists (select 1 from app.quota_ledger c
+                              where c.workspace_id = h.workspace_id and c.session_id = h.session_id
+                                and c.kind = 'consume')
+                     or not exists (select 1 from app.quota_ledger r
+                                     where r.workspace_id = h.workspace_id and r.session_id = h.session_id
+                                       and r.kind = 'release'))) as used
+       from app.workspaces w
+       join app.plans p on p.code = w.plan_code
+      where w.id = $1`,
+    [workspaceId, excludeSessionId],
+  );
+  if (!row || row.meetings_limit === null) return null;
+  return meetingsState(Number(row.used), Number(row.meetings_limit));
+}
 
 /** The Asia/Jerusalem calendar month. §17.5 — a user told their quota resets on the 1st means their 1st. */
 export async function currentPeriod(db: Db): Promise<string> {
@@ -108,6 +178,8 @@ export async function readQuota(db: Db, workspaceId: string): Promise<QuotaState
   const entitled = Number(row.entitled);
   const consumed = Number(row.consumed);
   const balance = Number(row.balance);
+  const meetings = await readMeetings(db, workspaceId);
+  const hours = warningFor(entitled, consumed, balance);
   return {
     period: row.period,
     entitled_seconds: entitled,
@@ -115,8 +187,11 @@ export async function readQuota(db: Db, workspaceId: string): Promise<QuotaState
     held_seconds: Number(row.held),
     remaining_seconds: Math.max(0, balance),
     topup_seconds: Number(row.topup),
-    warning: warningFor(entitled, consumed, balance),
+    // The worse of the two, so a trial on its last meeting warns like a
+    // paid plan on its last hours. FR-BIL-005
+    warning: meetings && WARNING_RANK[meetings.warning] > WARNING_RANK[hours] ? meetings.warning : hours,
     resets_at: new Date(row.resets_at).toISOString(),
+    meetings,
   };
 }
 
@@ -138,6 +213,13 @@ export async function readQuota(db: Db, workspaceId: string): Promise<QuotaState
  * committed on its own connection, so the refusal rolling back the caller's
  * transaction does not take the request with it; the worker re-checks
  * everything before it charges.
+ *
+ * A plan metered in meetings (the trial) is also refused once this month's
+ * count is reached — under the same lock, so two dispatches at once cannot both
+ * take the last meeting. Every capture path (dispatch, upload, browser
+ * recording, calendar auto-join) creates its session through here, which is
+ * what makes this the one gate. Buying hours does not add meetings, so that
+ * refusal asks for no recharge and points at the plans instead.
  */
 export async function hold(
   db: Db,
@@ -149,6 +231,23 @@ export async function hold(
 
   const state = await readQuota(db, workspaceId);
   const estimate = Math.max(0, Math.round(estimatedSeconds));
+
+  const meetings = await readMeetings(db, workspaceId, sessionId);
+  if (meetings && !meetingAllowed(meetings.used, meetings.limit)) {
+    throw new ProblemError(
+      "quota_exceeded",
+      `All ${meetings.limit} meetings of period ${state.period} are used.`,
+      {
+        requested_seconds: estimate,
+        remaining_seconds: state.remaining_seconds,
+        period: state.period,
+        meetings_used: meetings.used,
+        meetings_limit: meetings.limit,
+        upgrade_url: "/pricing",
+      },
+    );
+  }
+
   if (state.remaining_seconds <= 0) {
     await requestAutoRecharge(workspaceId, "exhausted");
     throw problem.quotaExceeded(estimate, state.remaining_seconds, state.period);
@@ -435,6 +534,8 @@ export interface Plan {
   annual_price_cents: number | null;
   currency: string;
   quota_seconds: number;
+  /** Meetings a month, for a plan metered in meetings (0043); null = hours only. */
+  quota_meetings: number | null;
   seats_included: number;
   extra_seat_cents: number | null;
   overage_cents_hour: number;

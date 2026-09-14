@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { CalendarCheck, Tag, UsersRound } from "@/components/icons";
-import { SectionCard, SettingRow, Toggle } from "@/components/ui/primitives";
+import { CalendarCheck, MessageSquare, Tag, UsersRound } from "@/components/icons";
+import { Toggle } from "@/components/ui/primitives";
 import { VocabularyPanel } from "@/components/capture/VocabularyPanel";
+import { SettingsCard, SettingsRow } from "@/components/settings/ui";
 import { LANGUAGE_POLICY } from "@/lib/language-policy";
 import { useT } from "@/lib/i18n/client";
 import { api, useStore } from "@/lib/store";
@@ -13,11 +14,13 @@ import type { TranscriptLang } from "@/lib/types";
 /**
  * Meeting defaults. FR-ASR-001/004/005, FR-CAP-042, FR-SET-002
  *
- * The language policy is stated in the one wording every surface shares
- * (FR-ASR-004), in the interface language. The speaker switch is the
- * recogniser's diarize flag. The chat announcement preference (C9) says
- * honestly when the bot provider cannot post one. The custom vocabulary lives
- * here too, gated on the plan.
+ * Drawn as the reference capture (32): the four meeting defaults, then
+ * auto-join. The language policy is stated inside the language row in the one
+ * wording every surface shares (FR-ASR-004), in the interface language. The
+ * speaker switch is the recogniser's diarize flag. The chat announcement (C9)
+ * and the custom vocabulary have no place in the reference, so they follow it
+ * as their own cards; the announcement says honestly when the bot provider
+ * cannot post one, and the vocabulary is gated on the plan.
  */
 
 interface MePreferences {
@@ -75,138 +78,127 @@ export function MeetingsTab() {
 
   return (
     <>
-      <SectionCard icon={<UsersRound size={17} />} title={t("cap.meetingsTab.title")} subtitle={t("cap.meetingsTab.subtitle")}>
-        <div className="border-t border-[var(--line)]">
-          <SettingRow
-            title={t("cap.meetingsTab.autoTranscribe.title")}
-            description={t("cap.meetingsTab.autoTranscribe.description")}
-            control={
-              <Toggle
-                label={t("cap.meetingsTab.autoTranscribe.title")}
-                checked={meetingSettings.autoTranscribe}
-                onChange={(v) => patchMeetingSettings({ autoTranscribe: v })}
-              />
-            }
-          />
-          <SettingRow
-            title={t("cap.meetingsTab.autoSummarise.title")}
-            description={t("cap.meetingsTab.autoSummarise.description")}
-            control={
-              <Toggle
-                label={t("cap.meetingsTab.autoSummarise.title")}
-                checked={meetingSettings.autoSummarise}
-                onChange={(v) => patchMeetingSettings({ autoSummarise: v })}
-              />
-            }
-          />
-          <SettingRow
-            title={t("cap.meetingsTab.speakers.title")}
-            description={t("cap.meetingsTab.speakers.description")}
-            control={
-              <Toggle
-                label={t("cap.meetingsTab.speakers.title")}
-                checked={meetingSettings.speakerId}
-                onChange={(v) => patchMeetingSettings({ speakerId: v })}
-              />
-            }
-          />
-          <SettingRow
-            title={t("cap.meetingsTab.announce.title")}
-            description={
-              announceSupported === false ? t("cap.meetingsTab.announce.unsupported") : t("cap.meetingsTab.announce.description")
-            }
-            control={
-              <Toggle
-                label={t("cap.meetingsTab.announce.title")}
-                checked={announce ?? true}
-                disabled={announce === null}
-                onChange={(v) => void changeAnnounce(v)}
-              />
-            }
-          />
-          {announceError ? (
-            <p role="alert" className="px-6 pb-3 text-[0.8125rem] text-[var(--color-danger)]">
-              {announceError}
-            </p>
-          ) : null}
-          <SettingRow
-            last
-            title={t("cap.meetingsTab.language.title")}
-            description={t("cap.meetingsTab.language.description")}
-            control={
-              <div role="radiogroup" aria-label={t("cap.meetingsTab.language.title")} className="flex gap-1.5">
-                {languages.map((o) => (
-                  <button
-                    key={o.v}
-                    type="button"
-                    role="radio"
-                    aria-checked={meetingSettings.language === o.v}
-                    onClick={() => patchMeetingSettings({ language: o.v })}
-                    className={`h-8 rounded-lg border px-3 text-[0.8125rem] font-semibold transition ${
-                      meetingSettings.language === o.v
-                        ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
-                        : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
-                    }`}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-            }
-          />
-          {/* FR-ASR-004: the same sentence the FAQ and the join dialog show. */}
-          <p className="mx-6 mb-5 rounded-xl bg-[var(--sunken)] px-3.5 py-2.5 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-            {LANGUAGE_POLICY[t.locale]}
-          </p>
-        </div>
-      </SectionCard>
+      <SettingsCard icon={<UsersRound size={18} variant="Bold" />} title={t("cap.meetingsTab.title")} subtitle={t("cap.meetingsTab.subtitle")}>
+        <SettingsRow
+          title={t("cap.meetingsTab.autoTranscribe.title")}
+          description={t("cap.meetingsTab.autoTranscribe.description")}
+          control={
+            <Toggle
+              label={t("cap.meetingsTab.autoTranscribe.title")}
+              checked={meetingSettings.autoTranscribe}
+              onChange={(v) => patchMeetingSettings({ autoTranscribe: v })}
+            />
+          }
+        />
+        <SettingsRow
+          title={t("cap.meetingsTab.autoSummarise.title")}
+          description={t("cap.meetingsTab.autoSummarise.description")}
+          control={
+            <Toggle
+              label={t("cap.meetingsTab.autoSummarise.title")}
+              checked={meetingSettings.autoSummarise}
+              onChange={(v) => patchMeetingSettings({ autoSummarise: v })}
+            />
+          }
+        />
+        <SettingsRow
+          title={t("cap.meetingsTab.speakers.title")}
+          description={t("cap.meetingsTab.speakers.description")}
+          control={
+            <Toggle
+              label={t("cap.meetingsTab.speakers.title")}
+              checked={meetingSettings.speakerId}
+              onChange={(v) => patchMeetingSettings({ speakerId: v })}
+            />
+          }
+        />
+        {/* FR-ASR-004: the same policy sentence the FAQ and the join dialog show. */}
+        <SettingsRow
+          last
+          title={t("cap.meetingsTab.language.title")}
+          description={t("cap.meetingsTab.language.description", { policy: LANGUAGE_POLICY[t.locale] })}
+          control={
+            <select
+              aria-label={t("cap.meetingsTab.language.title")}
+              value={meetingSettings.language}
+              onChange={(e) => patchMeetingSettings({ language: e.target.value as TranscriptLang })}
+              className="h-9 cursor-pointer appearance-none rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] px-5 text-[0.875rem] font-medium text-[var(--ink)] transition hover:border-[var(--color-brand-300)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+            >
+              {languages.map((o) => (
+                <option key={o.v} value={o.v}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          }
+        />
+      </SettingsCard>
 
-      <SectionCard
-        icon={<CalendarCheck size={17} />}
+      <SettingsCard
+        icon={<CalendarCheck size={18} variant="Bold" />}
         title={t("cap.meetingsTab.autoJoin.title")}
         subtitle={t("cap.meetingsTab.autoJoin.subtitle")}
       >
-        <div className="border-t border-[var(--line)] px-6 py-5">
-          {/* FR-SET-002: a setting that cannot take effect says why, and links to the fix. */}
-          {anyPlatform ? (
-            <>
-              <SettingRow
-                last
-                title={t("cap.meetingsTab.autoJoin.rowTitle")}
-                description={t("cap.meetingsTab.autoJoin.rowDescription")}
-                control={
-                  <Toggle
-                    label={t("cap.meetingsTab.autoJoin.title")}
-                    checked={meetingSettings.joinMode === "all"}
-                    onChange={(v) => patchMeetingSettings({ joinMode: v ? "all" : "none" })}
-                  />
-                }
+        {/* FR-SET-002: a setting that cannot take effect says why, and links to the fix. */}
+        {anyPlatform ? (
+          <SettingsRow
+            last
+            title={t("cap.meetingsTab.autoJoin.rowTitle")}
+            description={t("cap.meetingsTab.autoJoin.rowDescription")}
+            extra={<p className="mt-1.5 text-[0.6875rem] leading-4 text-[var(--faint)]">{t("cap.meetingsTab.autoJoin.note")}</p>}
+            control={
+              <Toggle
+                label={t("cap.meetingsTab.autoJoin.title")}
+                checked={meetingSettings.joinMode === "all"}
+                onChange={(v) => patchMeetingSettings({ joinMode: v ? "all" : "none" })}
               />
-              <p className="mt-2 text-[0.75rem] leading-5 text-[var(--muted)]">{t("cap.meetingsTab.autoJoin.note")}</p>
-            </>
-          ) : (
-            <div className="flex items-start gap-3 rounded-xl bg-[var(--sunken)] p-4">
-              <CalendarCheck size={17} className="mt-0.5 shrink-0 text-[var(--muted)]" />
-              <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">
-                {t.rich("cap.meetingsTab.autoJoin.connectFirst", {
-                  zoom: <bdi>Zoom</bdi>,
-                  link: (
-                    <Link href="/settings?tab=integrations" className="font-semibold text-[var(--accent-brand)] hover:underline">
-                      {t("settings.tabs.integrations")}
-                    </Link>
-                  ),
-                })}
-              </p>
-            </div>
-          )}
-        </div>
-      </SectionCard>
+            }
+          />
+        ) : (
+          <p className="flex items-start gap-2.5 pt-4 text-[0.875rem] leading-6 text-[var(--ink-2)]">
+            <CalendarCheck size={16} variant="Bold" className="mt-1 shrink-0 text-[var(--faint)]" />
+            <span>
+              {t.rich("cap.meetingsTab.autoJoin.connectFirst", {
+                zoom: <bdi>Zoom</bdi>,
+                link: (
+                  <Link href="/settings?tab=integrations" className="text-[var(--accent-brand)] hover:underline">
+                    {t("settings.tabs.integrations")}
+                  </Link>
+                ),
+              })}
+            </span>
+          </p>
+        )}
+      </SettingsCard>
 
-      <SectionCard icon={<Tag size={17} />} title={t("cap.meetingsTab.vocab.title")} subtitle={t("cap.meetingsTab.vocab.subtitle")}>
-        <div className="border-t border-[var(--line)]">
+      <SettingsCard
+        icon={<MessageSquare size={18} variant="Bold" />}
+        title={t("cap.meetingsTab.announce.title")}
+        subtitle={
+          announceSupported === false ? t("cap.meetingsTab.announce.unsupported") : t("cap.meetingsTab.announce.description")
+        }
+        action={
+          <Toggle
+            label={t("cap.meetingsTab.announce.title")}
+            checked={announce ?? true}
+            disabled={announce === null}
+            onChange={(v) => void changeAnnounce(v)}
+          />
+        }
+      >
+        {announceError ? (
+          <p role="alert" className="pt-3 text-[0.8125rem] text-[var(--color-danger)]">
+            {announceError}
+          </p>
+        ) : null}
+      </SettingsCard>
+
+      <SettingsCard icon={<Tag size={18} variant="Bold" />} title={t("cap.meetingsTab.vocab.title")} subtitle={t("cap.meetingsTab.vocab.subtitle")}>
+        {/* The panel carries its own px-6 py-5; this cancels the card's padding so it isn't doubled. */}
+        <div className="-mx-6 -mb-6">
           <VocabularyPanel />
         </div>
-      </SectionCard>
+      </SettingsCard>
     </>
   );
 }

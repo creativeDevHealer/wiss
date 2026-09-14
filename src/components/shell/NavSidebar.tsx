@@ -3,12 +3,11 @@
 import { Skeleton } from "@/components/ui/Skeleton";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   CloudUpload,
-  Crown,
   FileText,
   Home,
   ListChecks,
@@ -18,17 +17,19 @@ import {
   Sparkles,
   Sun,
   TriangleAlert,
+  Zap,
 } from "@/components/icons";
 import { BrandLockup } from "@/lib/brand";
 import { canStore } from "@/lib/consent";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
+import { planName } from "@/lib/plans";
 import { useStore } from "@/lib/store";
 import { WorkspaceSwitcher } from "@/components/team/WorkspaceSwitcher";
+import { PlanDetailsDialog } from "@/components/billing/PlanDetailsDialog";
 import {
   formatHours,
   formatIsraelDate,
-  normalisePlanCode,
   usePlans,
   useQuotaStatus,
   type QuotaStatus,
@@ -146,19 +147,22 @@ const TONE = {
 } as const;
 
 /**
- * The always-visible quota. FR-BIL-005, FR-BIL-002, FR-BIL-001.
+ * The always-visible quota (screenshot 10). FR-BIL-005, FR-BIL-002, FR-BIL-001.
  *
- * Hours only (never meetings), the plan's name from live plan data, the
+ * In the plan's own unit — meetings for the trial ("0 / 5 פגישות ניסיון"),
+ * hours for a paid plan — never both. The plan's name from live plan data, the
  * warning state at 80% and at exhaustion held on screen for as long as it is
- * true — not a notification that scrolls away — and the reset rule stated
- * beside the number, because this is the one place a user always sees it.
+ * true — not a notification that scrolls away. "Details" opens the plan
+ * dialog, which states the reset rule (FR-BIL-002) under the same figures.
  */
 function QuotaPod({ onNavigate }: { onNavigate?: () => void }) {
   const t = useT();
   const { user, hydrated, ready } = useStore();
   const { byCode } = usePlans();
   const { quota, failed, refresh } = useQuotaStatus();
-  const code = normalisePlanCode(user.plan);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const closeDetails = useCallback(() => setDetailsOpen(false), []);
+  const code = user.plan;
   const plan = byCode(code);
   // "Forward" points to the inline-end in either direction.
   const Forward = t.dir === "rtl" ? ChevronLeft : ChevronRight;
@@ -170,17 +174,30 @@ function QuotaPod({ onNavigate }: { onNavigate?: () => void }) {
           <span className="text-[var(--color-amber-cta)]" aria-hidden>
             ◆
           </span>
-          {hydrated && plan ? <bdi>{plan.display_name}</bdi> : <Skeleton strong w={48} h={11} />}
+          {hydrated && plan ? (
+            <bdi>{planName(code, plan.display_name, t.locale)}</bdi>
+          ) : (
+            <Skeleton strong w={48} h={11} />
+          )}
         </span>
-        <Link
-          href="/settings?tab=billing"
-          onClick={onNavigate}
+        <button
+          type="button"
+          onClick={() => setDetailsOpen(true)}
+          aria-haspopup="dialog"
           className="inline-flex items-center gap-0.5 rounded text-[0.75rem] text-[var(--muted)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
         >
           {t("cap.nav.quota.details")}
           <Forward size={13} />
-        </Link>
+        </button>
       </div>
+      <PlanDetailsDialog
+        open={detailsOpen}
+        onClose={closeDetails}
+        onNavigate={onNavigate}
+        quota={quota}
+        failed={failed}
+        onRetry={refresh}
+      />
 
       {quota ? (
         <QuotaFigures quota={quota} onNavigate={onNavigate} />
@@ -206,7 +223,7 @@ function QuotaPod({ onNavigate }: { onNavigate?: () => void }) {
           onClick={onNavigate}
           className="mt-3 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--color-brand-600)] text-[0.75rem] font-medium text-white transition hover:bg-[var(--color-brand-700)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)]"
         >
-          <Crown size={13} variant="Bold" />
+          <Zap size={13} variant="Bold" />
           {code === "pro" ? t("cap.nav.quota.allPlans") : t("cap.nav.quota.upgrade")}
         </Link>
       ) : null}
@@ -217,6 +234,44 @@ function QuotaPod({ onNavigate }: { onNavigate?: () => void }) {
 function QuotaFigures({ quota, onNavigate }: { quota: QuotaStatus; onNavigate?: () => void }) {
   const t = useT();
   const tone = TONE[quota.warning];
+  const meetings = quota.meetings ?? null;
+
+  if (meetings) {
+    const pct = meetings.limit > 0 ? Math.min(100, (meetings.used / meetings.limit) * 100) : 100;
+    return (
+      <>
+        <div
+          className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[var(--line-strong)]"
+          role="progressbar"
+          aria-valuenow={meetings.used}
+          aria-valuemin={0}
+          aria-valuemax={meetings.limit}
+          aria-valuetext={t("cap.nav.quota.valueTextMeetings", { used: meetings.used, total: meetings.limit })}
+          aria-label={t("cap.nav.quota.ariaMeetings")}
+        >
+          <div className={`h-full rounded-full transition-[width] ${tone.bar}`} style={{ width: `${pct}%` }} />
+        </div>
+        <p className="mt-1.5 text-[0.75rem] text-[var(--muted)]">
+          {t.rich("cap.nav.quota.meetingsLine", {
+            usage: (
+              <bdi dir="ltr">
+                {meetings.used} / {meetings.limit}
+              </bdi>
+            ),
+          })}
+        </p>
+        <div role="status" aria-live="polite">
+          {quota.warning === "exhausted" ? (
+            <p className={`mt-1.5 flex items-start gap-1 text-[0.75rem] font-semibold leading-5 ${tone.text}`}>
+              <TriangleAlert size={13} className="mt-0.5 shrink-0" />
+              <span>{t("cap.nav.quota.exhaustedMeetings")}</span>
+            </p>
+          ) : null}
+        </div>
+      </>
+    );
+  }
+
   const total = quota.entitled_seconds;
   const used = quota.consumed_seconds;
   const pct = total > 0 ? Math.min(100, (used / total) * 100) : quota.warning === "exhausted" ? 100 : 0;
@@ -267,11 +322,6 @@ function QuotaFigures({ quota, onNavigate }: { quota: QuotaStatus; onNavigate?: 
           </p>
         ) : null}
       </div>
-
-      {/* FR-BIL-002, stated where the quota is. */}
-      <p className="mt-1.5 text-[0.6875rem] leading-4 text-[var(--faint)]">
-        {t.rich("cap.nav.quota.resets", { date: <bdi>{formatIsraelDate(quota.resets_at, t.locale)}</bdi> })}
-      </p>
     </>
   );
 }
@@ -311,6 +361,9 @@ export function QuotaBanner() {
   const key = `${quota.period}:${quota.warning}`;
   if (quota.warning === "warning" && dismissed === key) return null;
   const exhausted = quota.warning === "exhausted";
+  // The trial is metered in meetings: hours cannot be bought for it, so its
+  // way forward is a plan, not a top-up.
+  const meetings = quota.meetings ?? null;
 
   return (
     <div
@@ -323,16 +376,26 @@ export function QuotaBanner() {
     >
       <TriangleAlert size={16} className="shrink-0" />
       <span className="min-w-0 flex-1 font-semibold">
-        {exhausted
-          ? t("cap.nav.banner.exhausted")
-          : t("cap.nav.banner.warning", { hours: formatHours(quota.remaining_seconds, t.locale) })}{" "}
+        {meetings
+          ? exhausted
+            ? t("cap.nav.banner.exhaustedMeetings")
+            : t("cap.nav.banner.warningMeetings", { used: meetings.used, total: meetings.limit, n: meetings.remaining })
+          : exhausted
+            ? t("cap.nav.banner.exhausted")
+            : t("cap.nav.banner.warning", { hours: formatHours(quota.remaining_seconds, t.locale) })}{" "}
         <span className="font-normal">
           {t.rich("cap.nav.banner.resets", { date: <bdi>{formatIsraelDate(quota.resets_at, t.locale)}</bdi> })}
         </span>
       </span>
-      <Link href="/settings?tab=billing#topup" className="font-bold underline underline-offset-2">
-        {t("cap.common.addHours")}
-      </Link>
+      {meetings ? (
+        <Link href="/pricing" className="font-bold underline underline-offset-2">
+          {t("cap.nav.quota.upgrade")}
+        </Link>
+      ) : (
+        <Link href="/settings?tab=billing#topup" className="font-bold underline underline-offset-2">
+          {t("cap.common.addHours")}
+        </Link>
+      )}
       {!exhausted ? (
         <button
           type="button"

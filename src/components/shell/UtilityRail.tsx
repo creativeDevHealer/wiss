@@ -19,7 +19,7 @@ import { MonthDialog } from "./MonthDialog";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { api, ApiError, useStore } from "@/lib/store";
-import { hasFeature, usePlans } from "@/lib/usePlans";
+import { usePlans } from "@/lib/usePlans";
 import type { IntegrationKind } from "@/lib/types";
 
 function RailHeading({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
@@ -39,11 +39,14 @@ export function UtilityRail({
   const t = useT();
   const { integrations, calendarEvents, hydrated, user } = useStore();
   const upcoming = useUpcomingEvents();
-  // C6: the plan that includes team workspaces, from the live plan table —
-  // not a hard-coded name. No badge when the current plan already has it.
+  // C6: the cheapest plan that lets a workspace invite anyone, from the live
+  // plan table — not a hard-coded name. Invitations are limited by seats (the
+  // invite endpoint refuses only when every seat is taken), not by the
+  // "workspace" feature, so that is the plan that actually unlocks them: more
+  // than one seat. No badge when the current plan already has that.
   const { plans, byCode } = usePlans();
-  const teamIncluded = hasFeature(byCode(user.plan), "workspace");
-  const teamPlan = plans?.find((p) => hasFeature(p, "workspace")) ?? null;
+  const canInvite = (byCode(user.plan)?.seats_included ?? 1) > 1;
+  const invitePlan = plans?.find((p) => p.seats_included > 1) ?? null;
 
   const rows: {
     kind: IntegrationKind;
@@ -93,8 +96,8 @@ export function UtilityRail({
 
       <section>
         <RailHeading>{t("settings.tabs.team")}</RailHeading>
-        {/* The Pro badge is the point of the row: a team workspace is a paid
-            feature, so the whole card leads to the plan picker, not to settings. */}
+        {/* The plan badge is the point of the row: inviting needs a plan with
+            more than one seat, so the whole card leads to the plan picker. */}
         <button
           type="button"
           onClick={() => onOpen("pricing")}
@@ -105,10 +108,11 @@ export function UtilityRail({
             <span className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">{t("cap.rail.invite")}</span>
             <span className="block text-[0.6875rem] text-[var(--muted)]">{t("cap.rail.inviteHint")}</span>
           </span>
-          {!teamIncluded && teamPlan ? (
+          {!canInvite && invitePlan ? (
             <span className="inline-flex shrink-0 items-center gap-1 text-[0.6875rem] font-medium text-[var(--color-amber-cta)]">
-              <bdi>{teamPlan.display_name}</bdi>
+              {/* Icon first: at the inline start, the right side under RTL. */}
               <Crown size={12} variant="Bold" />
+              <bdi>{invitePlan.display_name}</bdi>
             </span>
           ) : null}
         </button>
@@ -125,7 +129,10 @@ export function UtilityRail({
 
       <section data-tour="calendar">
         <MonthCalendar eventDates={eventDates} />
-        <UpcomingMeetings upcoming={upcoming} />
+        <UpcomingMeetings
+          upcoming={upcoming}
+          connected={integrations.google_calendar.connected || integrations.zoom.connected}
+        />
       </section>
     </div>
   );
@@ -239,7 +246,7 @@ function describe(e: RailEvent): { label: TKey; tone: string; action: "toggle" |
     : { label: "cap.rail.chip.noBot", tone: tones.neutral, action: "toggle" };
 }
 
-function UpcomingMeetings({ upcoming }: { upcoming: Upcoming }) {
+function UpcomingMeetings({ upcoming, connected }: { upcoming: Upcoming; connected: boolean }) {
   const t = useT();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -248,6 +255,10 @@ function UpcomingMeetings({ upcoming }: { upcoming: Upcoming }) {
     .filter((e) => new Date(e.starts_at).getTime() >= now - 5 * 60_000 || (e.session_status && LIVE.has(e.session_status)))
     .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
     .slice(0, 5);
+
+  // With no calendar connected there is nothing to list, and the month view
+  // ends the rail, as on the reference screen. The dashboard banner is the ask.
+  if (!connected && list.length === 0) return null;
 
   async function change(e: RailEvent, join: boolean) {
     setPending(e.id);
@@ -435,7 +446,7 @@ export function MonthCalendar({ eventDates = [] as string[] }) {
                 <span className="size-7" />
               ) : (
                 <span
-                  className={`relative grid size-7 place-items-center rounded-full text-[0.75rem] font-medium transition ${
+                  className={`relative grid size-7 place-items-center rounded-lg text-[0.75rem] font-medium transition ${
                     isToday(d) ? "bg-[var(--color-brand-600)] font-bold text-white" : "text-[var(--ink-2)] hover:bg-[var(--sunken)]"
                   }`}
                 >
@@ -449,10 +460,10 @@ export function MonthCalendar({ eventDates = [] as string[] }) {
           ))}
         </div>
 
-        <div className="mt-2 flex items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2 text-[0.6875rem] text-[var(--muted)]">
+        <div className="mt-2 flex items-center justify-center gap-1.5 border-t border-[var(--line)] pt-2 text-[0.6875rem] text-[var(--muted)]">
           <span className="size-1.5 rounded-full bg-[var(--color-brand-500)]" aria-hidden />
           {t("cap.rail.hasMeeting")}
-          <span className="ms-2 inline-block size-3 rounded-full bg-[var(--color-brand-600)]" aria-hidden />
+          <span className="ms-3 inline-block size-3 rounded-[0.25rem] bg-[var(--color-brand-600)]" aria-hidden />
           {t("cap.rail.today")}
         </div>
       </div>

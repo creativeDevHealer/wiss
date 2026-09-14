@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { Globe, LogOut, Shield, UserPlus, Users } from "@/components/icons";
+import { Globe, LogOut, Shield, UserPlus, Users, UsersRound } from "@/components/icons";
 import { Avatar } from "@/components/shell/NavSidebar";
 import { SettingsSkeleton } from "@/components/skeletons";
 import { Modal } from "@/components/ui/Modal";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import { IconBadge, Input, Pill, SectionCard } from "@/components/ui/primitives";
+import { Input, Pill } from "@/components/ui/primitives";
 import { SaveStatus, useSaveState } from "@/components/ui/SaveStatus";
+import { IconTile, PillButton, SettingsCard, SettingsSectionLabel } from "@/components/settings/ui";
 import { api, ApiError, useStore } from "@/lib/store";
 import { formatAgorot, hasFeature, usePlans, type LivePlan } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
@@ -23,6 +24,10 @@ import type { TKey } from "@/lib/i18n/translate";
  * endpoint enforces; what the plan includes and what an extra seat costs come
  * from app.plans through usePlans (C6). Expired and declined invitations hold
  * no seat. Extra seats are bought through POST /billing/seats (C7).
+ *
+ * The single-seat workspace is drawn as the reference (36): the section label,
+ * then the upgrade card naming the first plan with team seats — its name and
+ * seat count read from usePlans, never written here. The other cards follow it.
  */
 
 type Role = "admin" | "member" | "viewer";
@@ -130,7 +135,7 @@ export function TeamTab() {
 
   if (loadError) {
     return (
-      <div role="alert" className="surface flex flex-col items-center gap-3 px-6 py-10 text-center">
+      <div role="alert" className="surface flex flex-col items-center gap-3 rounded-2xl px-6 py-10 text-center">
         <p className="text-[0.875rem] text-[var(--color-danger)]">{t("team.members.loadFailed")}</p>
         <Button size="sm" onClick={() => void load()}>
           {t("common.retry")}
@@ -143,6 +148,10 @@ export function TeamTab() {
   const isAdmin = data.me_role === "admin";
   const plan = byCode(data.plan_code);
   const full = data.seats_used >= data.seat_limit;
+  // FR-TEA-009 / FR-SET-002: a single seat with none for sale is the upgrade state.
+  const locked = isAdmin && data.seat_limit <= 1 && !(plan && plan.extra_seat_cents !== null);
+  // The only member of a single-seat workspace is you; the list says nothing more then.
+  const showMembers = !locked || data.data.some((m) => !m.is_me);
 
   async function invite(e: React.FormEvent) {
     e.preventDefault();
@@ -239,69 +248,75 @@ export function TeamTab() {
 
   return (
     <>
-      <SectionCard
-        icon={<Users size={17} />}
-        title={t("team.members.title")}
-        subtitle={t("team.members.seats", { used: data.seats_used, limit: data.seat_limit })}
-      >
-        <ul className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
-          {data.data.map((m) => {
-            const pending = m.status !== "active";
-            const label = m.display_name ?? m.invited_email ?? m.email ?? "?";
-            return (
-              <li key={m.id} className="flex flex-wrap items-center gap-3 px-6 py-3">
-                <Avatar name={label} url={m.avatar_url} size={30} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 truncate text-[0.875rem] font-semibold text-[var(--ink)]">
-                    <bdi>{label}</bdi>
-                    {m.is_me ? <span className="text-[var(--muted)]">{t("team.members.you")}</span> : null}
-                    {m.is_owner ? <Pill tone="neutral">{t("team.members.owner")}</Pill> : null}
+      <SettingsSectionLabel icon={<UsersRound size={16} variant="Bold" />}>{t("team.section")}</SettingsSectionLabel>
+
+      {locked ? <TeamUpsell plan={soloPlan} plansError={!!plansError} /> : null}
+
+      {showMembers ? (
+        <SettingsCard
+          icon={<Users size={18} variant="Bold" />}
+          title={t("team.members.title")}
+          subtitle={t("team.members.seats", { used: data.seats_used, limit: data.seat_limit })}
+        >
+          <ul className="divide-y divide-[var(--line)]">
+            {data.data.map((m) => {
+              const pending = m.status !== "active";
+              const label = m.display_name ?? m.invited_email ?? m.email ?? "?";
+              return (
+                <li key={m.id} className="flex flex-wrap items-center gap-3 py-3">
+                  <Avatar name={label} url={m.avatar_url} size={30} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 truncate text-[0.875rem] font-bold text-[var(--ink)]">
+                      <bdi>{label}</bdi>
+                      {m.is_me ? <span className="font-normal text-[var(--muted)]">{t("team.members.you")}</span> : null}
+                      {m.is_owner ? <Pill tone="neutral">{t("team.members.owner")}</Pill> : null}
+                    </div>
+                    <div className="truncate text-[0.75rem] text-[var(--muted)]">
+                      {m.status === "pending" && m.expires_at ? (
+                        t("team.members.pending", { date: new Date(m.expires_at).toLocaleDateString(t.intl) })
+                      ) : m.status === "expired" ? (
+                        <span className="text-[var(--color-warn)]">{t("team.members.expired")}</span>
+                      ) : (
+                        <bdi>{m.email}</bdi>
+                      )}
+                    </div>
                   </div>
-                  <div className="truncate text-[0.75rem] text-[var(--muted)]">
-                    {m.status === "pending" && m.expires_at ? (
-                      t("team.members.pending", { date: new Date(m.expires_at).toLocaleDateString(t.intl) })
-                    ) : m.status === "expired" ? (
-                      <span className="text-[var(--color-warn)]">{t("team.members.expired")}</span>
-                    ) : (
-                      <bdi>{m.email}</bdi>
-                    )}
-                  </div>
-                </div>
-                {isAdmin && !m.is_me && !m.is_owner ? (
-                  <>
-                    <label className="sr-only" htmlFor={`role-${m.id}`}>
-                      {t("team.members.roleLabel")}
-                    </label>
-                    <select
-                      id={`role-${m.id}`}
-                      value={m.role}
-                      disabled={busy !== null}
-                      onChange={(e) => void changeRole(m, e.target.value as Role)}
-                      className="field h-8 w-32 text-[0.75rem]"
-                    >
-                      {(["admin", "member", "viewer"] as const).map((r) => (
-                        <option key={r} value={r}>
-                          {t(`team.roles.${r}`)}
-                        </option>
-                      ))}
-                    </select>
-                    {pending ? (
-                      <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void resend(m)}>
-                        {busy === m.id ? t("team.members.resending") : t("team.members.resend")}
+                  {isAdmin && !m.is_me && !m.is_owner ? (
+                    <>
+                      <label className="sr-only" htmlFor={`role-${m.id}`}>
+                        {t("team.members.roleLabel")}
+                      </label>
+                      <select
+                        id={`role-${m.id}`}
+                        value={m.role}
+                        disabled={busy !== null}
+                        onChange={(e) => void changeRole(m, e.target.value as Role)}
+                        className="field h-8 w-32 py-0 text-[0.75rem]"
+                      >
+                        {(["admin", "member", "viewer"] as const).map((r) => (
+                          <option key={r} value={r}>
+                            {t(`team.roles.${r}`)}
+                          </option>
+                        ))}
+                      </select>
+                      {pending ? (
+                        <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void resend(m)}>
+                          {busy === m.id ? t("team.members.resending") : t("team.members.resend")}
+                        </Button>
+                      ) : null}
+                      <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setRemoving(m)}>
+                        {pending ? t("team.members.cancelInvite") : t("team.members.remove")}
                       </Button>
-                    ) : null}
-                    <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setRemoving(m)}>
-                      {pending ? t("team.members.cancelInvite") : t("team.members.remove")}
-                    </Button>
-                  </>
-                ) : (
-                  <Pill tone="neutral">{t(`team.roles.${m.role}`)}</Pill>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </SectionCard>
+                    </>
+                  ) : (
+                    <Pill tone="neutral">{t(`team.roles.${m.role}`)}</Pill>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </SettingsCard>
+      ) : null}
 
       <p
         role={message?.tone === "error" ? "alert" : "status"}
@@ -312,12 +327,12 @@ export function TeamTab() {
       </p>
 
       {isAdmin && data.seat_limit > 1 ? (
-        <SectionCard
-          icon={<UserPlus size={17} />}
+        <SettingsCard
+          icon={<UserPlus size={18} variant="Bold" />}
           title={t("team.invite.title")}
           subtitle={t("team.invite.subtitle", { days: data.invite_ttl_days })}
         >
-          <form onSubmit={invite} className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] px-6 py-5">
+          <form onSubmit={invite} className="flex flex-wrap items-center gap-2 pt-4">
             <Input
               type="email"
               dir="ltr"
@@ -325,7 +340,7 @@ export function TeamTab() {
               placeholder="name@company.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="min-w-[12rem] flex-1"
+              className="min-w-[12rem] flex-1 py-2"
             />
             <label className="sr-only" htmlFor="invite-role">
               {t("team.invite.roleLabel")}
@@ -334,7 +349,7 @@ export function TeamTab() {
               id="invite-role"
               value={role}
               onChange={(e) => setRole(e.target.value as Role)}
-              className="field h-10 w-36 text-[0.8125rem]"
+              className="field h-10 w-36 py-0 text-[0.8125rem]"
             >
               {(["member", "viewer", "admin"] as const).map((r) => (
                 <option key={r} value={r}>
@@ -347,31 +362,11 @@ export function TeamTab() {
             </Button>
             {full ? <p className="w-full text-[0.8125rem] text-[var(--color-warn)]">{t("team.invite.seatsFull")}</p> : null}
           </form>
-        </SectionCard>
+        </SettingsCard>
       ) : null}
 
-      {isAdmin ? (
-        data.seat_limit <= 1 && !(plan && plan.extra_seat_cents !== null) ? (
-          // FR-TEA-009 / FR-SET-002: the plan and the number come from app.plans.
-          <div className="surface bg-clouds-soft flex flex-col items-center gap-3 px-6 py-10 text-center">
-            <IconBadge size="lg">
-              <Users size={22} />
-            </IconBadge>
-            <h3 className="text-[1.0625rem] font-bold text-[var(--ink)]">{t("team.solo.title")}</h3>
-            {soloPlan ? (
-              <p className="max-w-md text-[0.875rem] leading-6 text-[var(--muted)]">
-                {t.rich("team.solo.body", { plan: <bdi>{soloPlan.display_name}</bdi>, n: <bdi>{soloPlan.seats_included}</bdi> })}
-              </p>
-            ) : plansError ? (
-              <p className="text-[0.8125rem] text-[var(--color-danger)]">{t("team.seats.plansError")}</p>
-            ) : null}
-            <ButtonLink href="/pricing" className="mt-1">
-              {t("team.solo.cta")}
-            </ButtonLink>
-          </div>
-        ) : (
-          <SeatsCard data={data} plan={plan} plans={plans} plansError={!!plansError} onChanged={load} />
-        )
+      {isAdmin && !locked ? (
+        <SeatsCard data={data} plan={plan} plans={plans} plansError={!!plansError} onChanged={load} />
       ) : null}
 
       {isAdmin ? <AutojoinCard data={data} plan={plan} plans={plans} onChanged={load} /> : null}
@@ -388,29 +383,23 @@ export function TeamTab() {
       ) : null}
 
       {isAdmin ? (
-        <SectionCard
-          icon={<Shield size={17} />}
+        <SettingsCard
+          icon={<Shield size={18} variant="Bold" />}
           title={t("team.audit.title")}
           subtitle={t("team.audit.subtitle")}
-          action={
-            audit ? null : (
-              <Button size="sm" variant="secondary" onClick={() => void loadAudit()}>
-                {t("team.audit.show")}
-              </Button>
-            )
-          }
+          action={audit ? null : <PillButton onClick={() => void loadAudit()}>{t("team.audit.show")}</PillButton>}
         >
           {auditError ? (
-            <p role="alert" className="border-t border-[var(--line)] px-6 py-3 text-[0.8125rem] text-[var(--color-danger)]">
+            <p role="alert" className="pt-3 text-[0.8125rem] text-[var(--color-danger)]">
               {t("team.audit.failed")}
             </p>
           ) : audit ? (
-            <ul className="max-h-80 divide-y divide-[var(--line)] overflow-y-auto border-t border-[var(--line)] scroll-thin">
+            <ul className="max-h-80 divide-y divide-[var(--line)] overflow-y-auto scroll-thin">
               {audit.length === 0 ? (
-                <li className="px-6 py-4 text-[0.8125rem] text-[var(--muted)]">{t("team.audit.empty")}</li>
+                <li className="py-4 text-[0.8125rem] text-[var(--muted)]">{t("team.audit.empty")}</li>
               ) : (
                 audit.map((a) => (
-                  <li key={a.id} className="flex items-center gap-3 px-6 py-2.5 text-[0.8125rem]">
+                  <li key={a.id} className="flex items-center gap-3 py-2.5 text-[0.8125rem]">
                     <span className="min-w-0 flex-1 truncate text-[var(--ink-2)]">
                       {AUDIT_KEYS.has(a.action) ? t(`team.audit.labels.${a.action}` as TKey) : <bdi>{a.action}</bdi>}
                     </span>
@@ -422,7 +411,7 @@ export function TeamTab() {
               )}
             </ul>
           ) : null}
-        </SectionCard>
+        </SettingsCard>
       ) : null}
 
       <Modal
@@ -491,6 +480,47 @@ export function TeamTab() {
 
 /* ------------------------------------------------------------------ */
 
+/**
+ * The reference's upgrade card (36). The plan named and its seat count come
+ * from app.plans — the first plan, in the table's order, that has team seats —
+ * and an extra seat's price is added when that plan sells them.
+ */
+function TeamUpsell({ plan, plansError }: { plan: LivePlan | null; plansError: boolean }) {
+  const t = useT();
+  const extra = plan && plan.extra_seat_cents !== null ? formatAgorot(plan.extra_seat_cents, t.locale) : null;
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-2xl border border-[var(--color-brand-200)] bg-[linear-gradient(120deg,var(--surface),var(--tint-brand))] px-6 py-6 text-center">
+      <IconTile size="lg">
+        <UsersRound size={22} variant="Bold" />
+      </IconTile>
+      <h3 className="mt-2 text-[1rem] font-bold text-[var(--ink)]">
+        {plan ? t.rich("team.solo.title", { plan: <bdi>{plan.display_name}</bdi> }) : t("team.solo.titleNoPlan")}
+      </h3>
+      <p className="max-w-md text-[0.875rem] leading-6 text-[var(--muted)]">
+        {t("team.solo.body")}
+        {plan ? (
+          <>
+            <br />
+            {extra
+              ? t.rich("team.solo.seatsExtra", { n: <bdi>{plan.seats_included}</bdi>, price: <bdi>{extra}</bdi> })
+              : t.rich("team.solo.seats", { n: <bdi>{plan.seats_included}</bdi> })}
+          </>
+        ) : null}
+      </p>
+      {plansError ? (
+        <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
+          {t("team.seats.plansError")}
+        </p>
+      ) : null}
+      <ButtonLink href="/pricing" className="mt-2">
+        {plan ? t("team.solo.cta", { plan: plan.display_name }) : t("team.solo.ctaNoPlan")}
+      </ButtonLink>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
 function SeatsCard({
   data,
   plan,
@@ -544,12 +574,12 @@ function SeatsCard({
   }
 
   return (
-    <SectionCard
-      icon={<Users size={17} />}
+    <SettingsCard
+      icon={<Users size={18} variant="Bold" />}
       title={t("team.seats.title")}
       subtitle={t("team.members.seats", { used: data.seats_used, limit: data.seat_limit })}
     >
-      <div className="space-y-3 border-t border-[var(--line)] px-6 py-5 text-[0.8125rem] text-[var(--ink-2)]">
+      <div className="space-y-3 pt-4 text-[0.8125rem] text-[var(--ink-2)]">
         {plansError ? <p className="text-[var(--color-danger)]">{t("team.seats.plansError")}</p> : null}
         {plan ? (
           <p>{t.rich("team.seats.included", { plan: <bdi>{plan.display_name}</bdi>, n: <bdi>{plan.seats_included}</bdi> })}</p>
@@ -570,7 +600,7 @@ function SeatsCard({
                   min={0}
                   max={490}
                   inputMode="numeric"
-                  className="w-28"
+                  className="w-28 py-2"
                   value={extra}
                   onChange={(e) => setExtra(e.target.value)}
                 />
@@ -597,7 +627,7 @@ function SeatsCard({
           {note ?? ""}
         </p>
       </div>
-    </SectionCard>
+    </SettingsCard>
   );
 }
 
@@ -639,8 +669,8 @@ function AutojoinCard({
   }
 
   return (
-    <SectionCard icon={<Globe size={17} />} title={t("team.autojoin.title")} subtitle={t("team.autojoin.subtitle")}>
-      <div className="space-y-3 border-t border-[var(--line)] px-6 py-5 text-[0.8125rem] text-[var(--ink-2)]">
+    <SettingsCard icon={<Globe size={18} variant="Bold" />} title={t("team.autojoin.title")} subtitle={t("team.autojoin.subtitle")}>
+      <div className="space-y-3 pt-4 text-[0.8125rem] text-[var(--ink-2)]">
         {!allowed ? (
           // FR-SET-002: disabled, with the plan that unlocks it and a link.
           <p>
@@ -652,14 +682,14 @@ function AutojoinCard({
         ) : data.domain_autojoin ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Pill tone="ok">{t.rich("team.autojoin.active", { domain: <bdi>{data.domain_autojoin}</bdi> })}</Pill>
-            <Button size="sm" variant="secondary" disabled={save.state === "saving"} onClick={() => void setDomain(null)}>
+            <PillButton disabled={save.state === "saving"} onClick={() => void setDomain(null)}>
               {t("team.autojoin.disable")}
-            </Button>
+            </PillButton>
           </div>
         ) : data.claimable_domain ? (
-          <Button size="sm" disabled={save.state === "saving"} onClick={() => void setDomain(data.claimable_domain)}>
+          <PillButton variant="primary" disabled={save.state === "saving"} onClick={() => void setDomain(data.claimable_domain)}>
             {t.rich("team.autojoin.enable", { domain: <bdi>{data.claimable_domain}</bdi> })}
-          </Button>
+          </PillButton>
         ) : (
           <p>{t("team.autojoin.noDomain")}</p>
         )}
@@ -671,7 +701,7 @@ function AutojoinCard({
         ) : null}
         <SaveStatus state={save.state} message={save.message} />
       </div>
-    </SectionCard>
+    </SettingsCard>
   );
 }
 
@@ -705,8 +735,8 @@ function LeaveCard({
   }
 
   return (
-    <SectionCard icon={<LogOut size={17} />} title={t("team.leave.title")} subtitle={workspaceName}>
-      <div className="space-y-3 border-t border-[var(--line)] px-6 py-5">
+    <SettingsCard icon={<LogOut size={18} variant="Bold" />} title={t("team.leave.title")} subtitle={workspaceName}>
+      <div className="space-y-3 pt-4">
         <p className="text-[0.8125rem] text-[var(--ink-2)]">{t("team.leave.body")}</p>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("team.leave.body")}>
           {(
@@ -736,10 +766,10 @@ function LeaveCard({
             {error}
           </p>
         ) : null}
-        <Button size="sm" variant="danger" disabled={!choice || busy} onClick={() => void leave()}>
+        <PillButton variant="danger" disabled={!choice || busy} onClick={() => void leave()}>
           {busy ? t("team.leave.leaving") : t("team.leave.cta")}
-        </Button>
+        </PillButton>
       </div>
-    </SectionCard>
+    </SettingsCard>
   );
 }

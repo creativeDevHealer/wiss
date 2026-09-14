@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CircleCheck, Clock, Close, FileAudio, FileText, Mic, TriangleAlert, Upload, Video } from "@/components/icons";
+import { ChevronDown, CircleCheck, Clock, Close, FileAudio, FileText, Mic, TriangleAlert, Upload, Video } from "@/components/icons";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { useRecordingConsent } from "@/components/capture/ConsentDialog";
 import { LanguagePicker } from "@/components/capture/LanguagePicker";
@@ -56,7 +56,7 @@ const STAGE_PROGRESS: Record<string, number> = {
 
 const FEATURES = [
   { icon: <Mic size={15} />, key: "hebrew" },
-  { icon: <Clock size={15} />, key: "batch" },
+  { icon: <Clock size={15} />, key: "long" },
   { icon: <FileText size={15} />, key: "summary" },
 ];
 
@@ -104,6 +104,7 @@ export default function UploadPage() {
   const [language, setLanguage] = useState<TranscriptLang>("he");
   const languageTouched = useRef(false);
   const [batchWarning, setBatchWarning] = useState<string | null>(null);
+  const [langOpen, setLangOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const xhrs = useRef(new Map<string, XMLHttpRequest>());
   const busy = useRef(false);
@@ -353,15 +354,7 @@ export default function UploadPage() {
     <>
       <PageHeader title={t("cap.upload.title")} subtitle={t("cap.upload.subtitle")} width="narrow" />
 
-      <main id="main" className="mx-auto max-w-[39rem] space-y-5 px-6 py-9">
-        <LanguagePicker
-          value={language}
-          onChange={(l) => {
-            languageTouched.current = true;
-            setLanguage(l);
-          }}
-        />
-
+      <main id="main" className="mx-auto max-w-[42rem] px-6 pb-12 pt-12">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -383,21 +376,26 @@ export default function UploadPage() {
           role="button"
           tabIndex={0}
           aria-label={t("cap.upload.dropAria")}
-          className={`bg-clouds-soft cursor-pointer rounded-lg border border-dashed px-6 ${hasItems ? "py-7" : "py-12"} text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
+          className={`bg-clouds-soft cursor-pointer rounded-2xl border border-dashed px-6 ${hasItems ? "py-8" : "py-16"} text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
             dragging
               ? "border-[var(--color-brand-500)] bg-[var(--tint-brand)]"
               : "border-[var(--color-brand-200)] hover:border-[var(--color-brand-400)]"
           }`}
         >
-          <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
-            <Upload size={24} />
+          <span className="mx-auto grid size-16 place-items-center rounded-2xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] text-[var(--accent-brand)]">
+            <Upload size={26} />
           </span>
-          <h2 className="mt-4 text-[1.25rem] font-extrabold text-[var(--ink)]">
+          <h2 className="mt-6 text-[1.1875rem] font-extrabold text-[var(--ink)]">
             {hasItems ? t("cap.upload.addMore") : t("cap.upload.drop")}
           </h2>
-          <p className="mt-1 text-[0.875rem] text-[var(--muted)]">{t("cap.upload.orClick")}</p>
+          <p className="mt-2 text-[0.875rem] text-[var(--ink-2)]">{t("cap.upload.orClick")}</p>
+          {/* The formats the reference names; MP4 and MOV are accepted as well
+              (ACCEPT), and several files can be chosen at once (FR-CAP-034). */}
           <p className="mt-4 text-[0.75rem] text-[var(--faint)]">
-            <bdi>MP3, WAV, WebM, M4A, OGG, MP4, MOV</bdi> <span aria-hidden>·</span>{" "}
+            <bdi>MP3, WAV, WebM, M4A, OGG</bdi>
+            <span aria-hidden className="mx-2.5">
+              ·
+            </span>
             {t.rich("cap.upload.perFile", { size: <bdi>500MB</bdi> })}
           </p>
           <input
@@ -413,14 +411,14 @@ export default function UploadPage() {
         </div>
 
         {batchWarning ? (
-          <p role="status" className="flex items-start gap-2 rounded-xl bg-[var(--color-warn-soft)] px-3.5 py-2.5 text-[0.8125rem] leading-5 text-[var(--ink)]">
+          <p role="status" className="mt-5 flex items-start gap-2 rounded-xl bg-[var(--color-warn-soft)] px-3.5 py-2.5 text-[0.8125rem] leading-5 text-[var(--ink)]">
             <TriangleAlert size={15} className="mt-0.5 shrink-0 text-[var(--color-warn)]" />
             <span>{batchWarning}</span>
           </p>
         ) : null}
 
         {hasItems ? (
-          <section aria-label={t("cap.upload.queueLabel")}>
+          <section aria-label={t("cap.upload.queueLabel")} className="mt-5">
             <div className="mb-2 flex items-center justify-between text-[0.8125rem] text-[var(--muted)]">
               <span aria-live="polite">
                 {active ? t("cap.upload.active", { n: active }) : t("cap.upload.allDone")} ·{" "}
@@ -446,17 +444,45 @@ export default function UploadPage() {
           </section>
         ) : null}
 
-        <ul className="grid gap-6 pt-3 sm:grid-cols-3">
+        <ul className="mt-10 grid gap-9 sm:grid-cols-3">
           {FEATURES.map((f) => (
-            <li key={f.key}>
-              <div className="flex items-center gap-2 text-[var(--accent-brand)]">
-                {f.icon}
-                <span className="text-[0.875rem] font-bold text-[var(--ink)]">{t(`cap.features.${f.key}.title` as TKey)}</span>
-              </div>
-              <p className="mt-1 text-[0.8125rem] leading-5 text-[var(--muted)]">{t(`cap.features.${f.key}.body` as TKey)}</p>
+            <li key={f.key} className="flex items-start gap-2">
+              <span className="mt-0.5 shrink-0 text-[var(--accent-brand)]">{f.icon}</span>
+              <span>
+                <span className="block text-[0.8125rem] font-bold text-[var(--ink)]">{t(`cap.features.${f.key}.title` as TKey)}</span>
+                <span className="mt-0.5 block text-[0.6875rem] leading-[1.125rem] text-[var(--muted)]">
+                  {t(`cap.features.${f.key}.body` as TKey)}
+                </span>
+              </span>
             </li>
           ))}
         </ul>
+
+        {/* FR-ASR-002: the transcription language, one quiet line under the
+            page; the account's default applies until it is changed here. */}
+        <div className="mt-10 text-center">
+          <button
+            type="button"
+            onClick={() => setLangOpen((v) => !v)}
+            aria-expanded={langOpen}
+            aria-controls="upload-language"
+            className="inline-flex items-center gap-1 rounded text-[0.75rem] text-[var(--muted)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+          >
+            {t("cap.upload.languageToggle", { lang: t(language === "he" ? "cap.language.he" : "cap.language.en") })}
+            <ChevronDown size={12} className={`transition-transform ${langOpen ? "rotate-180" : ""}`} />
+          </button>
+        </div>
+        {langOpen ? (
+          <div id="upload-language" className="surface mx-auto mt-3 max-w-[26rem] p-5 animate-fade-up">
+            <LanguagePicker
+              value={language}
+              onChange={(l) => {
+                languageTouched.current = true;
+                setLanguage(l);
+              }}
+            />
+          </div>
+        ) : null}
       </main>
       {consent.dialog}
     </>

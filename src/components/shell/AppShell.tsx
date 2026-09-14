@@ -41,7 +41,7 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
   const pathname = usePathname();
   const router = useRouter();
   const onDashboard = pathname === "/dashboard";
-  const { tourDone, ready, navWidth, railWidth, set, completeTour } = useStore();
+  const { tourDone, ready, signedIn, navWidth, railWidth, set, completeTour } = useStore();
   const [modal, setModal] = useState<ModalKey>(null);
   const [drawer, setDrawer] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -97,7 +97,9 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
   // First arrival at the dashboard runs the tour once (FR-ONB-020). It waits for
   // `ready`, not `hydrated`: the tour spotlights [data-tour] elements, and until
   // the first load completes the page is a skeleton that has none of them.
-  const showTour = tourOpen || (onDashboard && ready && !tourDone);
+  // `signedIn` too: signing out resets the store to its defaults (tourDone
+  // false) a moment before the browser leaves for /login.
+  const showTour = tourOpen || (onDashboard && signedIn && ready && !tourDone);
 
   const closeTour = () => {
     setTourOpen(false);

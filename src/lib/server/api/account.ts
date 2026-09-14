@@ -17,6 +17,7 @@ import {
   sessionContext,
 } from "../auth";
 import { supabaseServer } from "../supabase";
+import { deletionPlan, scheduleAccountDeletion } from "../accountDeletion";
 import { audit, readAuditTrail } from "../audit";
 import { encryptSecret, ulid } from "../crypto";
 import { enqueue, enqueueNow, QUEUES } from "../jobs";
@@ -1068,50 +1069,8 @@ export const GET_export = route(async ({ principal }) => {
 //   t+120d  encrypted backups have aged out (the provider's retention)
 // ---------------------------------------------------------------------------
 
-interface DeletionPlan {
-  personal: string[];
-  sharedSessions: { workspace_id: string; name: string; sessions: number }[];
-  ownedTeams: { id: string; name: string; members: number; successor: string | null; successor_name: string | null }[];
-}
-
-async function deletionPlan(userId: string): Promise<DeletionPlan> {
-  return withUser(userId, async (db) => {
-    const owned = await db.query<{ id: string; name: string; members: number; successor: string | null; successor_name: string | null }>(
-      `select w.id, w.name,
-              (select count(*)::int from app.memberships m
-                where m.workspace_id = w.id and m.revoked_at is null and m.accepted_at is not null
-                  and m.user_id is distinct from $1) as members,
-              s.user_id as successor, su.display_name as successor_name
-         from app.workspaces w
-         left join lateral (
-           select m.user_id from app.memberships m
-            where m.workspace_id = w.id and m.role = 'admin' and m.accepted_at is not null
-              and m.revoked_at is null and m.user_id is not null and m.user_id <> $1
-            order by m.accepted_at limit 1) s on true
-         left join app.users su on su.id = s.user_id
-        where w.owner_user_id = $1 and w.deleted_at is null`,
-      [userId],
-    );
-    const shared = await db.query<{ workspace_id: string; name: string; sessions: number }>(
-      `select w.id as workspace_id, w.name, count(s.id)::int as sessions
-         from app.memberships m
-         join app.workspaces w on w.id = m.workspace_id and w.deleted_at is null
-         join app.sessions s on s.workspace_id = w.id and s.owner_user_id = $1 and s.deleted_at is null
-        where m.user_id = $1 and m.accepted_at is not null and m.revoked_at is null
-          and (w.owner_user_id is distinct from $1
-               or exists (select 1 from app.memberships o
-                           where o.workspace_id = w.id and o.revoked_at is null
-                             and o.accepted_at is not null and o.user_id is distinct from $1))
-        group by w.id, w.name`,
-      [userId],
-    );
-    return {
-      personal: owned.rows.filter((w) => w.members === 0).map((w) => w.id),
-      sharedSessions: shared.rows,
-      ownedTeams: owned.rows.filter((w) => w.members > 0),
-    };
-  });
-}
+// The plan and the steps themselves live in ../accountDeletion.ts, shared with
+// the fresh start for a login deleted outside the application (auth.ts).
 
 /** GET /account/deletion — what deleting would do, and what it needs first. */
 export const GET_deletion = route(async ({ principal }) => {
@@ -1181,96 +1140,16 @@ export const DELETE_account = route(async ({ principal, request }) => {
     sharedCount > 0 ? field.enum(body, "shared_sessions", ["transfer", "delete"] as const) : ("delete" as const);
 
   const purgeAfter = new Date(Date.now() + ACCOUNT_GRACE_DAYS * 24 * 3600 * 1000);
-  const deletedShared = await withServiceTx(async (db) => {
+  const deletedShared = await withServiceTx((db) =>
     // Tenant predicate: every statement is keyed by the caller's own user id,
     // or by workspaces the caller owns (plan.ownedTeams / plan.personal).
-
-    // Team workspaces this account owns pass to their longest-standing admin.
-    for (const w of plan.ownedTeams) {
-      await db.query("update app.workspaces set owner_user_id = $2 where id = $1 and owner_user_id = $3", [
-        w.id,
-        w.successor,
-        principal.userId,
-      ]);
-    }
-
-    // Meetings in shared workspaces: the person's own choice (FR-TEA-007).
-    let removed: { id: string; workspace_id: string }[] = [];
-    if (disposition === "transfer") {
-      await db.query(
-        `update app.sessions s
-            set owner_user_id = coalesce(
-                  case when w.owner_user_id <> $1 then w.owner_user_id end,
-                  (select m.user_id from app.memberships m
-                    where m.workspace_id = s.workspace_id and m.role = 'admin'
-                      and m.accepted_at is not null and m.revoked_at is null
-                      and m.user_id is not null and m.user_id <> $1
-                    order by m.accepted_at limit 1),
-                  s.owner_user_id)
-           from app.workspaces w
-          where w.id = s.workspace_id and s.owner_user_id = $1 and s.deleted_at is null
-            and s.workspace_id <> all($2::char(26)[])`,
-        [principal.userId, plan.personal],
-      );
-    }
-    const shared = await db.query<{ id: string; workspace_id: string }>(
-      `update app.sessions
-          set deleted_at = now(), status = 'deleted', status_changed_at = now(),
-              purge_after = now() + make_interval(hours => 24)
-        where owner_user_id = $1 and deleted_at is null
-          and workspace_id <> all($2::char(26)[])
-        returning id, workspace_id`,
-      [principal.userId, plan.personal],
-    );
-    removed = shared.rows;
-
-    // The personal workspace: hidden now, destroyed at the purge.
-    if (plan.personal.length) {
-      await db.query(
-        `update app.sessions
-            set deleted_at = now(), status = 'deleted', status_changed_at = now(),
-                purge_after = $2
-          where workspace_id = any($1::char(26)[]) and deleted_at is null`,
-        [plan.personal, purgeAfter],
-      );
-      await db.query(
-        "update app.workspaces set deleted_at = now(), domain_autojoin = null where id = any($1::char(26)[])",
-        [plan.personal],
-      );
-    }
-
-    // Nothing keeps acting on the person's behalf during the grace window.
-    await db.query("update app.memberships set revoked_at = now() where user_id = $1 and revoked_at is null", [
-      principal.userId,
-    ]);
-    await db.query(
-      `update app.integrations
-          set status = 'revoked', access_token_enc = null, refresh_token_enc = null
-        where user_id = $1`,
-      [principal.userId],
-    );
-    await db.query("update app.calendar_events set join_intent = false where user_id = $1", [principal.userId]);
-    await db.query(
-      "update app.consents set revoked_at = now() where user_id = $1 and revoked_at is null",
-      [principal.userId],
-    );
-    await db.query("update app.users set deleted_at = now(), purge_after = $2 where id = $1", [
-      principal.userId,
+    scheduleAccountDeletion(db, principal.userId, plan, {
+      sharedSessions: disposition,
       purgeAfter,
-    ]);
-
-    // The purge, 30 days out; the hourly sweep is the backstop if this is lost.
-    await enqueue(
-      db,
-      QUEUES.accountLifecycle,
-      { user_id: principal.userId },
-      { key: `account_purge|${principal.userId}`, delaySeconds: ACCOUNT_GRACE_DAYS * 24 * 3600 + 60 },
-    );
-    for (const s of removed) {
-      await enqueue(db, QUEUES.purge, { session_id: s.id, workspace_id: s.workspace_id }, { delaySeconds: 24 * 3600 });
-    }
-    return removed.length;
-  });
+      // The purge, 30 days out; the hourly sweep is the backstop if this is lost.
+      purgeDelaySeconds: ACCOUNT_GRACE_DAYS * 24 * 3600 + 60,
+    }),
+  );
 
   if (principal.authUserId) await banSupabaseUser(principal.authUserId, ACCOUNT_GRACE_DAYS * 24);
   await audit({

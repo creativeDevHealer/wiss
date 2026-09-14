@@ -49,6 +49,8 @@ export interface LivePlan {
   display_name: string;
   currency: string;
   quota_seconds: number;
+  /** Meetings a month for a plan metered in meetings (the trial); null = hours only. */
+  quota_meetings: number | null;
   seats_included: number;
   /** Agorot per extra seat per month; null = extra seats are not sold on this plan. */
   extra_seat_cents: number | null;
@@ -144,8 +146,7 @@ export function usePlans(): {
   const byCode = useCallback(
     (code: string | null | undefined) => {
       if (!plans || !code) return null;
-      const wanted = normalisePlanCode(code);
-      return plans.find((p) => p.code === wanted) ?? null;
+      return plans.find((p) => p.code === code) ?? null;
     },
     [plans],
   );
@@ -159,16 +160,16 @@ export function usePlans(): {
  * non-component code only; components use usePlans().
  */
 export function cachedPlan(code: string): LivePlan | null {
-  return cached?.find((p) => p.code === normalisePlanCode(code)) ?? null;
+  return cached?.find((p) => p.code === code) ?? null;
 }
 
 /**
- * The retired "trial" plan code resolves to Free. The trial is now a
- * card-gated trial *of Pro* (subscription status `trialing`), not a plan of its
- * own — migration 0037 moved every workspace off the old code.
+ * @deprecated Plan codes are used as they are. "trial" is the entry plan again
+ * (0043) and no code is aliased to another any more; kept only so callers not
+ * yet updated keep compiling.
  */
 export function normalisePlanCode(code: string): string {
-  return code === "trial" ? "free" : code;
+  return code;
 }
 
 /** Per-month agorot for the cycle, or null — never 0 for an unresolved price. */
@@ -220,7 +221,7 @@ export function formatAgorot(agorot: number | null | undefined, locale: Locale =
   return locale === "he" ? `${text}₪` : `₪${text}`;
 }
 
-/** Hours with at most one decimal: 2, 12, 1.5. FR-BIL-001 — hours are the only unit. */
+/** Hours with at most one decimal: 2, 12, 1.5. FR-BIL-001 — paid plans are metered in hours. */
 export function formatHours(seconds: number, locale: Locale = "he"): string {
   const hours = Math.round((seconds / 3600) * 10) / 10;
   return hours.toLocaleString(INTL_LOCALE[locale]);
@@ -283,6 +284,18 @@ export interface QuotaStatus {
   /** ISO instant of the next reset — 00:00 on the 1st, Asia/Jerusalem. */
   resets_at: string;
   auto_recharge_enabled: boolean;
+  /**
+   * This month's meetings, for a plan metered in meetings (the trial); null for
+   * a plan metered in hours. Its warning is already folded into `warning`.
+   */
+  meetings?: QuotaMeetings | null;
+}
+
+export interface QuotaMeetings {
+  used: number;
+  limit: number;
+  remaining: number;
+  warning: "none" | "warning" | "exhausted";
 }
 
 let quotaCache: QuotaStatus | null = null;

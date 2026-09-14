@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Link2, Settings as SettingsIcon, TriangleAlert, Unplug } from "@/components/icons";
-import { Button } from "@/components/ui/Button";
-import { Pill, SectionCard } from "@/components/ui/primitives";
+import { Pill } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { GCalMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { PillButton, SettingsCard, SettingsRow } from "@/components/settings/ui";
 import { ConnectCalendarModal, ConnectZoomModal } from "@/components/modals/connect";
 import { ConnectWhatsAppModal } from "@/components/modals";
 import { formatDateTime } from "@/lib/format";
@@ -20,6 +19,9 @@ import { api, useStore } from "@/lib/store";
  * revoked it or it expired, so auto-join has stopped until it is reconnected
  * (FR-INT-005). Zoom's connect step warns about Basic accounts first
  * (FR-INT-014). Disconnecting revokes upstream and removes synced meetings.
+ *
+ * Drawn as the reference capture (33): one card, a row per connection with
+ * what it reads, and a rounded "חבר" button on the end side.
  */
 
 interface ServerRow {
@@ -106,44 +108,25 @@ export function IntegrationsTab() {
   const rows: {
     kind: "google_calendar" | "zoom" | "whatsapp";
     label: string;
-    icon: React.ReactNode;
     scopes: string;
     modal: Exclude<Modal, null>;
   }[] = [
-    {
-      kind: "google_calendar",
-      label: t("cap.rail.gcal"),
-      icon: <GCalMark size={19} />,
-      scopes: t("cap.integrationsTab.scopes.google_calendar"),
-      modal: "gcal",
-    },
-    {
-      kind: "zoom",
-      label: t("cap.rail.zoom"),
-      icon: <ZoomMark size={19} />,
-      scopes: t("cap.integrationsTab.scopes.zoom"),
-      modal: "zoom",
-    },
-    {
-      kind: "whatsapp",
-      label: t("cap.rail.whatsapp"),
-      icon: <WhatsAppMark size={19} />,
-      scopes: t("cap.integrationsTab.scopes.whatsapp"),
-      modal: "whatsapp",
-    },
+    { kind: "google_calendar", label: t("cap.rail.gcal"), scopes: t("cap.integrationsTab.scopes.google_calendar"), modal: "gcal" },
+    { kind: "zoom", label: t("cap.rail.zoom"), scopes: t("cap.integrationsTab.scopes.zoom"), modal: "zoom" },
+    { kind: "whatsapp", label: t("cap.rail.whatsapp"), scopes: t("cap.integrationsTab.scopes.whatsapp"), modal: "whatsapp" },
   ];
 
   return (
     <>
-      <SectionCard
-        icon={<SettingsIcon size={17} />}
+      <SettingsCard
+        icon={<SettingsIcon size={18} variant="Bold" />}
         title={t("cap.integrationsTab.title")}
         subtitle={t("cap.integrationsTab.subtitle")}
       >
         {banner ? (
           <p
             role={banner.tone === "error" ? "alert" : "status"}
-            className={`mx-6 mb-3 rounded-xl px-3.5 py-2.5 text-[0.8125rem] leading-5 ${
+            className={`mt-4 rounded-xl px-3.5 py-2.5 text-[0.8125rem] leading-5 ${
               banner.tone === "error"
                 ? "bg-[var(--color-danger-soft)] text-[var(--color-danger)]"
                 : "bg-[var(--color-ok-soft)] text-[var(--ink)]"
@@ -153,46 +136,44 @@ export function IntegrationsTab() {
           </p>
         ) : null}
         {loadError ? (
-          <div className="mx-6 mb-3 flex items-center gap-3 text-[0.8125rem] text-[var(--color-danger)]" role="alert">
+          <div className="mt-4 flex items-center gap-3 text-[0.8125rem] text-[var(--color-danger)]" role="alert">
             {t("cap.integrationsTab.loadFailed")}
-            <Button size="sm" variant="secondary" onClick={() => void load()}>
-              {t("cap.common.tryAgain")}
-            </Button>
+            <PillButton onClick={() => void load()}>{t("cap.common.tryAgain")}</PillButton>
           </div>
         ) : null}
 
-        <div className="border-t border-[var(--line)]">
-          {rows.map((r, i) => {
-            const server = list?.data.find((d) => d.kind === r.kind);
-            const configured = list ? list.configured[r.kind] !== false : true;
-            const connected = r.kind === "whatsapp" ? integrations.whatsapp.connected : server?.status === "active";
-            const broken = r.kind !== "whatsapp" && server && server.status !== "active";
-            const account = r.kind === "whatsapp" ? integrations.whatsapp.account : server?.external_account;
-            const loading = !list && !loadError && r.kind !== "whatsapp";
-            return (
-              <div
-                key={r.kind}
-                className={`flex items-start gap-4 px-6 py-4 ${i === rows.length - 1 ? "" : "border-b border-[var(--line)]"}`}
-              >
-                <span className="mt-0.5 shrink-0">{r.icon}</span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[0.9rem] font-semibold text-[var(--ink)]">{r.label}</span>
-                    {loading ? (
-                      <Skeleton w={48} h={14} />
-                    ) : broken ? (
-                      <Pill tone="danger">
-                        {server!.status === "expired" ? t("cap.integrationsTab.expired") : t("cap.integrationsTab.revokedPill")}
-                      </Pill>
-                    ) : connected ? (
-                      server?.expiring ? (
-                        <Pill tone="warn">{t("cap.integrationsTab.expiring")}</Pill>
-                      ) : (
-                        <Pill tone="ok">{t("cap.common.connected")}</Pill>
-                      )
-                    ) : null}
-                  </div>
-                  <p className="mt-0.5 text-[0.8125rem] leading-5 text-[var(--muted)]">{r.scopes}</p>
+        {rows.map((r, i) => {
+          const server = list?.data.find((d) => d.kind === r.kind);
+          const configured = list ? list.configured[r.kind] !== false : true;
+          const connected = r.kind === "whatsapp" ? integrations.whatsapp.connected : server?.status === "active";
+          const broken = r.kind !== "whatsapp" && server && server.status !== "active";
+          const account = r.kind === "whatsapp" ? integrations.whatsapp.account : server?.external_account;
+          const loading = !list && !loadError && r.kind !== "whatsapp";
+          return (
+            <SettingsRow
+              key={r.kind}
+              last={i === rows.length - 1}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  {r.label}
+                  {loading ? (
+                    <Skeleton w={48} h={14} />
+                  ) : broken ? (
+                    <Pill tone="danger">
+                      {server!.status === "expired" ? t("cap.integrationsTab.expired") : t("cap.integrationsTab.revokedPill")}
+                    </Pill>
+                  ) : connected ? (
+                    server?.expiring ? (
+                      <Pill tone="warn">{t("cap.integrationsTab.expiring")}</Pill>
+                    ) : (
+                      <Pill tone="ok">{t("cap.common.connected")}</Pill>
+                    )
+                  ) : null}
+                </span>
+              }
+              description={r.scopes}
+              extra={
+                <>
                   {account && (connected || broken) ? (
                     <p className="mt-1 text-[0.75rem] text-[var(--faint)]">
                       <bdi>{account}</bdi>
@@ -207,7 +188,7 @@ export function IntegrationsTab() {
                     </p>
                   ) : null}
                   {broken ? (
-                    <p className="mt-1.5 flex items-start gap-1.5 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
+                    <p className="mt-1.5 flex items-start gap-1.5 text-[0.75rem] leading-5 text-[var(--color-danger)]">
                       <TriangleAlert size={14} className="mt-0.5 shrink-0" />
                       {t("cap.integrationsTab.broken")}
                     </p>
@@ -215,27 +196,32 @@ export function IntegrationsTab() {
                   {!configured ? (
                     <p className="mt-1 text-[0.75rem] text-[var(--muted)]">{t("cap.integrationsTab.notConfigured")}</p>
                   ) : null}
-                </div>
-                {connected && !broken ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<Unplug size={13} />}
+                </>
+              }
+              control={
+                connected && !broken ? (
+                  <PillButton
+                    icon={<Unplug size={14} />}
                     disabled={busy === r.kind}
                     onClick={() => void disconnect(r.kind)}
                   >
                     {busy === r.kind ? t("cap.integrationsTab.disconnecting") : t("cap.common.disconnect")}
-                  </Button>
+                  </PillButton>
                 ) : (
-                  <Button size="sm" icon={<Link2 size={13} />} disabled={!configured || loading} onClick={() => setModal(r.modal)}>
+                  <PillButton
+                    variant="primary"
+                    icon={<Link2 size={14} />}
+                    disabled={!configured || loading}
+                    onClick={() => setModal(r.modal)}
+                  >
                     {broken ? t("cap.integrationsTab.reconnect") : t("cap.integrationsTab.connect")}
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </SectionCard>
+                  </PillButton>
+                )
+              }
+            />
+          );
+        })}
+      </SettingsCard>
 
       <ConnectCalendarModal open={modal === "gcal"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
       <ConnectZoomModal open={modal === "zoom"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />

@@ -1,50 +1,57 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { OnboardingRouteLoading } from "@/components/skeletons/routes";
-import { Check, ChevronDown, CloudUpload, Link2, Mail, Mic } from "@/components/icons";
-import { ArtImage, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
+import { Check, ChevronDown, Mail } from "@/components/icons";
+import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
-import { Chip, RadioCard } from "@/components/ui/primitives";
-import { GCalMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, GoogleG, MeetMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { toE164 } from "@/lib/phone";
+import { formatAgorot, planPrice, usePlans } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 
 /**
  * First run. FR-ONB-001–014.
  *
- * Seven steps in a defensible order — name, role, meeting defaults, calendar
- * and platforms, delivery channels, a little about you, and the first capture.
- * What changed from the benchmark, each for a stated reason:
+ * Nine steps, on the screens and in the order of the reference design: name,
+ * meeting defaults, role, platforms, delivery, how you heard of us, calendar,
+ * a line about the business, and the Pro trial. Underneath the design:
  *
  *   - Resumable (FR-ONB-008): the step and the answers are saved server-side
  *     on every move, so the OAuth round trip, a reload or a second device
  *     resumes at the same step. The connect buttons pass return_to so the
  *     provider sends the person back here, not to settings (C18).
- *   - The calendar is asked for once, here (FR-ONB-014).
+ *   - The meeting defaults are the spec's: join every calendar meeting
+ *     (FR-ONB-004), summaries to me only (FR-ONB-005).
  *   - Role has a free-text fallback (FR-ONB-006) and seeds the assistant only
- *     as drafts (FR-ONB-007, done server-side with the completion write).
+ *     as drafts (FR-ONB-007, done server-side with the completion write). The
+ *     business line is kept the same way: a draft no prompt reads until it is
+ *     confirmed on the assistant page.
  *   - WhatsApp needs an explicit consent tick and accepts the number as people
- *     type it (FR-ONB-009).
- *   - It ends on the first capture, with no card wall (FR-ONB-012); the plan
- *     choice comes after the first summary (PlanChoicePrompt, C10).
+ *     type it (FR-ONB-009, FR-DLV-021).
+ *   - The last step records the plan choice as well as completing, so the
+ *     dashboard's PlanChoicePrompt does not ask again. The trial is card-gated
+ *     at checkout; Basic is a full button beside it, not a link (FR-ONB-013).
  */
 
-const STEPS = ["name", "role", "defaults", "connect", "delivery", "about", "capture"] as const;
+const STEPS = ["name", "defaults", "role", "connect", "delivery", "source", "calendar", "about", "trial"] as const;
 type StepKey = (typeof STEPS)[number];
 
-const ART: Record<StepKey, string> = {
+/** One scene per step, as in the reference; the calendar and "about" steps reuse two. */
+const ART: Record<Exclude<StepKey, "trial">, string> = {
   name: "/onboarding/step1.webp",
-  role: "/onboarding/step3.webp",
   defaults: "/onboarding/step2.webp",
+  role: "/onboarding/step3.webp",
   connect: "/onboarding/step4.webp",
   delivery: "/onboarding/step5.webp",
+  source: "/onboarding/step6.webp",
+  calendar: "/onboarding/step7.webp",
   about: "/onboarding/step8.webp",
-  capture: "/onboarding/step7.webp",
 };
 
 const ROLE_KEYS = [
@@ -64,6 +71,8 @@ type RoleKey = (typeof ROLE_KEYS)[number];
 
 const SOURCE_KEYS = ["search", "friend", "social", "linkedin", "article", "ad", "other"] as const;
 
+const TRIAL_FEATURES = ["assistant", "video", "team", "hours"] as const;
+
 type Recipients = "owner_only" | "owner_and_organiser" | "all_participants";
 
 interface Answers {
@@ -75,7 +84,6 @@ interface Answers {
   deliver_email: boolean;
   deliver_whatsapp: boolean;
   whatsapp_saved: boolean;
-  company_name: string;
   company_description: string;
   attribution: string;
   attribution_other: string;
@@ -86,7 +94,6 @@ interface MeLite {
     email: string;
     display_name: string;
     email_verified?: boolean;
-    company_name?: string | null;
     company_description?: string | null;
     onboarding_state?: { step?: number; answers?: Partial<Answers> } | null;
   };
@@ -117,7 +124,6 @@ function initialAnswers(me: MeLite): Answers {
     deliver_email: prefs.deliver_email ?? true,
     deliver_whatsapp: prefs.deliver_whatsapp ?? false,
     whatsapp_saved: !!prefs.deliver_whatsapp,
-    company_name: me.user.company_name ?? "",
     company_description: me.user.company_description ?? "",
     attribution: "",
     attribution_other: "",
@@ -131,17 +137,13 @@ function initialAnswers(me: MeLite): Answers {
   return merged;
 }
 
-function Heading({ title, sub, focusKey }: { title: string; sub?: string; focusKey: string }) {
+function Heading({ title, sub, focus }: { title: string; sub?: string; focus: boolean }) {
   const ref = useRef<HTMLHeadingElement>(null);
-  const first = useRef(true);
-  // Moving between steps announces the new one: focus lands on its heading.
+  // Every step mounts its own heading. Once the person has moved, focus lands
+  // on it so the new step is announced; the first screen keeps its autofocus.
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    ref.current?.focus();
-  }, [focusKey]);
+    if (focus) ref.current?.focus();
+  }, [focus]);
   return (
     <div className="text-center">
       <h1
@@ -151,7 +153,7 @@ function Heading({ title, sub, focusKey }: { title: string; sub?: string; focusK
       >
         {title}
       </h1>
-      {sub ? <p className="mt-1.5 text-[0.875rem] leading-6 text-[var(--muted)]">{sub}</p> : null}
+      {sub ? <p className="mt-1 text-[0.875rem] leading-6 text-[var(--muted)]">{sub}</p> : null}
     </div>
   );
 }
@@ -169,16 +171,151 @@ function Select({
 }) {
   return (
     <div className="relative">
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="field appearance-none pe-10 font-medium">
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="field field-outline appearance-none rounded-xl pe-10 font-medium"
+      >
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
       </select>
-      <ChevronDown size={17} className="pointer-events-none absolute inset-y-0 end-3 my-auto text-[var(--faint)]" />
+      <ChevronDown
+        size={12}
+        variant="Bold"
+        className="pointer-events-none absolute inset-y-0 end-3.5 my-auto text-[var(--faint)]"
+      />
     </div>
   );
+}
+
+/** The `.chip` pill with its state exposed, for the role and "how did you hear" choices. */
+function OptionChip({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} data-selected={selected} aria-pressed={selected} className="chip">
+      {selected ? <Check size={15} variant="Bold" className="text-[var(--accent-brand)]" /> : null}
+      {children}
+    </button>
+  );
+}
+
+/** A delivery channel. Both can be on at once, so each is a checkbox, drawn as the design's card. */
+function DeliveryCard({
+  icon,
+  title,
+  description,
+  selected,
+  onClick,
+  tone,
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  selected: boolean;
+  onClick: () => void;
+  tone: "brand" | "green";
+}) {
+  // Mixed from the theme's own tokens, as RadioCard does, so dark theme holds.
+  const on =
+    tone === "green"
+      ? "border-[color-mix(in_oklab,var(--color-ok)_45%,var(--surface))] bg-[color-mix(in_oklab,var(--color-ok)_10%,var(--surface))]"
+      : "border-[var(--color-brand-300)] bg-[var(--tint-brand)]";
+  const mark =
+    tone === "green"
+      ? "border-[var(--color-ok)] text-[var(--color-ok)]"
+      : "border-[var(--color-brand-400)] text-[var(--accent-brand)]";
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={selected}
+      onClick={onClick}
+      className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-start transition-all focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+        selected ? on : "border-[var(--line-strong)] bg-[var(--surface)] hover:border-[var(--color-brand-300)]"
+      }`}
+    >
+      <span className="shrink-0">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[0.9375rem] font-medium text-[var(--ink)]">{title}</span>
+        <span className="block text-[0.8125rem] text-[var(--muted)]">{description}</span>
+      </span>
+      <span
+        aria-hidden="true"
+        className={`grid size-5 shrink-0 place-items-center rounded-full border ${
+          selected ? mark : "border-[var(--line-strong)]"
+        }`}
+      >
+        {selected ? <Check size={12} variant="Bold" /> : null}
+      </span>
+    </button>
+  );
+}
+
+function PlatformButton({
+  icon,
+  label,
+  connected,
+  busy,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  connected: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      // The visible label is the platform's name; the name read out says what the button does.
+      aria-label={connected ? undefined : t("onboarding.connect.connectLabel", { name: label })}
+      className={`flex h-15 w-full items-center gap-4 rounded-xl border ps-5 pe-4 text-[0.9375rem] transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+        connected
+          ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
+          : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)] disabled:opacity-70"
+      }`}
+    >
+      {icon}
+      <bdi className="flex-1 text-start">{label}</bdi>
+      {connected ? (
+        <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium">
+          <Check size={16} variant="Bold" className="text-[var(--color-ok)]" />
+          {t("onboarding.connect.connected")}
+        </span>
+      ) : busy ? (
+        <span className="text-[0.8125rem] text-[var(--muted)]">{t("onboarding.connect.connecting")}</span>
+      ) : null}
+    </button>
+  );
+}
+
+function TextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="mx-auto block rounded text-[0.8125rem] text-[var(--muted)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The trial timeline, with Pro's price read from app.plans (C6) once it resolves. */
+function TrialArt() {
+  const t = useT();
+  const { byCode } = usePlans();
+  const pro = byCode("pro");
+  const price = (pro ? formatAgorot(planPrice(pro, "monthly"), t.locale) : null) ?? t("onboarding.trial.how.fallbackPrice");
+  return <HowItWorksCard price={price} />;
 }
 
 function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
@@ -188,6 +325,7 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
 
   const savedStep = me.user.onboarding_state?.step ?? 1;
   const [index, setIndex] = useState(() => Math.min(Math.max(savedStep - 1, 0), STEPS.length - 1));
+  const [moved, setMoved] = useState(false);
   const [a, setA] = useState<Answers>(() => initialAnswers(me));
   const [saveError, setSaveError] = useState(false);
   const [verified, setVerified] = useState(me.user.email_verified !== false);
@@ -202,7 +340,7 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
-  const [finishing, setFinishing] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState<"trial" | "free" | null>(null);
   const [finishError, setFinishError] = useState<string | null>(null);
 
   const step = STEPS[index];
@@ -220,6 +358,8 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
   function go(to: number, answers: Answers = a) {
     const clamped = Math.min(Math.max(to, 0), STEPS.length - 1);
     setIndex(clamped);
+    setMoved(true);
+    setConnectError(null);
     void persist(clamped, answers);
   }
 
@@ -298,8 +438,8 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
     }
   }
 
-  async function finish(dest: string) {
-    setFinishing(dest);
+  async function finish(choice: "trial" | "free") {
+    setFinishing(choice);
     setFinishError(null);
     const roleTag =
       a.role_key === "other"
@@ -312,6 +452,7 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
       a.attribution === "other"
         ? `other:${a.attribution_other.trim()}`.slice(0, 120)
         : a.attribution || undefined;
+    let dest = choice === "trial" ? "/checkout?plan=pro" : (next ?? "/dashboard");
     try {
       await api("/onboarding", {
         method: "POST",
@@ -322,23 +463,38 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
           recipients: a.recipients,
           join_mode: a.join_mode,
           ...(attribution ? { attribution } : {}),
-          ...(a.company_name.trim() ? { company_name: a.company_name.trim() } : {}),
           ...(a.company_description.trim() ? { company_description: a.company_description.trim() } : {}),
         },
       });
+      // Recorded so PlanChoicePrompt does not ask again after the first
+      // summary. Onboarding is already complete here, so a failure must not
+      // strand the person on this screen: the prompt will simply ask later.
+      try {
+        const r = await api<{ next: string | null }>("/onboarding/plan-choice", { method: "POST", json: { choice } });
+        if (choice === "trial" && r.next) dest = r.next;
+      } catch {
+        /* see above */
+      }
       await store.refresh();
       router.push(dest);
     } catch {
-      setFinishError(t("onboarding.capture.finishFailed"));
+      setFinishError(t("onboarding.trial.finishFailed"));
       setFinishing(null);
     }
   }
 
   const back = index > 0 ? () => go(index - 1) : undefined;
   const forward = () => go(index + 1);
+  const calendarConnected = connected("google_calendar");
 
   return (
-    <OnboardingLayout step={index + 1} total={TOTAL_STEPS} onBack={back} art={<ArtImage src={ART[step]} priority={index === 0} />}>
+    <OnboardingLayout
+      step={index + 1}
+      total={TOTAL_STEPS}
+      onBack={back}
+      art={step === "trial" ? <TrialArt /> : <ArtImage src={ART[step]} priority={index === 0} />}
+      artDecorative={step !== "trial"}
+    >
       {saveError ? (
         <p role="status" className="mb-4 rounded-lg bg-[var(--color-warn-soft)] px-3 py-2 text-[0.75rem] text-[var(--ink-2)]">
           {t("onboarding.saveFailed")}
@@ -353,60 +509,33 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
             if (a.display_name.trim()) forward();
           }}
         >
-          <Heading focusKey={step} title={t("onboarding.name.title")} sub={t("onboarding.name.sub")} />
-          <input
-            className="field text-center font-medium"
-            value={a.display_name}
-            onChange={(e) => patch({ display_name: e.target.value })}
-            placeholder={t("onboarding.name.placeholder")}
-            aria-label={t("onboarding.name.label")}
-            maxLength={120}
-            autoFocus
-          />
-          <Button size="lg" block type="submit" disabled={!a.display_name.trim()}>
+          <div className="text-center">
+            <Heading focus={moved} title={t("onboarding.name.title")} />
+            <label htmlFor="ob-name" className="mt-2 block text-[0.875rem] text-[var(--ink)]">
+              {t("onboarding.name.label")}
+            </label>
+            <input
+              id="ob-name"
+              className="field field-outline mt-1.5 rounded-xl text-center font-medium"
+              value={a.display_name}
+              onChange={(e) => patch({ display_name: e.target.value })}
+              placeholder={t("onboarding.name.placeholder")}
+              maxLength={120}
+              autoFocus
+            />
+          </div>
+          <Button block type="submit" disabled={!a.display_name.trim()}>
             {t("onboarding.name.cta")}
           </Button>
         </form>
       )}
 
-      {step === "role" && (
-        <div className="space-y-5">
-          <Heading focusKey={step} title={t("onboarding.role.title")} sub={t("onboarding.role.sub")} />
-          <div className="flex flex-wrap justify-center gap-2" role="group" aria-label={t("onboarding.role.title")}>
-            {ROLE_KEYS.map((r) => (
-              <Chip key={r} selected={a.role_key === r} onClick={() => patch({ role_key: r })}>
-                {t(`onboarding.role.options.${r}` as TKey)}
-              </Chip>
-            ))}
-          </div>
-          {a.role_key === "other" ? (
-            <div className="space-y-1.5 animate-fade-up">
-              <label htmlFor="ob-role-other" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-                {t("onboarding.role.otherLabel")}
-              </label>
-              <input
-                id="ob-role-other"
-                className="field"
-                maxLength={120}
-                placeholder={t("onboarding.role.otherPlaceholder")}
-                value={a.role_other}
-                onChange={(e) => patch({ role_other: e.target.value })}
-              />
-            </div>
-          ) : null}
-          <p className="text-center text-[0.75rem] leading-5 text-[var(--muted)]">{t("onboarding.role.draftNote")}</p>
-          <Button size="lg" block onClick={forward} disabled={!a.role_key || (a.role_key === "other" && !a.role_other.trim())}>
-            {t("common.next")}
-          </Button>
-        </div>
-      )}
-
       {step === "defaults" && (
         <div className="space-y-5">
-          <Heading focusKey={step} title={t("onboarding.defaults.title")} sub={t("onboarding.defaults.sub")} />
+          <Heading focus={moved} title={t("onboarding.defaults.title")} sub={t("onboarding.defaults.sub")} />
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <label htmlFor="ob-join" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
+              <label htmlFor="ob-join" className="block text-[0.875rem] font-medium text-[var(--ink)]">
                 {t("onboarding.defaults.joinLabel")}
               </label>
               <Select
@@ -420,7 +549,7 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
               />
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="ob-recipients" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
+              <label htmlFor="ob-recipients" className="block text-[0.875rem] font-medium text-[var(--ink)]">
                 {t("onboarding.defaults.recipientsLabel")}
               </label>
               <Select
@@ -428,17 +557,45 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
                 value={a.recipients}
                 onChange={(v) => patch({ recipients: v as Recipients })}
                 options={[
-                  { value: "owner_only", label: t("onboarding.defaults.onlyMe") },
-                  { value: "owner_and_organiser", label: t("onboarding.defaults.meAndOrganiser") },
-                  { value: "all_participants", label: t("onboarding.defaults.everyone") },
+                  { value: "owner_only", label: t("onboarding.defaults.toMe") },
+                  { value: "owner_and_organiser", label: t("onboarding.defaults.toOrganiser") },
+                  { value: "all_participants", label: t("onboarding.defaults.toEveryone") },
                 ]}
               />
-              {a.recipients === "all_participants" ? (
-                <p className="text-[0.75rem] leading-5 text-[var(--color-warn)]">{t("onboarding.defaults.everyoneWarning")}</p>
-              ) : null}
             </div>
           </div>
-          <Button size="lg" block onClick={forward}>
+          <Button block onClick={forward}>
+            {t("common.next")}
+          </Button>
+        </div>
+      )}
+
+      {step === "role" && (
+        <div className="space-y-5">
+          <Heading focus={moved} title={t("onboarding.role.title")} sub={t("onboarding.role.sub")} />
+          <div className="flex flex-wrap justify-center gap-2" role="group" aria-label={t("onboarding.role.title")}>
+            {ROLE_KEYS.map((r) => (
+              <OptionChip key={r} selected={a.role_key === r} onClick={() => patch({ role_key: r })}>
+                {t(`onboarding.role.options.${r}` as TKey)}
+              </OptionChip>
+            ))}
+          </div>
+          {a.role_key === "other" ? (
+            <div className="space-y-1.5 animate-fade-up">
+              <label htmlFor="ob-role-other" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
+                {t("onboarding.role.otherLabel")}
+              </label>
+              <input
+                id="ob-role-other"
+                className="field field-outline rounded-xl"
+                maxLength={120}
+                placeholder={t("onboarding.role.otherPlaceholder")}
+                value={a.role_other}
+                onChange={(e) => patch({ role_other: e.target.value })}
+              />
+            </div>
+          ) : null}
+          <Button block onClick={forward} disabled={!a.role_key || (a.role_key === "other" && !a.role_other.trim())}>
             {t("common.next")}
           </Button>
         </div>
@@ -446,109 +603,79 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
 
       {step === "connect" && (
         <div className="space-y-5">
-          <Heading focusKey={step} title={t("onboarding.connect.title")} sub={t("onboarding.connect.sub")} />
-          <div className="space-y-3">
-            {(
-              [
-                ["google_calendar", <GCalMark key="g" size={20} />, t("onboarding.connect.googleCalendar")],
-                ["zoom", <ZoomMark key="z" size={20} />, t("onboarding.connect.zoom")],
-              ] as const
-            ).map(([kind, icon, label]) => {
-              const isConnected = connected(kind);
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  disabled={isConnected || connecting !== null}
-                  onClick={() => void connect(kind)}
-                  className={`flex h-14 w-full items-center justify-between gap-3 rounded-xl border px-4 text-[0.9375rem] font-bold transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
-                    isConnected
-                      ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
-                      : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--color-brand-300)] disabled:opacity-70"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-3">
-                    {icon}
-                    <bdi>{label}</bdi>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium">
-                    {isConnected ? (
-                      <>
-                        <Check size={16} variant="Bold" className="text-[var(--color-ok)]" />
-                        {t("onboarding.connect.connected")}
-                      </>
-                    ) : connecting === kind ? (
-                      t("onboarding.connect.connecting")
-                    ) : (
-                      t("onboarding.connect.connect")
-                    )}
-                  </span>
-                </button>
-              );
-            })}
+          <Heading focus={moved} title={t("onboarding.connect.title")} sub={t("onboarding.connect.sub")} />
+          <div className="mx-auto max-w-[20rem] space-y-3">
+            {/* Meet rides on the Google Calendar connection: that is where its links come from. */}
+            <PlatformButton
+              icon={<MeetMark size={26} />}
+              label={t("onboarding.connect.meet")}
+              connected={calendarConnected}
+              busy={connecting === "google_calendar"}
+              disabled={calendarConnected || connecting !== null}
+              onClick={() => void connect("google_calendar")}
+            />
+            <PlatformButton
+              icon={<ZoomMark size={22} />}
+              label={t("onboarding.connect.zoom")}
+              connected={connected("zoom")}
+              busy={connecting === "zoom"}
+              disabled={connected("zoom") || connecting !== null}
+              onClick={() => void connect("zoom")}
+            />
           </div>
-          <p className="text-center text-[0.75rem] leading-5 text-[var(--muted)]">{t("onboarding.connect.reads")}</p>
           {connectError ? (
             <p role="alert" className="text-center text-[0.8125rem] text-[var(--color-danger)]">
               {connectError}
             </p>
           ) : null}
-          <div className="space-y-2">
-            <Button size="lg" block onClick={forward}>
-              {t("common.next")}
-            </Button>
-            {!connected("google_calendar") && !connected("zoom") ? (
-              <button
-                type="button"
-                onClick={forward}
-                className="mx-auto block text-[0.8125rem] text-[var(--muted)] hover:text-[var(--ink)]"
-              >
-                {t("common.later")}
-              </button>
-            ) : null}
-          </div>
+          <Button block className="mt-3" onClick={forward}>
+            {t("common.next")}
+          </Button>
         </div>
       )}
 
       {step === "delivery" && (
         <form
           className="space-y-5"
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             void saveDelivery();
           }}
         >
-          <Heading focusKey={step} title={t("onboarding.delivery.title")} sub={t("onboarding.delivery.sub")} />
-          <div className="space-y-3" role="group" aria-label={t("onboarding.delivery.title")}>
-            <RadioCard
-              icon={<Mail size={19} className="text-[var(--accent-brand)]" />}
-              title={t("onboarding.delivery.email")}
-              description={t("onboarding.delivery.emailDesc")}
-              selected={a.deliver_email}
-              onClick={() => patch({ deliver_email: !a.deliver_email })}
-            />
-            <RadioCard
-              icon={<WhatsAppMark size={20} />}
-              title={t("onboarding.delivery.whatsapp")}
-              description={t("onboarding.delivery.whatsappDesc")}
-              selected={a.deliver_whatsapp}
-              onClick={() => patch({ deliver_whatsapp: !a.deliver_whatsapp })}
-              tone="green"
-            />
-          </div>
-          {a.deliver_whatsapp ? (
-            <div className="space-y-3 animate-fade-up">
-              <div className="space-y-1.5">
-                <label htmlFor="ob-phone" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-                  {t("onboarding.delivery.phoneLabel")}
-                </label>
+          <Heading focus={moved} title={t("onboarding.delivery.title")} sub={t("onboarding.delivery.sub")} />
+          <div className="mx-auto w-full max-w-[20rem] space-y-5">
+            <div className="space-y-3" role="group" aria-label={t("onboarding.delivery.title")}>
+              <DeliveryCard
+                icon={
+                  <span className="grid size-9 place-items-center rounded-lg bg-[var(--tint-brand-strong)]">
+                    <Mail size={19} className="text-[var(--accent-brand)]" />
+                  </span>
+                }
+                title={t("onboarding.delivery.email")}
+                description={t("onboarding.delivery.emailDesc")}
+                selected={a.deliver_email}
+                onClick={() => patch({ deliver_email: !a.deliver_email })}
+                tone="brand"
+              />
+              <DeliveryCard
+                icon={<WhatsAppMark size={36} />}
+                title={t("onboarding.delivery.whatsapp")}
+                description={t("onboarding.delivery.whatsappDesc")}
+                selected={a.deliver_whatsapp}
+                onClick={() => patch({ deliver_whatsapp: !a.deliver_whatsapp })}
+                tone="green"
+              />
+            </div>
+            {a.deliver_whatsapp ? (
+              <div className="space-y-2 animate-fade-up">
                 <input
                   id="ob-phone"
-                  className="field field-outline"
+                  className="field field-outline rounded-xl text-center"
                   placeholder={me.preferences?.phone_set ? "•••••••••" : t("onboarding.delivery.phonePlaceholder")}
+                  aria-label={t("onboarding.delivery.phoneLabel")}
                   inputMode="tel"
                   autoComplete="tel"
-                  dir="ltr"
                   aria-invalid={!!phoneError}
                   aria-describedby="ob-phone-error"
                   value={phone}
@@ -560,25 +687,26 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
                 <p id="ob-phone-error" role="alert" className="text-[0.75rem] text-[var(--color-danger)] empty:hidden">
                   {phoneError ?? ""}
                 </p>
+                {/* FR-DLV-021: WhatsApp is opt-in, ticked by the person, never pre-checked. */}
+                <label className="flex cursor-pointer items-start gap-2 text-start text-[0.75rem] leading-5 text-[var(--muted)]">
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    onChange={(e) => {
+                      setConsent(e.target.checked);
+                      setConsentError(null);
+                    }}
+                    aria-describedby="ob-consent-error"
+                    className="mt-0.5 size-3.5 shrink-0 accent-[var(--color-brand-600)]"
+                  />
+                  <span>{t("onboarding.delivery.consent")}</span>
+                </label>
+                <p id="ob-consent-error" role="alert" className="text-[0.75rem] text-[var(--color-danger)] empty:hidden">
+                  {consentError ?? ""}
+                </p>
               </div>
-              <label className="flex cursor-pointer items-start gap-2 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-                <input
-                  type="checkbox"
-                  checked={consent}
-                  onChange={(e) => {
-                    setConsent(e.target.checked);
-                    setConsentError(null);
-                  }}
-                  aria-describedby="ob-consent-error"
-                  className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand-600)]"
-                />
-                <span>{t("onboarding.delivery.consent")}</span>
-              </label>
-              <p id="ob-consent-error" role="alert" className="text-[0.75rem] text-[var(--color-danger)] empty:hidden">
-                {consentError ?? ""}
-              </p>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
           {!a.deliver_email && !a.deliver_whatsapp ? (
             <p className="text-center text-[0.75rem] text-[var(--muted)]">{t("onboarding.delivery.noneSelected")}</p>
           ) : null}
@@ -587,125 +715,162 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
               {deliveryError}
             </p>
           ) : null}
-          <Button size="lg" block type="submit" disabled={savingDelivery}>
-            {savingDelivery ? t("onboarding.delivery.saving") : t("common.next")}
-          </Button>
+          <div className="space-y-2">
+            <Button block type="submit" disabled={savingDelivery}>
+              {savingDelivery ? t("onboarding.delivery.saving") : t("common.next")}
+            </Button>
+            <TextButton onClick={forward}>{t("onboarding.delivery.skip")}</TextButton>
+          </div>
         </form>
+      )}
+
+      {step === "source" && (
+        <div className="space-y-5">
+          <Heading focus={moved} title={t("onboarding.source.title")} sub={t("onboarding.source.sub")} />
+          <div className="flex flex-wrap justify-center gap-2" role="group" aria-label={t("onboarding.source.title")}>
+            {SOURCE_KEYS.map((s) => (
+              <OptionChip
+                key={s}
+                selected={a.attribution === s}
+                onClick={() => patch({ attribution: a.attribution === s ? "" : s })}
+              >
+                {t(`onboarding.source.options.${s}` as TKey)}
+              </OptionChip>
+            ))}
+          </div>
+          {a.attribution === "other" ? (
+            <input
+              className="field field-outline rounded-xl animate-fade-up"
+              aria-label={t("onboarding.source.otherLabel")}
+              placeholder={t("onboarding.source.otherLabel")}
+              maxLength={100}
+              value={a.attribution_other}
+              onChange={(e) => patch({ attribution_other: e.target.value })}
+            />
+          ) : null}
+          <div className="space-y-2">
+            <Button block onClick={forward}>
+              {t("common.next")}
+            </Button>
+            {/* FR-ONB-010: skippable — skipping leaves no answer behind. */}
+            <TextButton
+              onClick={() => {
+                const updated = { ...a, attribution: "", attribution_other: "" };
+                setA(updated);
+                go(index + 1, updated);
+              }}
+            >
+              {t("onboarding.source.skip")}
+            </TextButton>
+          </div>
+        </div>
+      )}
+
+      {step === "calendar" && (
+        <div className="space-y-5 text-center">
+          <div className="flex justify-center">
+            <GCalMark size={60} />
+          </div>
+          <Heading focus={moved} title={t("onboarding.calendar.title")} sub={t("onboarding.calendar.sub")} />
+          <div className="mx-auto max-w-[20rem] pt-3">
+            {/* Already connected from the platforms step: carry on rather than start OAuth again. */}
+            <Button
+              block
+              className="min-h-11"
+              disabled={connecting !== null}
+              iconEnd={
+                calendarConnected ? (
+                  <Check size={17} variant="Bold" />
+                ) : (
+                  <span className="inline-flex brightness-0 invert">
+                    <GoogleG size={18} />
+                  </span>
+                )
+              }
+              onClick={calendarConnected ? forward : () => void connect("google_calendar")}
+            >
+              {calendarConnected
+                ? t("onboarding.calendar.connectedCta")
+                : connecting === "google_calendar"
+                  ? t("onboarding.connect.connecting")
+                  : t("onboarding.calendar.cta")}
+            </Button>
+          </div>
+          {connectError ? (
+            <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
+              {connectError}
+            </p>
+          ) : null}
+          {!calendarConnected ? <TextButton onClick={forward}>{t("onboarding.calendar.later")}</TextButton> : null}
+        </div>
       )}
 
       {step === "about" && (
         <div className="space-y-5">
-          <Heading focusKey={step} title={t("onboarding.about.title")} sub={t("onboarding.about.sub")} />
-          <div className="space-y-1.5">
-            <label htmlFor="ob-company" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-              {t("onboarding.about.companyName")} <span className="text-[var(--muted)]">{t("common.optional")}</span>
-            </label>
-            <input
-              id="ob-company"
-              className="field"
-              maxLength={200}
-              placeholder={t("onboarding.about.companyPlaceholder")}
-              value={a.company_name}
-              onChange={(e) => patch({ company_name: e.target.value })}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="ob-about" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-              {t("onboarding.about.description")} <span className="text-[var(--muted)]">{t("common.optional")}</span>
+          <Heading focus={moved} title={t("onboarding.about.title")} sub={t("onboarding.about.sub")} />
+          <div className="space-y-1">
+            <label htmlFor="ob-about" className="block text-[0.875rem] font-medium text-[var(--ink)]">
+              {t("onboarding.about.label")} <span className="text-[var(--muted)]">{t("onboarding.about.optional")}</span>
             </label>
             <textarea
               id="ob-about"
-              className="field min-h-[4.5rem]"
+              rows={1}
+              className="field field-outline min-h-[3.75rem] rounded-xl"
               maxLength={2000}
-              placeholder={t("onboarding.about.descriptionPlaceholder")}
+              placeholder={t("onboarding.about.placeholder")}
               value={a.company_description}
               onChange={(e) => patch({ company_description: e.target.value })}
             />
-            <p className="text-[0.75rem] text-[var(--muted)]">{t("onboarding.about.draftNote")}</p>
           </div>
-          <fieldset className="space-y-2">
-            <legend className="mb-1.5 block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-              {t("onboarding.about.source")} <span className="text-[var(--muted)]">{t("common.optional")}</span>
-            </legend>
-            <div className="flex flex-wrap gap-2">
-              {SOURCE_KEYS.map((s) => (
-                <Chip
-                  key={s}
-                  selected={a.attribution === s}
-                  onClick={() => patch({ attribution: a.attribution === s ? "" : s })}
-                >
-                  {t(`onboarding.about.sources.${s}` as TKey)}
-                </Chip>
-              ))}
-            </div>
-            {a.attribution === "other" ? (
-              <input
-                className="field animate-fade-up"
-                aria-label={t("onboarding.about.sourceOther")}
-                placeholder={t("onboarding.about.sourceOther")}
-                maxLength={100}
-                value={a.attribution_other}
-                onChange={(e) => patch({ attribution_other: e.target.value })}
-              />
-            ) : null}
-          </fieldset>
-          <Button size="lg" block onClick={forward}>
-            {t("common.next")}
+          <Button block onClick={forward}>
+            {a.company_description.trim() ? t("common.next") : t("onboarding.about.skip")}
           </Button>
         </div>
       )}
 
-      {step === "capture" && (
-        <div className="space-y-5">
-          <Heading focusKey={step} title={t("onboarding.capture.title")} sub={t("onboarding.capture.sub")} />
+      {step === "trial" && (
+        <div className="space-y-5 text-center">
+          <div className="flex justify-center">
+            <BrandLockup size={58} />
+          </div>
+          <Heading focus={moved} title={t("onboarding.trial.title")} sub={t("onboarding.trial.sub")} />
           {!verified ? (
             <div className="space-y-2">
-              <p className="text-center text-[0.8125rem] text-[var(--ink-2)]">{t("onboarding.capture.unverified")}</p>
+              <p className="text-[0.8125rem] text-[var(--ink-2)]">{t("onboarding.trial.unverified")}</p>
               <VerifyEmailBanner email={me.user.email} onVerified={() => setVerified(true)} />
             </div>
           ) : null}
-          <div className="space-y-3">
-            {(
-              [
-                ["/record", <Mic key="r" size={20} className="text-[var(--accent-brand)]" />, "record", "recordDesc"],
-                ["/dashboard?open=join", <Link2 key="j" size={20} className="text-[var(--color-amber-cta)]" />, "join", "joinDesc"],
-                ["/upload", <CloudUpload key="u" size={20} className="text-[var(--color-ok)]" />, "upload", "uploadDesc"],
-              ] as const
-            ).map(([dest, icon, title, desc]) => (
-              <button
-                key={dest}
-                type="button"
+          <div className="space-y-5 px-5">
+            <ul className="space-y-2.5 text-start">
+              {TRIAL_FEATURES.map((f) => (
+                <li key={f} className="flex items-center gap-2.5 text-[0.875rem] leading-5 text-[var(--ink)]">
+                  <Check size={17} variant="Bold" className="shrink-0 text-[var(--color-brand-300)]" />
+                  {t(`onboarding.trial.features.${f}` as TKey)}
+                </li>
+              ))}
+            </ul>
+            <div className="space-y-2">
+              <Button block className="min-h-11" disabled={finishing !== null} onClick={() => void finish("trial")}>
+                {finishing === "trial" ? t("onboarding.trial.finishing") : t("onboarding.trial.start")}
+              </Button>
+              {/* FR-ONB-013: the free path is a full button, not a de-emphasised link. */}
+              <Button
+                block
+                variant="secondary"
+                className="min-h-11"
                 disabled={finishing !== null}
-                onClick={() => void finish(dest)}
-                className="flex w-full items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-start transition hover:border-[var(--color-brand-300)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:opacity-60"
+                onClick={() => void finish("free")}
               >
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--sunken)]">{icon}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[0.9375rem] font-bold text-[var(--ink)]">
-                    {t(`onboarding.capture.${title}` as TKey)}
-                  </span>
-                  <span className="block text-[0.8125rem] text-[var(--muted)]">{t(`onboarding.capture.${desc}` as TKey)}</span>
-                </span>
-                {finishing === dest ? (
-                  <span className="text-[0.75rem] text-[var(--muted)]">{t("onboarding.capture.finishing")}</span>
-                ) : null}
-              </button>
-            ))}
+                {finishing === "free" ? t("onboarding.trial.finishing") : t("onboarding.trial.basic")}
+              </Button>
+              <p className="text-[0.75rem] leading-5 text-[var(--muted)]">{t("onboarding.trial.basicNote")}</p>
+            </div>
+            {finishError ? (
+              <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
+                {finishError}
+              </p>
+            ) : null}
           </div>
-          {finishError ? (
-            <p role="alert" className="text-center text-[0.8125rem] text-[var(--color-danger)]">
-              {finishError}
-            </p>
-          ) : null}
-          <p className="text-center text-[0.75rem] leading-5 text-[var(--muted)]">{t("onboarding.capture.freeNote")}</p>
-          <button
-            type="button"
-            disabled={finishing !== null}
-            onClick={() => void finish(next ?? "/dashboard")}
-            className="mx-auto block text-[0.8125rem] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-60"
-          >
-            {finishing === (next ?? "/dashboard") ? t("onboarding.capture.finishing") : t("onboarding.capture.later")}
-          </button>
         </div>
       )}
     </OnboardingLayout>

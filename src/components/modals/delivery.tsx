@@ -1,14 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { ChevronDown, Mail, TriangleAlert } from "@/components/icons";
 import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { WhatsAppMark } from "@/components/icons/brands";
 import { recipientModeKey, type RecipientMode } from "@/components/delivery/RecipientsPanel";
 import { WhatsAppOptIn } from "@/components/delivery/WhatsAppOptIn";
 import { brand } from "@/lib/brand";
+import { formatPhone, isIsraeliMobile, toE164 } from "@/lib/phone";
 import { useT, type Translator } from "@/lib/i18n/client";
 import { api, ApiError, useStore } from "@/lib/store";
 import { Footer, WA_NUMBER } from "./shared";
@@ -60,56 +60,182 @@ function whatsappUnavailable(s: DeliverySettings | null, t: Translator): string 
   return undefined;
 }
 
+/**
+ * WhatsApp opt-in, as the reference dialog (18): the sentence, the number
+ * field, the consent checkbox, and the dialog's own "שמירה והפעלה" button.
+ * FR-DLV-021, FR-INT-021.
+ *
+ * The number is normalised with lib/phone.ts as it is typed — the function the
+ * server uses. The consent wording is cap.whatsapp.consent, unchanged: the
+ * server stores each consent against that wording's version
+ * (whatsapp_optin.he.v1) as evidence, so it is not re-worded here.
+ */
 export function ConnectWhatsAppModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT();
   const { delivery, set } = useStore();
   const settings = useDeliverySettings(open);
   const reason = whatsappUnavailable(settings.data, t);
+  const id = useId();
+  const [phone, setPhone] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Always mounted (ModalHost): every opening starts with an empty, unticked form.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setPhone("");
+      setTouched(false);
+      setConsent(false);
+      setError(null);
+    }
+  }
+
+  const e164 = toE164(phone);
+  const invalid = touched && phone.trim() !== "" && !e164;
+  const landline = !!e164 && e164.startsWith("+972") && !isIsraeliMobile(e164);
+  const formReady = !!settings.data && !settings.error && !reason;
+
+  async function submit() {
+    setTouched(true);
+    if (!e164 || !consent || !formReady) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api<{ phone_masked: string; consented_at: string }>("/delivery/whatsapp", {
+        method: "POST",
+        json: { phone: e164, consent: true, surface: "whatsapp_modal" },
+      });
+      set("delivery", { ...delivery, whatsapp: true, phone: "" });
+      onClose();
+    } catch (err) {
+      const code = err instanceof ApiError ? (typeof err.meta.code === "string" ? err.meta.code : err.code) : "network";
+      setError(
+        code === "not_configured"
+          ? t("cap.whatsapp.errors.notConfigured")
+          : code === "plan_required"
+            ? t("cap.whatsapp.errors.plan")
+            : code === "phone_invalid"
+              ? t("cap.whatsapp.errors.invalid")
+              : t("cap.whatsapp.errors.failed"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <Modal open={open} onClose={onClose} title={t("cap.deliveryModal.waTitle")}>
-      <p className="text-[0.9rem] leading-6 text-[var(--ink-2)]">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("cap.deliveryModal.waTitle")}
+      footer={
+        <Footer
+          primary={busy ? t("cap.common.busySaving") : t("cap.deliveryModal.waSave")}
+          disabled={!formReady || busy || !e164 || !consent}
+          onCancel={onClose}
+          onPrimary={() => void submit()}
+        />
+      }
+    >
+      <p className="text-[0.9375rem] leading-7 text-[var(--ink-2)]">
         {t.rich("cap.deliveryModal.waBody", {
           whatsapp: <bdi>WhatsApp</bdi>,
           brand: <bdi>{brand.name}</bdi>,
-          number: <bdi>{WA_NUMBER}</bdi>,
+          number: (
+            <bdi dir="ltr" className="font-mono text-[0.8125rem]">
+              {WA_NUMBER}
+            </bdi>
+          ),
         })}
       </p>
-      <div className="mt-4">
-        {settings.loading && !settings.data ? (
-          <p role="status" className="flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">
-            <Spinner size={14} /> {t("cap.deliveryModal.checking")}
-          </p>
-        ) : settings.error ? (
-          <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
-            {t("cap.deliveryModal.loadFailed")}{" "}
-            <button type="button" className="underline" onClick={() => void settings.reload()}>
-              {t("common.retry")}
-            </button>
-          </p>
-        ) : (
-          <>
-            {settings.data?.channels.whatsapp && settings.data.channels.phone_masked ? (
-              <p className="mb-3 text-[0.8125rem] text-[var(--ink-2)]">
-                {t.rich("cap.deliveryModal.alreadyConnected", {
-                  whatsapp: <bdi>WhatsApp</bdi>,
-                  phone: <bdi dir="ltr">{settings.data.channels.phone_masked}</bdi>,
-                })}
-              </p>
-            ) : null}
-            <WhatsAppOptIn
-              surface="whatsapp_modal"
-              available={!reason}
-              unavailableReason={reason}
-              onDone={() => {
-                set("delivery", { ...delivery, whatsapp: true, phone: "" });
-                onClose();
-              }}
-              onCancel={onClose}
+
+      {settings.loading && !settings.data ? (
+        <p role="status" className="mt-4 flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">
+          <Spinner size={14} /> {t("cap.deliveryModal.checking")}
+        </p>
+      ) : settings.error ? (
+        <p role="alert" className="mt-4 text-[0.8125rem] text-[var(--color-danger)]">
+          {t("cap.deliveryModal.loadFailed")}{" "}
+          <button type="button" className="underline" onClick={() => void settings.reload()}>
+            {t("common.retry")}
+          </button>
+        </p>
+      ) : reason ? (
+        <p className="mt-4 rounded-xl bg-[var(--sunken)] p-3 text-[0.8125rem] leading-5 text-[var(--ink-2)]">{reason}</p>
+      ) : (
+        <>
+          {settings.data?.channels.whatsapp && settings.data.channels.phone_masked ? (
+            <p className="mt-3 text-[0.75rem] text-[var(--muted)]">
+              {t.rich("cap.deliveryModal.alreadyConnected", {
+                whatsapp: <bdi>WhatsApp</bdi>,
+                phone: <bdi dir="ltr">{settings.data.channels.phone_masked}</bdi>,
+              })}
+            </p>
+          ) : null}
+
+          <div className="mt-4 space-y-1.5">
+            <label htmlFor={`${id}-phone`} className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
+              {t.rich("cap.deliveryModal.phoneLabel", { whatsapp: <bdi>WhatsApp</bdi> })}
+            </label>
+            <input
+              id={`${id}-phone`}
+              className={`field ${t.locale === "he" ? "text-end" : ""}`}
+              inputMode="tel"
+              autoComplete="tel"
+              dir="ltr"
+              placeholder="0501234567"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              onBlur={() => setTouched(true)}
+              aria-invalid={invalid || undefined}
+              aria-describedby={`${id}-hint`}
             />
-          </>
-        )}
-      </div>
+            {/* Silent until something is typed, as in the reference. */}
+            <p id={`${id}-hint`} aria-live="polite" className="text-[0.75rem] leading-5">
+              {invalid ? (
+                <span className="text-[var(--color-danger)]">
+                  {t.rich("cap.whatsapp.invalidHint", { a: <bdi>050-1234567</bdi>, b: <bdi>+972501234567</bdi> })}
+                </span>
+              ) : e164 ? (
+                <span className="text-[var(--muted)]">
+                  {t.rich("cap.whatsapp.savedAs", { e164: <bdi dir="ltr">{e164}</bdi>, pretty: <bdi>{formatPhone(e164)}</bdi> })}
+                  {landline ? t("cap.whatsapp.landline") : ""}
+                </span>
+              ) : null}
+            </p>
+          </div>
+
+          {/* FR-INT-021: this checkbox event, its time and the number are the opt-in record. */}
+          <label className="mt-3 flex items-start gap-2.5 text-[0.75rem] leading-5 text-[var(--ink-2)]">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+              className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand-600)]"
+            />
+            <span>
+              {t.rich("cap.whatsapp.consent", {
+                whatsapp: <bdi>WhatsApp</bdi>,
+                brand: <bdi>{brand.name}</bdi>,
+                number: <bdi>{WA_NUMBER}</bdi>,
+                stop: <strong>STOP</strong>,
+                // The Hebrew opt-out word the inbound matcher also accepts (optout.ts).
+                stopHe: <strong>{t("cap.whatsapp.stopHe")}</strong>,
+              })}
+            </span>
+          </label>
+
+          {error ? (
+            <p role="alert" className="mt-3 text-[0.8125rem] text-[var(--color-danger)]">
+              {error}
+            </p>
+          ) : null}
+        </>
+      )}
     </Modal>
   );
 }
@@ -119,52 +245,62 @@ export function ConnectWhatsAppModal({ open, onClose }: { open: boolean; onClose
 /**
  * Where summaries go and who else gets them. FR-DLV-001, FR-DLV-003.
  *
+ * As the reference dialog (20): two checkbox cards and the recipients select.
+ * WhatsApp is still switched on only through the opt-in form (number and
+ * explicit consent) — ticking its card opens that form under it — and
+ * un-ticking a connected WhatsApp disconnects it when the dialog is saved.
  * The recipients default is the user's own and may be left to the workspace
- * default ("default"); a single meeting can still override it on its own page.
- * WhatsApp is switched on through the opt-in form, never by sending a masked
- * placeholder as a phone number, which is what this modal used to do.
+ * default ("default"); a single meeting can still override it on its page.
  */
 export function SummaryPrefsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT();
   const { delivery, meetingSettings, set } = useStore();
   const settings = useDeliverySettings(open);
+  const perMeetingId = useId();
   const [email, setEmail] = useState(delivery.email);
+  const [whatsapp, setWhatsapp] = useState(delivery.whatsapp);
   const [recipients, setRecipients] = useState<string>("default");
-  const [waForm, setWaForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!settings.data) return;
     setEmail(settings.data.channels.email);
+    setWhatsapp(settings.data.channels.whatsapp);
     setRecipients(settings.data.recipients.user_default ?? "default");
-    setWaForm(false);
     setError(null);
   }, [settings.data]);
 
   const s = settings.data;
+  const connected = !!s?.channels.whatsapp;
+  const waReason = whatsappUnavailable(s, t);
   const effective: RecipientMode | undefined = recipients === "default" ? s?.recipients.workspace_default : (recipients as RecipientMode);
   const willMailEveryone = effective === "all_participants";
 
-  async function disconnectWhatsapp() {
-    setError(null);
-    try {
-      await api("/delivery/whatsapp", { method: "DELETE" });
-      set("delivery", { ...delivery, whatsapp: false, phone: "" });
-      await settings.reload();
-    } catch {
-      setError(t("cap.deliveryModal.disconnectFailed"));
-    }
-  }
-
   async function save() {
     if (!s) return;
+    if (whatsapp && !connected) {
+      setError(t("cap.deliveryModal.waFinish", { whatsapp: "WhatsApp" }));
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
+      let nextDelivery = delivery;
       if (email !== s.channels.email) {
         await api("/preferences", { method: "PATCH", json: { deliver_email: email } });
-        set("delivery", { ...delivery, email });
+        nextDelivery = { ...nextDelivery, email };
+        set("delivery", nextDelivery);
+      }
+      if (!whatsapp && connected) {
+        try {
+          await api("/delivery/whatsapp", { method: "DELETE" });
+        } catch {
+          setError(t("cap.deliveryModal.disconnectFailed"));
+          return;
+        }
+        nextDelivery = { ...nextDelivery, whatsapp: false, phone: "" };
+        set("delivery", nextDelivery);
       }
       if (recipients !== (s.recipients.user_default ?? "default")) {
         const next = await api<DeliverySettings>("/delivery/settings", {
@@ -197,7 +333,7 @@ export function SummaryPrefsModal({ open, onClose }: { open: boolean; onClose: (
         />
       }
     >
-      <p className="text-[0.9rem] leading-6 text-[var(--ink-2)]">{t("cap.deliveryModal.intro")}</p>
+      <p className="text-[0.9375rem] leading-7 text-[var(--ink-2)]">{t("cap.deliveryModal.intro")}</p>
 
       {settings.loading && !s ? (
         <p role="status" className="mt-4 flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">
@@ -213,7 +349,7 @@ export function SummaryPrefsModal({ open, onClose }: { open: boolean; onClose: (
       ) : (
         <>
           {!s.plan.delivery ? (
-            <p className="mt-4 rounded-xl bg-[var(--sunken)] p-3 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
+            <p className="mt-4 rounded-xl bg-[var(--sunken)] p-3 text-[0.75rem] leading-5 text-[var(--ink-2)]">
               {t.rich("cap.deliveryModal.notInPlan", { whatsapp: <bdi>WhatsApp</bdi> })}
             </p>
           ) : null}
@@ -221,60 +357,51 @@ export function SummaryPrefsModal({ open, onClose }: { open: boolean; onClose: (
           <h3 className="mb-2 mt-5 text-[0.8125rem] font-medium text-[var(--ink-2)]">{t("cap.deliveryModal.howHeading")}</h3>
           <div className="space-y-2">
             <ChannelRow
-              icon={<Mail size={18} className="text-[var(--accent-brand)]" />}
+              icon={<Mail size={18} />}
               title={t("cap.deliveryModal.email")}
               description={s.capabilities.email ? t("cap.deliveryModal.emailDesc") : t("cap.deliveryModal.emailNotConfigured")}
               checked={email}
               onChange={setEmail}
             />
-            <div className="rounded-xl border border-[var(--line)] p-3">
-              <div className="flex items-center gap-3">
-                <span className="shrink-0">
-                  <WhatsAppMark size={19} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[0.875rem] font-bold text-[var(--ink)]">{t("cap.deliveryModal.whatsapp")}</span>
-                  <span className="block text-[0.75rem] text-[var(--muted)]">
-                    {s.channels.whatsapp && s.channels.phone_masked
-                      ? t.rich("cap.deliveryModal.connectedTo", { phone: <bdi dir="ltr">{s.channels.phone_masked}</bdi> })
-                      : t("cap.deliveryModal.waDesc")}
-                  </span>
-                </span>
-                {s.channels.whatsapp ? (
-                  <Button size="sm" variant="secondary" onClick={() => void disconnectWhatsapp()}>
-                    {t("cap.common.disconnect")}
-                  </Button>
-                ) : !waForm ? (
-                  <Button size="sm" variant="secondary" onClick={() => setWaForm(true)}>
-                    {t("cap.common.connect")}
-                  </Button>
-                ) : null}
+            <ChannelRow
+              icon={<WhatsAppMark size={18} />}
+              tone="green"
+              title={t("cap.deliveryModal.whatsapp")}
+              description={
+                connected && s.channels.phone_masked
+                  ? t.rich("cap.deliveryModal.connectedTo", { phone: <bdi dir="ltr">{s.channels.phone_masked}</bdi> })
+                  : t("cap.deliveryModal.waDesc")
+              }
+              checked={whatsapp}
+              onChange={(v) => {
+                setWhatsapp(v);
+                setError(null);
+              }}
+            />
+            {whatsapp && !connected ? (
+              <div className="rounded-xl border border-[var(--line)] p-3 animate-fade-up">
+                <WhatsAppOptIn
+                  surface="summary_prefs"
+                  available={!waReason}
+                  unavailableReason={waReason}
+                  onDone={() => {
+                    set("delivery", { ...delivery, whatsapp: true, phone: "" });
+                    void settings.reload();
+                  }}
+                  onCancel={() => setWhatsapp(false)}
+                />
               </div>
-              {!s.channels.whatsapp && waForm ? (
-                <div className="mt-3 border-t border-[var(--line)] pt-3">
-                  <WhatsAppOptIn
-                    surface="summary_prefs"
-                    available={!whatsappUnavailable(s, t)}
-                    unavailableReason={whatsappUnavailable(s, t)}
-                    onDone={() => {
-                      set("delivery", { ...delivery, whatsapp: true, phone: "" });
-                      setWaForm(false);
-                      void settings.reload();
-                    }}
-                    onCancel={() => setWaForm(false)}
-                  />
-                </div>
-              ) : null}
-            </div>
+            ) : null}
           </div>
 
           <h3 className="mb-2 mt-5 text-[0.8125rem] font-medium text-[var(--ink-2)]">{t("cap.deliveryModal.whoHeading")}</h3>
           <div className="relative">
             <select
               aria-label={t("cap.deliveryModal.recipientsAria")}
+              aria-describedby={perMeetingId}
               value={recipients}
               onChange={(e) => setRecipients(e.target.value)}
-              className="field field-outline appearance-none pe-10 font-medium"
+              className="field appearance-none pe-10 font-bold"
             >
               <option value="default">
                 {t("cap.deliveryModal.workspaceDefault", { mode: t(recipientModeKey(s.recipients.workspace_default)) })}
@@ -283,9 +410,11 @@ export function SummaryPrefsModal({ open, onClose }: { open: boolean; onClose: (
               <option value="owner_and_organiser">{t("onboarding.defaults.meAndOrganiser")}</option>
               <option value="all_participants">{t("onboarding.defaults.everyone")}</option>
             </select>
-            <ChevronDown size={17} className="pointer-events-none absolute inset-y-0 end-3 my-auto text-[var(--faint)]" />
+            <ChevronDown size={17} className="pointer-events-none absolute inset-y-0 end-3 my-auto text-[var(--ink-2)]" />
           </div>
-          <p className="mt-1.5 text-[0.75rem] text-[var(--muted)]">{t("cap.deliveryModal.perMeeting")}</p>
+          <p id={perMeetingId} className="sr-only">
+            {t("cap.deliveryModal.perMeeting")}
+          </p>
 
           {/* FR-DLV-003: the addresses are named, and confirmed, before the first send to everyone. */}
           {willMailEveryone && !s.confirmation.confirmed_at ? (
@@ -306,18 +435,21 @@ export function SummaryPrefsModal({ open, onClose }: { open: boolean; onClose: (
   );
 }
 
+/** The reference's channel card: an icon tile, the name and a line under it, and a checkbox on the end side. */
 function ChannelRow({
   icon,
   title,
   description,
   checked,
   onChange,
+  tone = "brand",
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
   title: string;
-  description: string;
+  description: ReactNode;
   checked: boolean;
   onChange: (v: boolean) => void;
+  tone?: "brand" | "green";
 }) {
   return (
     <label
@@ -325,7 +457,13 @@ function ChannelRow({
         checked ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)]" : "border-[var(--line)] bg-[var(--surface)]"
       }`}
     >
-      <span className="shrink-0">{icon}</span>
+      <span
+        className={`grid size-9 shrink-0 place-items-center rounded-lg ${
+          tone === "green" ? "bg-[var(--color-ok-soft)]" : "bg-[var(--surface)] text-[var(--accent-brand)] ring-1 ring-[var(--tint-brand-strong)]"
+        }`}
+      >
+        {icon}
+      </span>
       <span className="min-w-0 flex-1">
         <span className="block text-[0.875rem] font-bold text-[var(--ink)]">{title}</span>
         <span className="block text-[0.75rem] text-[var(--muted)]">{description}</span>

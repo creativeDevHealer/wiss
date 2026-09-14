@@ -160,7 +160,7 @@ export function TopBar({
   return (
     <div
       data-tour="capture"
-      className="flex h-14 items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--page)] px-4"
+      className="flex h-[3.75rem] items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--page)] px-4"
     >
       <div className="flex items-center gap-2">
         <button
@@ -321,7 +321,7 @@ function CaptureButton({
   label: string;
 }) {
   const cls =
-    "inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[0.75rem] font-medium text-[var(--ink)] transition hover:border-[var(--color-brand-300)] hover:bg-[var(--sunken)]";
+    "inline-flex h-8 items-center gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[0.8125rem] font-medium text-[var(--ink)] transition hover:border-[var(--color-brand-300)] hover:bg-[var(--sunken)]";
   if (href)
     return (
       <Link href={href} className={cls}>

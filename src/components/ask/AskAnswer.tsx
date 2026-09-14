@@ -60,7 +60,10 @@ export function AskAnswer({ result, error }: { result: AskResult | null; error?:
           {result.answer}
         </p>
       ) : result.searched.sessions === 0 ? (
-        <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">{t("mtg.ask.noSessions", { range })}</p>
+        // No transcribed meeting at all, or none inside the chosen range: two different next steps.
+        <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">
+          {range ? t("mtg.ask.noSessionsInRange", { range }) : t("mtg.ask.noSessions")}
+        </p>
       ) : (
         <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">
           {t.rich("mtg.ask.notFound", { count: <bdi>{result.searched.sessions}</bdi>, range })}

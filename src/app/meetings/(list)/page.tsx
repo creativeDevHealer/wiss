@@ -1,11 +1,12 @@
 "use client";
 
 import { MeetingListSkeleton } from "@/components/skeletons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Close, FileText, Filter, ListChecks, Plus, RotateCw, Search, Sparkles } from "@/components/icons";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Check, Close, FileText, Filter, ListChecks, Plus, RotateCw, Search, Sparkles } from "@/components/icons";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import { Chip, EmptyState, IconBadge } from "@/components/ui/primitives";
+import { EmptyState, IconBadge } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
 import { MeetingRow } from "@/components/meetings/MeetingRow";
 import { WindowedList } from "@/components/meetings/WindowedList";
@@ -37,28 +38,38 @@ import type { MeetingSession } from "@/lib/types";
  * scrolled, and the list is windowed, so it stays responsive at thousands of
  * meetings. Loading, failure, an empty archive and a filter with no matches
  * are four different screens.
+ *
+ * The layout follows the reference screens: the heading card with search, AI
+ * and filter, and one results card. What they do not show — folders and
+ * favourites, bulk selection, the custom date range, the rarer statuses and
+ * platforms, the participant and tag filters — stays, quieter: organising
+ * appears once there is something to organise, and the extra filter choices
+ * sit on a small line under each group.
  */
 
 type DateFilter = "all" | "today" | "week" | "month" | "custom";
 type LenFilter = "all" | "short" | "mid" | "long";
 type StatusFilter = "all" | "ready" | "processing" | "active" | "failed" | "cancelled";
 type SourceFilter = "all" | "bot" | "browser" | "upload";
-type PlatformFilter = "all" | "meet" | "zoom" | "teams";
+/** "system" is a recording made on this system — the browser capture — which the server files as a source. */
+type PlatformFilter = "all" | "meet" | "zoom" | "system" | "teams";
 
 const PAGE = 100;
 const ROW_HEIGHT = 76;
 
-/** A filter choice: translated, or a product name shown as it is. */
+/** A filter choice: translated, or a product name shown as it is. `extra` ones sit on the quiet line. */
 interface FilterOption {
   v: string;
   label?: TKey;
   text?: string;
+  extra?: boolean;
 }
 interface FilterGroupDef {
   label: TKey;
   options: FilterOption[];
 }
 
+// In the order of the reference panel: date, duration, status, source, platform.
 const GROUPS: Record<"date" | "len" | "status" | "source" | "platform", FilterGroupDef> = {
   date: {
     label: "mtg.filters.date",
@@ -67,7 +78,7 @@ const GROUPS: Record<"date" | "len" | "status" | "source" | "platform", FilterGr
       { v: "today", label: "mtg.filters.today" },
       { v: "week", label: "mtg.filters.week" },
       { v: "month", label: "mtg.filters.month" },
-      { v: "custom", label: "mtg.filters.custom" },
+      { v: "custom", label: "mtg.filters.custom", extra: true },
     ],
   },
   len: {
@@ -86,8 +97,8 @@ const GROUPS: Record<"date" | "len" | "status" | "source" | "platform", FilterGr
       { v: "ready", label: "mtg.filters.ready" },
       { v: "processing", label: "mtg.filters.processing" },
       { v: "active", label: "mtg.filters.active" },
-      { v: "failed", label: "mtg.filters.failed" },
-      { v: "cancelled", label: "mtg.filters.cancelled" },
+      { v: "failed", label: "mtg.filters.failed", extra: true },
+      { v: "cancelled", label: "mtg.filters.cancelled", extra: true },
     ],
   },
   source: {
@@ -105,7 +116,8 @@ const GROUPS: Record<"date" | "len" | "status" | "source" | "platform", FilterGr
       { v: "all", label: "mtg.filters.platformAll" },
       { v: "meet", text: "Google Meet" },
       { v: "zoom", text: "Zoom" },
-      { v: "teams", text: "Teams" },
+      { v: "system", label: "mtg.filters.system" },
+      { v: "teams", text: "Teams", extra: true },
     ],
   },
 };
@@ -183,7 +195,7 @@ function dayEnd(value: string): string | null {
 
 export default function MeetingsPage() {
   const t = useT();
-  const { refreshSessions } = useStore();
+  const { refreshSessions, sessions } = useStore();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [aiMode, setAiMode] = useState(false);
@@ -250,6 +262,9 @@ export default function MeetingsPage() {
 
   const from = date === "custom" ? dayStart(customFrom) : presetFrom(date);
   const to = date === "custom" ? dayEnd(customTo) : null;
+  // "System recording" is the browser source; with another source chosen as
+  // well, nothing can match, and the server need not be asked.
+  const impossible = platform === "system" && source !== "all" && source !== "browser";
 
   const params = useMemo(() => {
     const p: Record<string, string> = { limit: String(PAGE) };
@@ -265,21 +280,23 @@ export default function MeetingsPage() {
     if (len === "long") p.min_duration = "3601";
     if (status !== "all") p.status_group = status;
     if (source !== "all") p.source = source;
-    if (platform !== "all") p.platform = platform;
+    if (platform === "system") p.source = "browser";
+    else if (platform !== "all") p.platform = platform;
     if (debouncedParticipant) p.participant = debouncedParticipant;
     return p;
   }, [aiMode, debouncedQuery, view, tagFilter, from, to, len, status, source, platform, debouncedParticipant]);
-  const paramsKey = JSON.stringify(params);
+  const paramsKey = JSON.stringify(params) + (impossible ? "|none" : "");
   const liveKey = useRef(paramsKey);
   liveKey.current = paramsKey;
 
   const fetchPage = useCallback(
     (after: string | null) => {
+      if (impossible) return Promise.resolve({ data: [] as WireRow[], next_cursor: null as string | null });
       const qs = new URLSearchParams(params);
       if (after) qs.set("cursor", after);
       return api<{ data: WireRow[]; next_cursor: string | null }>(`/sessions?${qs}`);
     },
-    // paramsKey is params' content.
+    // paramsKey is params' content, and whether they can match anything.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [paramsKey],
   );
@@ -373,7 +390,13 @@ export default function MeetingsPage() {
     (platform !== "all" ? 1 : 0) +
     (participant.trim() ? 1 : 0) +
     (tagFilter ? 1 : 0);
-  const narrowed = activeFilters > 0 || (!aiMode && debouncedQuery.length >= 2) || view.kind !== "all";
+  // In AI mode the question does not narrow the list, but an empty result
+  // under a question reads "no results", not "no meetings yet".
+  const queryActive = aiMode ? query.trim().length > 0 : debouncedQuery.length >= 2;
+  const narrowed = activeFilters > 0 || queryActive || view.kind !== "all";
+  // Folders, favourites and selection organise meetings: they appear once
+  // there is something to organise.
+  const showOrganise = sessions.length > 0 || rows.length > 0 || folders.length > 0 || view.kind !== "all";
 
   async function runAsk() {
     const q = query.trim();
@@ -400,7 +423,7 @@ export default function MeetingsPage() {
 
   const allSelected = rows.length > 0 && rows.every((s) => selected.has(s.id));
   const toggleClass = (on: boolean) =>
-    `inline-flex h-[2.6rem] items-center gap-1.5 rounded-xl border px-3 text-[0.75rem] font-medium transition ${
+    `inline-flex h-[2.375rem] items-center gap-1.5 rounded-xl border px-3 text-[0.75rem] font-medium transition ${
       on
         ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
         : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
@@ -411,18 +434,18 @@ export default function MeetingsPage() {
       <PageHeader title={t("mtg.list.title")} />
 
       <main id="main" className="mx-auto max-w-5xl px-6 py-8">
-        <section className="surface p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
+        <section className="surface p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
               <IconBadge>
                 <FileText size={17} />
               </IconBadge>
               <div>
-                <h2 className="text-[0.95rem] font-bold text-[var(--ink)]">{t("mtg.list.heading")}</h2>
-                <p className="text-[0.8125rem] text-[var(--muted)]">{t("mtg.list.sub")}</p>
+                <h2 className="text-[0.9375rem] font-bold text-[var(--ink)]">{t("mtg.list.heading")}</h2>
+                <p className="text-[0.75rem] text-[var(--muted)]">{t("mtg.list.sub")}</p>
               </div>
             </div>
-            <ButtonLink href="/record" icon={<Plus size={15} />}>
+            <ButtonLink href="/record" size="sm" icon={<Plus size={14} />}>
               {t("mtg.list.newMeeting")}
             </ButtonLink>
           </div>
@@ -435,13 +458,13 @@ export default function MeetingsPage() {
                 void runAsk();
               }}
             >
-              <Search size={16} className="pointer-events-none absolute inset-y-0 start-3 my-auto text-[var(--faint)]" />
+              <Search size={15} className="pointer-events-none absolute inset-y-0 start-3.5 my-auto text-[var(--faint)]" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={aiMode ? t("mtg.list.askPlaceholder") : t("mtg.list.searchPlaceholder")}
                 aria-label={aiMode ? t("mtg.list.askLabel") : t("mtg.list.searchLabel")}
-                className="field ps-10"
+                className="field h-[2.375rem] py-0 ps-10 text-[0.8125rem]"
               />
             </form>
 
@@ -453,9 +476,10 @@ export default function MeetingsPage() {
                 setAiError(null);
               }}
               aria-pressed={aiMode}
+              aria-label={t("mtg.list.askLabel")}
               className={toggleClass(aiMode)}
             >
-              <Sparkles size={14} />
+              <Sparkles size={14} className="text-[var(--accent-brand)]" />
               {t("mtg.list.askToggle")}
             </button>
 
@@ -476,8 +500,8 @@ export default function MeetingsPage() {
               </button>
 
               {filtersOpen ? (
-                <div className="absolute start-0 top-[calc(100%+0.5rem)] z-30 max-h-[70vh] w-[22rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-pop)] animate-pop-in">
-                  <div className="mb-3 flex items-center justify-between">
+                <div className="absolute start-0 top-[calc(100%+0.5rem)] z-30 max-h-[70vh] w-[20rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-pop)] animate-pop-in">
+                  <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
                     <h3 className="text-[0.875rem] font-bold text-[var(--ink)]">{t("mtg.list.filterTitle")}</h3>
                     {activeFilters ? (
                       <button type="button" onClick={clearFilters} className="text-[0.75rem] text-[var(--accent-brand)] hover:underline">
@@ -485,7 +509,7 @@ export default function MeetingsPage() {
                       </button>
                     ) : null}
                   </div>
-                  <div className="space-y-3.5">
+                  <div className="space-y-4 p-4">
                     <FilterGroup group={GROUPS.date} value={date} onChange={(v) => setDate(v as DateFilter)} />
                     {date === "custom" ? (
                       <div className="flex flex-wrap items-center gap-2 text-[0.75rem] text-[var(--muted)]">
@@ -495,7 +519,7 @@ export default function MeetingsPage() {
                             type="date"
                             value={customFrom}
                             onChange={(e) => setCustomFrom(e.target.value)}
-                            className="field h-8 w-auto text-[0.75rem]"
+                            className="field h-8 w-auto py-0 text-[0.75rem]"
                           />
                         </label>
                         <label className="inline-flex items-center gap-1">
@@ -504,71 +528,77 @@ export default function MeetingsPage() {
                             type="date"
                             value={customTo}
                             onChange={(e) => setCustomTo(e.target.value)}
-                            className="field h-8 w-auto text-[0.75rem]"
+                            className="field h-8 w-auto py-0 text-[0.75rem]"
                           />
                         </label>
                       </div>
                     ) : null}
-                    <label className="block">
-                      <span className="mb-1.5 block text-[0.75rem] font-medium text-[var(--muted)]">{t("mtg.common.participant")}</span>
-                      <input
-                        value={participant}
-                        onChange={(e) => setParticipant(e.target.value)}
-                        placeholder={t("mtg.common.participantPlaceholder")}
-                        className="field h-9 text-[0.8125rem]"
-                      />
-                    </label>
+                    <FilterGroup group={GROUPS.len} value={len} onChange={(v) => setLen(v as LenFilter)} />
                     <FilterGroup group={GROUPS.status} value={status} onChange={(v) => setStatus(v as StatusFilter)} />
                     <FilterGroup group={GROUPS.source} value={source} onChange={(v) => setSource(v as SourceFilter)} />
                     <FilterGroup group={GROUPS.platform} value={platform} onChange={(v) => setPlatform(v as PlatformFilter)} />
-                    <FilterGroup group={GROUPS.len} value={len} onChange={(v) => setLen(v as LenFilter)} />
-                    {tags.length ? (
-                      <div>
-                        <div className="mb-1.5 text-[0.75rem] font-medium text-[var(--muted)]">{t("mtg.common.tag")}</div>
-                        <div className="flex flex-wrap gap-1.5">
-                          <Chip selected={tagFilter === null} onClick={() => setTagFilter(null)}>
-                            <span className="text-[0.75rem]">{t("mtg.list.allTags")}</span>
-                          </Chip>
-                          {tags.slice(0, 16).map((row) => (
-                            <Chip key={row.tag} selected={tagFilter === row.tag} onClick={() => setTagFilter(row.tag)}>
-                              <span className="text-[0.75rem]">
+
+                    {/* FR-MTG-020's participant and FR-TEA-005's tags, after the reference groups. */}
+                    <div className="space-y-3 border-t border-[var(--line)] pt-3">
+                      <label className="block">
+                        <span className="mb-1.5 block text-[0.75rem] text-[var(--muted)]">{t("mtg.common.participant")}</span>
+                        <input
+                          value={participant}
+                          onChange={(e) => setParticipant(e.target.value)}
+                          placeholder={t("mtg.common.participantPlaceholder")}
+                          className="field h-8 py-0 text-[0.75rem]"
+                        />
+                      </label>
+                      {tags.length ? (
+                        <div role="group" aria-label={t("mtg.common.tag")}>
+                          <div className="mb-2 text-[0.75rem] text-[var(--muted)]">{t("mtg.common.tag")}</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <FilterChip on={tagFilter === null} onClick={() => setTagFilter(null)}>
+                              {t("mtg.list.allTags")}
+                            </FilterChip>
+                            {tags.slice(0, 16).map((row) => (
+                              <FilterChip key={row.tag} on={tagFilter === row.tag} onClick={() => setTagFilter(row.tag)}>
                                 <bdi>{row.tag}</bdi>
-                              </span>
-                            </Chip>
-                          ))}
+                              </FilterChip>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    ) : null}
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               ) : null}
             </div>
 
             {/* FR-MTG-023: bulk delete, move to folder, tag and export. */}
-            <button
-              type="button"
-              onClick={() => {
-                setSelecting((v) => !v);
-                setSelected(new Set());
-              }}
-              aria-pressed={selecting}
-              className={toggleClass(selecting)}
-            >
-              <ListChecks size={14} />
-              {t("mtg.list.select")}
-            </button>
+            {showOrganise ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelecting((v) => !v);
+                  setSelected(new Set());
+                }}
+                aria-pressed={selecting}
+                className={toggleClass(selecting)}
+              >
+                <ListChecks size={14} />
+                {t("mtg.list.select")}
+              </button>
+            ) : null}
           </div>
 
-          <FolderStrip
-            view={view}
-            onView={changeView}
-            folders={folders}
-            isAdmin={isAdmin}
-            onNew={() => setFolderDialog({ folder: null })}
-            onRename={(f) => setFolderDialog({ folder: f })}
-            onDelete={(f) => void deleteFolder(f)}
-            onAccess={(f) => setAccessFolder(f)}
-          />
+          {showOrganise ? (
+            <FolderStrip
+              view={view}
+              onView={changeView}
+              folders={folders}
+              isAdmin={isAdmin}
+              onNew={() => setFolderDialog({ folder: null })}
+              onRename={(f) => setFolderDialog({ folder: f })}
+              onDelete={(f) => void deleteFolder(f)}
+              onAccess={(f) => setAccessFolder(f)}
+            />
+          ) : null}
 
           {tagFilter ? (
             <div className="mt-2">
@@ -591,18 +621,16 @@ export default function MeetingsPage() {
           {aiBusy || aiResult || aiError ? (
             <div
               aria-live="polite"
-              className="mt-4 flex items-start gap-3 rounded-xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] px-4 py-3 animate-fade-up"
+              className="relative mt-4 rounded-xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] py-3 pe-9 ps-4 animate-fade-up"
             >
-              <div className="min-w-0 flex-1">
-                {aiBusy ? (
-                  <span className="inline-flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">
-                    <Spinner />
-                    {t("mtg.common.searchingMeetings")}
-                  </span>
-                ) : (
-                  <AskAnswer result={aiResult} error={aiError} />
-                )}
-              </div>
+              {aiBusy ? (
+                <span className="inline-flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">
+                  <Spinner />
+                  {t("mtg.common.searchingMeetings")}
+                </span>
+              ) : (
+                <AskAnswer result={aiResult} error={aiError} />
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -610,9 +638,9 @@ export default function MeetingsPage() {
                   setAiError(null);
                 }}
                 aria-label={t("mtg.list.closeAnswer")}
-                className="grid size-6 shrink-0 place-items-center rounded-full text-[var(--muted)] hover:bg-white/60"
+                className="absolute end-2.5 top-2.5 grid size-4 place-items-center rounded-full bg-[color-mix(in_oklab,var(--muted)_55%,transparent)] text-[var(--surface)] transition hover:bg-[var(--muted)]"
               >
-                <Close size={14} />
+                <Close size={10} />
               </button>
             </div>
           ) : null}
@@ -634,51 +662,37 @@ export default function MeetingsPage() {
             />
           ) : rows.length === 0 ? (
             narrowed ? (
-              view.kind === "favorites" && activeFilters === 0 && !debouncedQuery ? (
-                <EmptyState
-                  icon={<FileText size={22} />}
-                  title={t("mtg.list.noFavTitle")}
-                  description={t("mtg.list.noFavBody")}
-                />
-              ) : view.kind === "folder" && activeFilters === 0 && !debouncedQuery ? (
-                <EmptyState
-                  icon={<FileText size={22} />}
-                  title={t("mtg.list.emptyFolderTitle")}
-                  description={t("mtg.list.emptyFolderBody")}
-                />
+              view.kind === "favorites" && activeFilters === 0 && !queryActive ? (
+                <ArchiveEmpty title={t("mtg.list.noFavTitle")} body={t("mtg.list.noFavBody")} />
+              ) : view.kind === "folder" && activeFilters === 0 && !queryActive ? (
+                <ArchiveEmpty title={t("mtg.list.emptyFolderTitle")} body={t("mtg.list.emptyFolderBody")} />
               ) : (
-                <EmptyState
-                  icon={<Search size={22} />}
-                  title={t("mtg.list.noMatchTitle")}
-                  description={t("mtg.list.noMatchBody")}
-                  action={
-                    <Button variant="secondary" onClick={clearFilters}>
+                <ArchiveEmpty title={t("mtg.list.noMatchTitle")} body={t("mtg.list.noMatchBody")}>
+                  {activeFilters > 0 ? (
+                    <button type="button" onClick={clearFilters} className="mt-3 text-[0.75rem] text-[var(--accent-brand)] hover:underline">
                       {t("mtg.list.clearSearchFilters")}
-                    </Button>
-                  }
-                />
+                    </button>
+                  ) : null}
+                </ArchiveEmpty>
               )
             ) : (
-              // FR-MTG-022: the empty state names all three ways to create a
-              // first meeting and links to each.
-              <EmptyState
-                icon={<FileText size={22} />}
-                title={t("mtg.common.noMeetingsTitle")}
-                description={t("mtg.list.emptyBody")}
-                action={
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <ButtonLink href="/dashboard?open=join" variant="secondary">
-                      {t("mtg.list.sendBot")}
-                    </ButtonLink>
-                    <ButtonLink href="/record" variant="secondary">
-                      {t("mtg.list.recordBrowser")}
-                    </ButtonLink>
-                    <ButtonLink href="/upload" variant="secondary">
-                      {t("mtg.list.uploadFile")}
-                    </ButtonLink>
-                  </div>
-                }
-              />
+              // FR-MTG-022: all three ways to a first meeting, each linked —
+              // one quiet line under the reference text.
+              <ArchiveEmpty title={t("mtg.common.noMeetingsTitle")} body={t("mtg.list.emptyBody")}>
+                <p className="mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[0.75rem] text-[var(--faint)]">
+                  <Link href="/dashboard?open=join" className="text-[var(--muted)] hover:text-[var(--accent-brand)] hover:underline">
+                    {t("mtg.list.sendBot")}
+                  </Link>
+                  <span aria-hidden>·</span>
+                  <Link href="/record" className="text-[var(--muted)] hover:text-[var(--accent-brand)] hover:underline">
+                    {t("mtg.list.recordBrowser")}
+                  </Link>
+                  <span aria-hidden>·</span>
+                  <Link href="/upload" className="text-[var(--muted)] hover:text-[var(--accent-brand)] hover:underline">
+                    {t("mtg.list.uploadFile")}
+                  </Link>
+                </p>
+              </ArchiveEmpty>
             )
           ) : (
             <>
@@ -775,6 +789,38 @@ export default function MeetingsPage() {
   );
 }
 
+/** The results card's empty states: a document tile, a title and one line, as on the reference screens. */
+function ArchiveEmpty({ title, body, children }: { title: string; body: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center px-6 py-[5.5rem] text-center">
+      <span className="grid size-14 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
+        <FileText size={22} />
+      </span>
+      <h3 className="mt-4 text-[1rem] font-bold text-[var(--ink)]">{title}</h3>
+      <p className="mt-1.5 max-w-[15rem] text-[0.875rem] leading-5 text-[var(--muted)]">{body}</p>
+      {children}
+    </div>
+  );
+}
+
+function FilterChip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`inline-flex h-[1.625rem] items-center gap-1 rounded-full border px-2.5 text-[0.75rem] transition ${
+        on
+          ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
+          : "border-transparent bg-[var(--sunken)] text-[var(--ink-2)] hover:border-[var(--line-strong)]"
+      }`}
+    >
+      {on ? <Check size={12} variant="Bold" className="text-[var(--accent-brand)]" /> : null}
+      {children}
+    </button>
+  );
+}
+
 function FilterGroup({
   group,
   value,
@@ -785,16 +831,36 @@ function FilterGroup({
   onChange: (v: string) => void;
 }) {
   const t = useT();
+  const label = (o: FilterOption) => (o.label ? t(o.label) : o.text);
+  const main = group.options.filter((o) => !o.extra);
+  const extra = group.options.filter((o) => o.extra);
   return (
-    <div>
-      <div className="mb-1.5 text-[0.75rem] font-medium text-[var(--muted)]">{t(group.label)}</div>
+    <div role="group" aria-label={t(group.label)}>
+      <div className="mb-2 text-[0.75rem] text-[var(--muted)]">{t(group.label)}</div>
       <div className="flex flex-wrap gap-1.5">
-        {group.options.map((o) => (
-          <Chip key={o.v} selected={value === o.v} onClick={() => onChange(o.v)}>
-            <span className="text-[0.75rem]">{o.label ? t(o.label) : o.text}</span>
-          </Chip>
+        {main.map((o) => (
+          <FilterChip key={o.v} on={value === o.v} onClick={() => onChange(o.v)}>
+            {label(o)}
+          </FilterChip>
         ))}
       </div>
+      {extra.length ? (
+        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+          {extra.map((o) => (
+            <button
+              key={o.v}
+              type="button"
+              aria-pressed={value === o.v}
+              onClick={() => onChange(value === o.v ? "all" : o.v)}
+              className={`text-[0.6875rem] underline-offset-2 transition hover:underline ${
+                value === o.v ? "font-bold text-[var(--accent-brand-strong)]" : "text-[var(--muted)]"
+              }`}
+            >
+              {label(o)}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

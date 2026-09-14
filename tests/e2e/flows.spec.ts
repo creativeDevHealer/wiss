@@ -23,6 +23,12 @@ async function fillAndChoose(page: Page) {
   if ((await radios.count()) && !(await page.locator("main [aria-checked=true], main input[type=radio]:checked").count())) {
     await radios.first().click();
   }
+  // Chip groups (onboarding's role and "how did you hear") are toggle buttons;
+  // the role step needs one before it continues.
+  const chips = page.locator("main button[aria-pressed]:visible");
+  if ((await chips.count()) && !(await page.locator("main button[aria-pressed=true]").count())) {
+    await chips.first().click();
+  }
 }
 
 test("onboarding: a new account walks the steps and lands on the dashboard", async ({ browser }) => {
@@ -33,7 +39,11 @@ test("onboarding: a new account walks the steps and lands on the dashboard", asy
     if (/\/dashboard/.test(page.url())) break;
     await fillAndChoose(page);
     const forward = page
-      .getByRole("button", { name: /^(המשך|הבא|דילוג|לדלג|סיום|לסיים|בואו נתחיל|להתחיל|מתחילים|כניסה לדשבורד)/ })
+      // The last match is taken, so a step with a skip ("דלג", "דלגו", "אולי אחר
+      // כך") is skipped, and step 9 continues on Basic rather than to checkout.
+      .getByRole("button", {
+        name: /^(המשך|הבא|דילוג|לדלג|דלג|אולי אחר כך|סיום|לסיים|בואו נתחיל|להתחיל|מתחילים|כניסה לדשבורד)/,
+      })
       .and(page.locator(":not([disabled])"));
     if (!(await forward.count())) break;
     await forward.last().click();

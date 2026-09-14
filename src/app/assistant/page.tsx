@@ -2,19 +2,20 @@
 
 import { AssistantRouteLoading } from "@/components/skeletons/routes";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Briefcase,
+  Check,
+  ChevronDown,
   CircleHelp,
-  Clock,
   FileText,
   Globe,
   GraduationCap,
   Headphones,
   Heart,
-  Lightbulb,
   MessageSquareQuote,
   Shield,
+  ShieldTick,
   Sparkles,
   Target,
   Trash2,
@@ -24,7 +25,7 @@ import {
   Zap,
 } from "@/components/icons";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { ChoiceCard, IconBadge, Pill, Textarea } from "@/components/ui/primitives";
+import { IconBadge, Pill, Textarea } from "@/components/ui/primitives";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { brand } from "@/lib/brand";
@@ -41,26 +42,31 @@ import { hasFeature, usePlans } from "@/lib/usePlans";
  * FR-RTA-015), shows drafted context as a draft until confirmed (FR-RTA-014,
  * contract C5), previews a suggestion from the current settings (FR-RTA-011),
  * and manages the knowledge base with each document's indexing state.
+ *
+ * The layout is the reference screen's: meeting type, business context, goal,
+ * speaking style and knowledge base, with the live preview beside them. The
+ * suggestion cadence (FR-RTA-007), the privacy statement (FR-RTA-010) and the
+ * plan note sit below the page, one quiet line each.
  */
 
 /** Words: cap.assistant.types.<v>.label / .desc. */
 const MEETING_TYPES = [
-  { v: "general", icon: <Globe size={17} /> },
-  { v: "sales", icon: <Briefcase size={17} /> },
-  { v: "interviewee", icon: <User size={17} /> },
-  { v: "interviewer", icon: <CircleHelp size={17} /> },
-  { v: "negotiation", icon: <Lightbulb size={17} /> },
-  { v: "support", icon: <Headphones size={17} /> },
-  { v: "team", icon: <Users size={17} /> },
-  { v: "custom", icon: <GraduationCap size={17} /> },
+  { v: "general", icon: <Globe size={16} /> },
+  { v: "sales", icon: <Briefcase size={16} /> },
+  { v: "interviewee", icon: <User size={16} /> },
+  { v: "interviewer", icon: <CircleHelp size={16} /> },
+  { v: "negotiation", icon: <ShieldTick size={16} /> },
+  { v: "support", icon: <Headphones size={16} /> },
+  { v: "team", icon: <Users size={16} /> },
+  { v: "custom", icon: <GraduationCap size={16} /> },
 ];
 
 /** Words: cap.assistant.styles.<v>.label / .desc. */
 const STYLES = [
-  { v: "professional", icon: <Target size={17} /> },
-  { v: "warm", icon: <Heart size={17} /> },
-  { v: "assertive", icon: <Zap size={17} /> },
-  { v: "empathetic", icon: <Shield size={17} /> },
+  { v: "professional", icon: <Target size={16} /> },
+  { v: "warm", icon: <Heart size={16} /> },
+  { v: "assertive", icon: <Zap size={16} /> },
+  { v: "empathetic", icon: <Shield size={16} /> },
 ];
 
 /** FR-RTA-007: unprompted suggestions per five minutes. "Low" is the default. */
@@ -132,6 +138,7 @@ export default function AssistantPage() {
   const [loadError, setLoadError] = useState(false);
   const [form, setForm] = useState<Form | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [moreOpen, setMoreOpen] = useState(false);
   const pending = useRef<Record<string, unknown>>({});
   const timer = useRef<number | undefined>(undefined);
   const saving = useRef(false);
@@ -232,7 +239,7 @@ export default function AssistantPage() {
     return (
       <>
         <PageHeader title={brand.name} subtitle={t("cap.assistant.tagline")} />
-        <main id="main" className="mx-auto max-w-[62rem] px-6 py-8">
+        <main id="main" className="mx-auto max-w-5xl px-6 py-8">
           <div role="alert" className="surface p-6 text-[0.9rem] text-[var(--ink-2)]">
             <p>{t("cap.assistant.loadFailed")}</p>
             <Button size="sm" variant="secondary" className="mt-4" onClick={() => void load()}>
@@ -250,36 +257,23 @@ export default function AssistantPage() {
     <>
       <PageHeader title={brand.name} subtitle={t("cap.assistant.subtitle")} />
 
-      <main id="main" className="mx-auto max-w-[62rem] px-6 py-8">
-        {!detail.entitled.assistant ? (
-          <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--sunken)] p-4 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-            <Sparkles size={17} className="shrink-0 text-[var(--accent-brand)]" />
-            <p className="min-w-0 flex-1">
-              {assistantPlans.length
-                ? t.rich("cap.assistant.notInPlanWith", { plans: <bdi>{assistantPlans.join(", ")}</bdi> })
-                : t("cap.assistant.notInPlan")}
-            </p>
-            <Link href="/pricing" className="text-[var(--accent-brand)] underline">
-              {t("cap.common.comparePlans")}
-            </Link>
-          </div>
-        ) : null}
-
-        <div className="flex flex-col-reverse gap-6 lg:flex-row">
+      <main id="main" className="mx-auto max-w-5xl px-6 py-8">
+        <div className="flex flex-col-reverse gap-8 lg:flex-row">
           <div className="min-w-0 flex-1 space-y-5">
             <Section
               icon={<Users size={17} />}
               title={t("cap.assistant.sections.type.title")}
               subtitle={t("cap.assistant.sections.type.subtitle")}
             >
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 {MEETING_TYPES.map((m) => (
-                  <ChoiceCard
+                  <Tile
                     key={m.v}
                     icon={m.icon}
                     title={t(`cap.assistant.types.${m.v}.label` as TKey)}
                     description={t(`cap.assistant.types.${m.v}.desc` as TKey)}
                     selected={form.meetingType === m.v}
+                    check
                     onClick={() => edit({ meetingType: m.v }, { meeting_type: m.v }, 0)}
                   />
                 ))}
@@ -312,12 +306,16 @@ export default function AssistantPage() {
               ) : null}
               <Textarea
                 aria-label={t("cap.assistant.contextAria")}
-                className="field-outline min-h-[7rem]"
+                className="field-outline min-h-[7.25rem]"
                 value={form.businessContext}
                 maxLength={4000}
                 onChange={(e) => edit({ businessContext: e.target.value }, { business_context: e.target.value })}
                 placeholder={t("cap.assistant.contextPlaceholder")}
               />
+              <p className="mt-4 flex items-center gap-1.5 text-[0.6875rem] text-[var(--muted)]">
+                <Sparkles size={12} className="shrink-0 text-[var(--accent-brand)]" />
+                {t("cap.assistant.contextTip")}
+              </p>
             </Section>
 
             <Section
@@ -326,9 +324,9 @@ export default function AssistantPage() {
               subtitle={t("cap.assistant.sections.objective.subtitle")}
             >
               {form.objectiveIsDraft ? <DraftBanner onConfirm={() => void confirmField("objective")} /> : null}
-              <Textarea
+              <input
                 aria-label={t("cap.assistant.objectiveAria")}
-                className="field-outline min-h-[5rem]"
+                className="field field-outline h-[2.875rem] py-0"
                 value={form.objective}
                 maxLength={2000}
                 onChange={(e) => edit({ objective: e.target.value }, { objective: e.target.value })}
@@ -341,9 +339,9 @@ export default function AssistantPage() {
               title={t("cap.assistant.sections.style.title")}
               subtitle={t("cap.assistant.sections.style.subtitle")}
             >
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 {STYLES.map((s) => (
-                  <ChoiceCard
+                  <Tile
                     key={s.v}
                     icon={s.icon}
                     title={t(`cap.assistant.styles.${s.v}.label` as TKey)}
@@ -355,58 +353,88 @@ export default function AssistantPage() {
               </div>
             </Section>
 
-            <Section
-              icon={<Clock size={17} />}
-              title={t("cap.assistant.sections.cadence.title")}
-              subtitle={t("cap.assistant.sections.cadence.subtitle")}
-            >
-              <div role="radiogroup" aria-label={t("cap.assistant.cadenceAria")} className="grid gap-2 sm:grid-cols-2">
-                {CADENCES.map((c) => {
-                  const selected = form.cadence === c;
-                  return (
-                    <button
-                      key={c}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => edit({ cadence: c }, { max_suggestions_per_5min: c }, 0)}
-                      className={`rounded-xl border p-3 text-start transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
-                        selected
-                          ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)]"
-                          : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--color-brand-200)]"
-                      }`}
-                    >
-                      <span className="block text-[0.875rem] font-bold text-[var(--ink)]">
-                        {t(`cap.assistant.cadences.c${c}.label` as TKey)}
-                      </span>
-                      <span className="block text-[0.75rem] text-[var(--muted)]">{t(`cap.assistant.cadences.c${c}.desc` as TKey)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {!CADENCES.includes(form.cadence) ? (
-                <p className="mt-2 text-[0.75rem] text-[var(--muted)]">
-                  {t.rich("cap.assistant.cadenceCurrent", { n: <bdi>{form.cadence}</bdi> })}
-                </p>
-              ) : null}
-            </Section>
-
-            {/* FR-RTA-010 */}
-            <Section
-              icon={<Shield size={17} />}
-              title={t("cap.assistant.sections.privacy.title")}
-              subtitle={t("cap.assistant.sections.privacy.subtitle")}
-            >
-              <p className="text-[0.8125rem] leading-6 text-[var(--ink-2)]">{t("cap.assistant.sections.privacy.body")}</p>
-            </Section>
-
             <KnowledgeBase detail={detail} setDetail={setDetail} />
 
-            <div className="flex items-center justify-between pb-4 text-[0.8125rem]">
+            <div className="flex items-center justify-between pt-2 text-[0.75rem]">
               <SaveStatus state={saveState} onRetry={() => void flush()} />
-              <Link href="/dashboard" className="text-[var(--muted)] hover:text-[var(--ink)]">
+              <Link href="/dashboard" className="text-[0.875rem] font-medium text-[var(--ink)] hover:underline">
                 {t("cap.common.backToDashboard")}
               </Link>
+            </div>
+
+            <div className="space-y-2 pb-4 text-[0.75rem] text-[var(--muted)]">
+              {!detail.entitled.assistant ? (
+                <p>
+                  {assistantPlans.length
+                    ? t.rich("cap.assistant.notInPlanWith", { plans: <bdi>{assistantPlans.join(", ")}</bdi> })
+                    : t("cap.assistant.notInPlan")}{" "}
+                  <Link href="/pricing" className="text-[var(--accent-brand)] underline">
+                    {t("cap.common.comparePlans")}
+                  </Link>
+                </p>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setMoreOpen((v) => !v)}
+                aria-expanded={moreOpen}
+                aria-controls="assistant-more"
+                className="inline-flex items-center gap-1 rounded transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+              >
+                {t("cap.assistant.advanced")}
+                <ChevronDown size={12} className={`transition-transform ${moreOpen ? "rotate-180" : ""}`} />
+              </button>
+              {moreOpen ? (
+                <div id="assistant-more" className="surface space-y-5 p-6 text-[var(--ink-2)] animate-fade-up">
+                  <div>
+                    <h2 className="text-[0.875rem] font-bold text-[var(--ink)]">{t("cap.assistant.sections.cadence.title")}</h2>
+                    <p className="mt-0.5 text-[0.75rem] leading-5 text-[var(--muted)]">
+                      {t("cap.assistant.sections.cadence.subtitle")}
+                    </p>
+                    <div role="radiogroup" aria-label={t("cap.assistant.cadenceAria")} className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {CADENCES.map((c) => {
+                        const selected = form.cadence === c;
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => edit({ cadence: c }, { max_suggestions_per_5min: c }, 0)}
+                            className={`rounded-xl border p-3 text-start transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+                              selected
+                                ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)]"
+                                : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--color-brand-200)]"
+                            }`}
+                          >
+                            <span className="block text-[0.8125rem] font-bold text-[var(--ink)]">
+                              {t(`cap.assistant.cadences.c${c}.label` as TKey)}
+                            </span>
+                            <span className="block text-[0.75rem] text-[var(--muted)]">
+                              {t(`cap.assistant.cadences.c${c}.desc` as TKey)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-2 text-[0.75rem] text-[var(--muted)]">
+                      {!CADENCES.includes(form.cadence)
+                        ? t.rich("cap.assistant.cadenceCurrent", { n: <bdi>{form.cadence}</bdi> })
+                        : form.cadence === 0
+                          ? t("cap.assistant.preview.manualOnly")
+                          : t("cap.assistant.preview.cadence", { n: form.cadence })}
+                    </p>
+                  </div>
+
+                  {/* FR-RTA-010 */}
+                  <div className="border-t border-[var(--line)] pt-4">
+                    <h2 className="flex items-center gap-1.5 text-[0.875rem] font-bold text-[var(--ink)]">
+                      <Shield size={14} className="text-[var(--accent-brand)]" />
+                      {t("cap.assistant.sections.privacy.title")}
+                    </h2>
+                    <p className="mt-1 text-[0.8125rem] leading-6">{t("cap.assistant.sections.privacy.body")}</p>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -456,6 +484,46 @@ function DraftBanner({ onConfirm }: { onConfirm: () => void }) {
         {t("cap.assistant.draft.confirm")}
       </Button>
     </div>
+  );
+}
+
+/**
+ * A selectable tile — meeting type or speaking style. The meeting type marks
+ * its choice with a check in the corner; the style with the frame alone.
+ */
+function Tile({
+  icon,
+  title,
+  description,
+  selected,
+  check = false,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  selected: boolean;
+  check?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      className={`relative flex min-h-[6.25rem] flex-col items-center justify-center gap-1.5 rounded-xl border px-2.5 py-3 text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
+        selected
+          ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] shadow-[0_0_0_3px_var(--tint-brand-strong)]"
+          : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--color-brand-200)]"
+      }`}
+    >
+      {selected && check ? (
+        <Check size={18} variant="Bold" className="absolute end-2 top-2 text-[var(--accent-brand)]" />
+      ) : null}
+      <span className={selected ? "text-[var(--accent-brand)]" : "text-[var(--muted)]"}>{icon}</span>
+      <span className="text-[0.875rem] font-bold text-[var(--ink)]">{title}</span>
+      <span className="text-[0.6875rem] leading-4 text-[var(--muted)]">{description}</span>
+    </button>
   );
 }
 
@@ -566,20 +634,18 @@ function KnowledgeBase({
   }
 
   const kbPlans = (plans ?? []).filter((p) => hasFeature(p, "kb")).map((p) => p.display_name);
-  const canUpload = detail.entitled.kb && detail.can_manage_kb;
+  // The drop area stays as the reference shows it; when uploading is not
+  // possible here — not in the plan, or not an admin — pressing it says why.
+  const blocked = !detail.entitled.kb
+    ? kbPlans.length
+      ? t("cap.assistant.kb.notInPlanWith", { plans: kbPlans.join(", ") })
+      : t("cap.assistant.kb.notInPlan")
+    : !detail.can_manage_kb
+      ? t("cap.assistant.kb.adminsOnly")
+      : null;
 
   return (
     <Section icon={<FileText size={17} />} title={t("cap.assistant.kb.title")} subtitle={t("cap.assistant.kb.subtitle")}>
-      {!detail.entitled.kb ? (
-        <p className="mb-3 text-[0.8125rem] leading-5 text-[var(--muted)]">
-          {kbPlans.length
-            ? t.rich("cap.assistant.kb.notInPlanWith", { plans: <bdi>{kbPlans.join(", ")}</bdi> })
-            : t("cap.assistant.kb.notInPlan")}
-        </p>
-      ) : !detail.can_manage_kb ? (
-        <p className="mb-3 text-[0.8125rem] leading-5 text-[var(--muted)]">{t("cap.assistant.kb.adminsOnly")}</p>
-      ) : null}
-
       {docs.length > 0 ? (
         <ul className="mb-3 divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line)]">
           {docs.map((d) => {
@@ -642,59 +708,56 @@ function KnowledgeBase({
             );
           })}
         </ul>
-      ) : detail.entitled.kb ? (
-        <p className="mb-3 text-[0.8125rem] text-[var(--muted)]">{t("cap.assistant.kb.empty")}</p>
       ) : null}
 
-      {canUpload ? (
-        <>
-          <button
-            type="button"
-            onClick={() => input.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              void upload(e.dataTransfer.files);
-            }}
-            disabled={uploading}
-            className="flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-[var(--line-strong)] px-6 py-8 transition hover:border-[var(--color-brand-400)] hover:bg-[var(--tint-brand)]/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:opacity-60"
-          >
-            <span className="grid size-10 place-items-center rounded-xl bg-[var(--sunken)] text-[var(--muted)]">
-              {uploading ? <Spinner size={18} /> : <Upload size={18} />}
-            </span>
-            <span className="text-[0.9rem] font-bold text-[var(--ink)]">
-              {uploading ? t("cap.assistant.kb.uploading") : t("cap.assistant.kb.upload")}
-            </span>
-            <span className="text-[0.75rem] text-[var(--muted)]">
-              {t.rich("cap.assistant.kb.limit", {
-                exts: <bdi>{exts.map((e) => e.toUpperCase()).join(", ")}</bdi>,
-                max: <bdi>{formatBytes(detail.limits.kb_max_bytes)}</bdi>,
-              })}
-            </span>
-          </button>
-          <input
-            ref={input}
-            type="file"
-            accept={exts.map((e) => `.${e}`).join(",")}
-            className="sr-only"
-            aria-label={t("cap.assistant.kb.pickAria")}
-            onChange={(e) => void upload(e.target.files)}
-          />
-        </>
-      ) : null}
-      <p aria-live="polite" className="mt-2 min-h-[1rem] text-[0.75rem]">
-        {kbError ? <span className="text-[var(--color-danger)]">{kbError}</span> : null}
+      <button
+        type="button"
+        onClick={() => (blocked ? setKbError(blocked) : input.current?.click())}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (blocked) setKbError(blocked);
+          else void upload(e.dataTransfer.files);
+        }}
+        disabled={uploading}
+        aria-disabled={blocked ? true : undefined}
+        className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-[var(--line-strong)] px-6 py-6 transition hover:border-[var(--color-brand-400)] hover:bg-[var(--tint-brand)]/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:opacity-60"
+      >
+        <span className="grid size-10 place-items-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)]">
+          {uploading ? <Spinner size={18} /> : <Upload size={18} />}
+        </span>
+        <span className="text-[0.875rem] font-medium text-[var(--ink-2)]">
+          {uploading ? t("cap.assistant.kb.uploading") : t("cap.assistant.kb.upload")}
+        </span>
+        <span className="text-[0.6875rem] text-[var(--muted)]">
+          {t.rich("cap.assistant.kb.limit", {
+            exts: <bdi>{exts.map((e) => e.toUpperCase()).join(", ")}</bdi>,
+            max: <bdi>{formatBytes(detail.limits.kb_max_bytes)}</bdi>,
+          })}
+        </span>
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept={exts.map((e) => `.${e}`).join(",")}
+        className="sr-only"
+        aria-label={t("cap.assistant.kb.pickAria")}
+        tabIndex={-1}
+        onChange={(e) => void upload(e.target.files)}
+      />
+      <p aria-live="polite" className={kbError ? "mt-2 text-[0.75rem] text-[var(--color-danger)]" : undefined}>
+        {kbError}
       </p>
     </Section>
   );
 }
 
 // ---------------------------------------------------------------------------
-// FR-RTA-011: a live preview that follows the settings. The sample line and
-// the suggestion change with the meeting type and the style; the objective,
-// the context (unless drafted) and the cadence are reflected alongside. "Try
-// it" runs the real generation stage over the same sample conversation.
-// The sample conversations live in cap.assistant.samples.<type>.
+// FR-RTA-011: a live preview that follows the settings. The situation, the
+// suggestion and the transcript line change with the meeting type and the
+// style. "Help me" runs the real generation stage over the same sample
+// conversation, with the objective and the context (unless drafted). The
+// sample conversations live in cap.assistant.samples.<type>.
 // ---------------------------------------------------------------------------
 const SAMPLE_TYPES = new Set(["general", "sales", "interviewee", "interviewer", "negotiation", "support", "team"]);
 const STYLE_KEYS = new Set(["professional", "warm", "assertive", "empathetic"]);
@@ -712,12 +775,14 @@ function Preview({ form, entitled, canGenerate }: { form: Form; entitled: boolea
   const [ai, setAi] = useState<AiPreview | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const type = SAMPLE_TYPES.has(form.meetingType) ? form.meetingType : "general";
   const style = STYLE_KEYS.has(form.style) ? form.style : "professional";
   const sample = {
+    speaker: t(`cap.assistant.samples.${type}.speaker` as TKey),
     other: t(`cap.assistant.samples.${type}.other` as TKey),
-    trigger: t(`cap.assistant.samples.${type}.trigger` as TKey),
+    situation: t(`cap.assistant.samples.${type}.situation` as TKey),
   };
   const suggestion = t(`cap.assistant.samples.${type}.${style}` as TKey);
   const styleLabel = t(`cap.assistant.styles.${style}.label` as TKey);
@@ -741,6 +806,7 @@ function Preview({ form, entitled, canGenerate }: { form: Form; entitled: boolea
   async function tryIt() {
     setAiBusy(true);
     setAiError(null);
+    setNote(null);
     try {
       setAi(
         await api<AiPreview>("/assistant/preview", {
@@ -771,102 +837,108 @@ function Preview({ form, entitled, canGenerate }: { form: Form; entitled: boolea
   }
 
   const objective = form.objective.trim();
+  const produced = !!(ai?.produced && ai.text);
 
   return (
     <div className="surface sticky top-6 overflow-hidden" aria-label={t("cap.assistant.preview.label")}>
-      <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
-        <span className="inline-flex items-center gap-2 text-[0.875rem] font-bold text-[var(--ink)]">
-          <span className="size-2 rounded-full bg-[var(--color-ok)]" aria-hidden />
+      <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-2">
+        <span className="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[var(--ink)]">
           <bdi>{brand.name}</bdi>
+          <span className="size-1.5 rounded-full bg-[var(--color-ok)]" aria-hidden />
         </span>
-        <span className="text-[0.6875rem] text-[var(--muted)]">{t("cap.assistant.preview.label")}</span>
+        <span className="inline-flex items-center gap-1 text-[0.625rem] text-[var(--muted)]">
+          <span className="size-1.5 rounded-full bg-[var(--color-ok)]" aria-hidden />
+          {t("cap.assistant.preview.label")}
+        </span>
       </div>
 
-      <div className="flex items-center justify-between px-4 pt-3">
-        <span className="text-[0.75rem] font-bold text-[var(--ink-2)]">{t("cap.common.liveTranscript")}</span>
-        <Pill tone="neutral">
-          <bdi>{typeLabel}</bdi>
-        </Pill>
+      {/* The live panel's two actions. "Help me" asks the real model over the
+          sample conversation; the interim summary exists only in a meeting,
+          and pressing it says so. */}
+      <div className="flex gap-2 px-3 pt-3">
+        <button
+          type="button"
+          onClick={() => void tryIt()}
+          disabled={aiBusy}
+          title={!entitled ? t("cap.assistant.preview.onlyEntitled") : !canGenerate ? t("cap.common.llmNotConfigured") : undefined}
+          className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--color-brand-600)] text-[0.875rem] font-medium text-white transition hover:bg-[var(--color-brand-700)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] disabled:opacity-70"
+        >
+          {aiBusy ? <Spinner size={14} /> : <Sparkles size={14} />}
+          {t("cap.assistant.preview.helpMe")}
+        </button>
+        <button
+          type="button"
+          aria-disabled="true"
+          onClick={() => setNote(t("cap.assistant.preview.summariseHint"))}
+          className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] text-[0.875rem] font-medium text-[var(--ink)] transition hover:border-[var(--color-brand-300)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+        >
+          <FileText size={14} />
+          {t("cap.assistant.preview.summarise")}
+        </button>
       </div>
-      <p className="px-4 pb-3 pt-1.5 text-[0.8125rem] leading-6 text-[var(--ink-2)]">
-        <span className="font-bold">{t("cap.assistant.preview.otherSide")}</span> {sample.other}
-      </p>
 
-      <div className="mx-4 rounded-xl border border-[var(--line)] p-3.5">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[0.75rem] font-bold text-[var(--ink-2)]">
-            <Sparkles size={12} className="text-[var(--accent-brand)]" />
-            {sample.trigger}
+      <div className="mx-3 mt-3 rounded-2xl border border-[var(--line)] bg-[color-mix(in_oklab,var(--tint-brand)_40%,var(--surface))] p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)]">
+            <Sparkles size={13} className="text-[var(--accent-brand)]" />
+            {t("cap.assistant.preview.suggestion")}
           </span>
-          <Pill tone="brand">{styleLabel}</Pill>
+          <span className="rounded-full bg-[var(--tint-brand-strong)] px-2 py-0.5 text-[0.625rem] text-[var(--accent-brand-strong)]">
+            {styleLabel}
+          </span>
         </div>
-        <p className="text-[0.8125rem] font-medium leading-6 text-[var(--ink)]">{suggestion}</p>
-        <ul className="mt-2 space-y-0.5 border-t border-[var(--line)] pt-2 text-[0.6875rem] leading-4 text-[var(--muted)]">
-          <li>{t.rich("cap.assistant.preview.whyNow", { quote: <span dir="auto">{sample.other}</span> })}</li>
+        <p className="mt-2.5 border-s-2 border-[var(--color-brand-300)] ps-2 text-[0.75rem] italic leading-5 text-[var(--muted)]">
+          {sample.situation}
+        </p>
+        <p className="mt-2.5 text-[0.9375rem] leading-[1.45rem] text-[var(--ink)]" dir="auto" aria-live="polite">
+          {aiBusy ? t("cap.assistant.preview.generating") : produced ? ai?.text : suggestion}
+        </p>
+        {produced && ai?.rationale ? (
+          <p className="mt-1.5 text-[0.6875rem] leading-4 text-[var(--ink-2)]" dir="auto">
+            {ai.rationale}
+          </p>
+        ) : null}
+        {produced && ai?.source_document ? (
+          <p className="mt-1 text-[0.6875rem] text-[var(--muted)]">
+            {t.rich("cap.common.source", { name: <bdi>{ai.source_document}</bdi> })}
+          </p>
+        ) : null}
+        {/* What shaped the suggestion, for screen readers; the settings beside it show the rest. */}
+        <ul className="sr-only">
+          <li>{t("cap.assistant.preview.whyNow", { quote: sample.other })}</li>
           {usesObjective ? (
             <li>
-              {t.rich("cap.assistant.preview.aimed", {
-                objective: (
-                  <>
-                    <span dir="auto">{objective.slice(0, 60)}</span>
-                    {objective.length > 60 ? "…" : ""}
-                  </>
-                ),
+              {t("cap.assistant.preview.aimed", {
+                objective: `${objective.slice(0, 60)}${objective.length > 60 ? "…" : ""}`,
               })}
             </li>
           ) : null}
           {usesContext ? <li>{t("cap.assistant.preview.usesContext")}</li> : null}
           {form.contextIsDraft || form.objectiveIsDraft ? <li>{t("cap.assistant.preview.draftUnused")}</li> : null}
+          <li>{t("cap.assistant.preview.privateNote")}</li>
         </ul>
       </div>
 
-      <div className="px-4 py-3">
-        <Button size="sm" variant="secondary" onClick={() => void tryIt()} disabled={aiBusy || !entitled || !canGenerate} className="w-full">
-          {aiBusy ? t("cap.assistant.preview.generating") : t("cap.assistant.preview.tryAi")}
-        </Button>
-        {!entitled ? (
-          <p className="mt-1.5 text-[0.6875rem] text-[var(--muted)]">{t("cap.assistant.preview.onlyEntitled")}</p>
-        ) : !canGenerate ? (
-          <p className="mt-1.5 text-[0.6875rem] text-[var(--muted)]">{t("cap.common.llmNotConfigured")}</p>
+      <div aria-live="polite" className="px-3">
+        {aiError ? <p className="mt-2 text-[0.75rem] text-[var(--color-danger)]">{aiError}</p> : null}
+        {ai && !produced ? (
+          <p className="mt-2 text-[0.75rem] text-[var(--muted)]">
+            {ai.reason === "over_budget" ? t("cap.assistant.preview.overBudget") : t("cap.assistant.preview.noSuggestion")}
+          </p>
         ) : null}
-        <div aria-live="polite">
-          {aiError ? <p className="mt-2 text-[0.75rem] text-[var(--color-danger)]">{aiError}</p> : null}
-          {ai ? (
-            ai.produced && ai.text ? (
-              <div className="mt-2 rounded-xl bg-[var(--tint-brand)] p-3">
-                <p className="text-[0.8125rem] font-medium leading-6 text-[var(--ink)]" dir="auto">
-                  {ai.text}
-                </p>
-                {ai.rationale ? (
-                  <p className="mt-1 text-[0.6875rem] leading-4 text-[var(--ink-2)]" dir="auto">
-                    {ai.rationale}
-                  </p>
-                ) : null}
-                {ai.source_document ? (
-                  <p className="mt-1 text-[0.6875rem] text-[var(--muted)]">
-                    {t.rich("cap.common.source", { name: <bdi>{ai.source_document}</bdi> })}
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <p className="mt-2 text-[0.75rem] text-[var(--muted)]">
-                {ai.reason === "over_budget" ? t("cap.assistant.preview.overBudget") : t("cap.assistant.preview.noSuggestion")}
-              </p>
-            )
-          ) : null}
-        </div>
+        {note ? <p className="mt-2 text-[0.75rem] text-[var(--muted)]">{note}</p> : null}
       </div>
 
-      <div className="border-t border-[var(--line)] px-4 py-3 text-[0.6875rem] leading-4 text-[var(--muted)]">
-        <p>
-          {form.cadence === 0
-            ? t("cap.assistant.preview.manualOnly")
-            : t("cap.assistant.preview.cadence", { n: form.cadence })}
-        </p>
-        <p className="mt-1 flex items-center gap-1">
-          <Shield size={11} /> {t("cap.assistant.preview.privateNote")}
-        </p>
+      <div className="mt-3 flex items-center justify-between border-y border-[var(--line)] px-3 py-2">
+        <span className="text-[0.6875rem] text-[var(--muted)]">{t("cap.common.liveTranscript")}</span>
+        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--color-brand-300)] bg-[var(--tint-brand)] px-2 py-0.5 text-[0.625rem] text-[var(--accent-brand-strong)]">
+          <span className="size-1 rounded-full bg-[var(--color-brand-500)]" aria-hidden />
+          <bdi>{typeLabel}</bdi>
+        </span>
       </div>
+      <p className="px-3 py-3 text-[0.9375rem] leading-6 text-[var(--ink)]">
+        <span className="text-[0.6875rem] text-[var(--muted)]">{sample.speaker}:</span> <span dir="auto">{sample.other}</span>
+      </p>
     </div>
   );
 }
@@ -877,18 +949,18 @@ function Section({
   subtitle,
   children,
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
   title: string;
   subtitle: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <section className="surface p-5">
-      <header className="mb-4 flex items-start gap-3 border-b border-[var(--line)] pb-4">
+    <section className="surface p-6">
+      <header className="mb-4 flex items-center gap-3 border-b border-[var(--line)] pb-3.5">
         <IconBadge>{icon}</IconBadge>
         <div className="min-w-0">
-          <h2 className="text-[0.95rem] font-bold text-[var(--ink)]">{title}</h2>
-          <p className="mt-0.5 text-[0.8125rem] leading-5 text-[var(--muted)]">{subtitle}</p>
+          <h2 className="text-[0.9375rem] font-bold text-[var(--ink)]">{title}</h2>
+          <p className="mt-0.5 text-[0.75rem] leading-5 text-[var(--muted)]">{subtitle}</p>
         </div>
       </header>
       {children}

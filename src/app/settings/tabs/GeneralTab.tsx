@@ -7,8 +7,9 @@ import { Avatar } from "@/components/shell/NavSidebar";
 import { SettingsSkeleton } from "@/components/skeletons";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
-import { Field, Input, Pill, SectionCard, SettingRow, Textarea } from "@/components/ui/primitives";
-import { SaveStatus, useSaveState } from "@/components/ui/SaveStatus";
+import { Field, Input, Pill, Textarea } from "@/components/ui/primitives";
+import { useSaveState } from "@/components/ui/SaveStatus";
+import { InlineSaveStatus, PillButton, SettingsCard, SettingsRow } from "@/components/settings/ui";
 import { api, ApiError, useStore } from "@/lib/store";
 import { usePlans } from "@/lib/usePlans";
 import { applyLocale, useT } from "@/lib/i18n/client";
@@ -21,6 +22,10 @@ import { LOCALES, LOCALE_NAME, type Locale } from "@/lib/i18n/config";
  * bucket (≤ 2 MB, by signed upload), the professional profile autosaves to the
  * C4 columns the prompts read, the plan name comes from app.plans (usePlans),
  * and the interface language is a working switch (users.ui_locale + cookie).
+ *
+ * Laid out as the reference captures (30, 31): profile rows, the professional
+ * profile, then appearance. The interface-language switch has no place in the
+ * reference, so it is the second row of the appearance card.
  */
 
 interface Profile {
@@ -34,6 +39,10 @@ interface Profile {
 
 const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const AVATAR_MAX = 2 * 1024 * 1024;
+
+/** The theme button steps through these, as the reference shows one button. */
+const THEME_ORDER = ["light", "dark", "system"] as const;
+type ThemeChoice = (typeof THEME_ORDER)[number];
 
 interface Draft {
   role: string;
@@ -184,7 +193,7 @@ export function GeneralTab() {
 
   if (loadError) {
     return (
-      <div role="alert" className="surface flex flex-col items-center gap-3 px-6 py-10 text-center">
+      <div role="alert" className="surface flex flex-col items-center gap-3 rounded-2xl px-6 py-10 text-center">
         <p className="text-[0.875rem] text-[var(--ink-2)]">{t("errors.generic")}</p>
         <Button size="sm" onClick={load}>
           {t("common.retry")}
@@ -195,139 +204,177 @@ export function GeneralTab() {
   if (!profile || !draft) return <SettingsSkeleton />;
 
   const plan = byCode(user.plan);
-  const themeLabel = theme === "dark" ? t("general.appearance.dark") : theme === "light" ? t("general.appearance.light") : t("general.appearance.system");
+  const planName = plan?.display_name ?? user.plan;
+  const currentTheme: ThemeChoice = theme === "dark" ? "dark" : theme === "light" ? "light" : "system";
+  const nextTheme = THEME_ORDER[(THEME_ORDER.indexOf(currentTheme) + 1) % THEME_ORDER.length];
+  const themeLabel =
+    currentTheme === "dark"
+      ? t("general.appearance.dark")
+      : currentTheme === "light"
+        ? t("general.appearance.light")
+        : t("general.appearance.system");
+  const themeIcon =
+    currentTheme === "dark" ? (
+      <Moon size={15} className="text-[var(--muted)]" />
+    ) : currentTheme === "light" ? (
+      <Sun size={15} className="text-[var(--muted)]" />
+    ) : (
+      <ThemeSystem size={15} className="text-[var(--muted)]" />
+    );
 
   return (
     <>
-      <SectionCard icon={<User size={17} />} title={t("general.profile.title")} subtitle={t("general.profile.subtitle")}>
-        <div className="border-t border-[var(--line)]">
-          <SettingRow
-            title={t("general.avatar.title")}
-            description={t("general.avatar.hint")}
-            control={
-              <div className="flex flex-col items-center gap-2">
-                <Avatar name={user.displayName} url={user.avatarUrl} size={48} />
-                <div className="flex gap-2">
-                  <Button size="sm" variant="secondary" disabled={uploading} onClick={() => fileRef.current?.click()}>
-                    {uploading ? t("general.avatar.uploading") : user.avatarUrl ? t("general.avatar.change") : t("general.avatar.upload")}
-                  </Button>
-                  {user.avatarUrl ? (
-                    <Button size="sm" variant="danger" disabled={uploading} onClick={() => void removeAvatar()}>
-                      {t("general.avatar.remove")}
-                    </Button>
-                  ) : null}
-                </div>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept={AVATAR_TYPES.join(",")}
-                  className="sr-only"
-                  aria-label={t("general.avatar.title")}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void uploadAvatar(f);
+      <SettingsCard icon={<User size={18} variant="Bold" />} title={t("general.profile.title")} subtitle={t("general.profile.subtitle")}>
+        <SettingsRow
+          title={t("general.avatar.title")}
+          description={
+            <>
+              {t("general.avatar.hint")}
+              <span className="sr-only"> · {t("general.avatar.types")}</span>
+            </>
+          }
+          extra={
+            avatarError ? (
+              <p role="alert" className="mt-1 text-[0.75rem] text-[var(--color-danger)]">
+                {avatarError}
+              </p>
+            ) : null
+          }
+          control={
+            <div className="flex flex-col items-center gap-2">
+              <Avatar name={user.displayName} url={user.avatarUrl} size={56} />
+              <div className="flex gap-2">
+                <PillButton disabled={uploading} onClick={() => fileRef.current?.click()}>
+                  {uploading
+                    ? t("general.avatar.uploading")
+                    : user.avatarUrl
+                      ? t("general.avatar.change")
+                      : t("general.avatar.upload")}
+                </PillButton>
+                {user.avatarUrl ? (
+                  <PillButton variant="danger" disabled={uploading} onClick={() => void removeAvatar()}>
+                    {t("general.avatar.remove")}
+                  </PillButton>
+                ) : null}
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept={AVATAR_TYPES.join(",")}
+                className="sr-only"
+                aria-label={t("general.avatar.title")}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void uploadAvatar(f);
+                }}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          title={t("general.name.title")}
+          control={
+            <div className="flex flex-col items-end">
+              {editingName ? (
+                <Input
+                  autoFocus
+                  className="w-52 py-1.5"
+                  aria-label={t("general.name.title")}
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onBlur={() => void saveName()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void saveName();
+                    if (e.key === "Escape") {
+                      setName(user.displayName);
+                      setEditingName(false);
+                    }
                   }}
                 />
-              </div>
-            }
-          />
-          {avatarError ? (
-            <p role="alert" className="border-b border-[var(--line)] px-6 py-2 text-[0.8125rem] text-[var(--color-danger)]">
-              {avatarError}
-            </p>
-          ) : null}
-
-          <SettingRow
-            title={t("general.name.title")}
-            control={
-              <div className="flex flex-col items-end gap-1">
-                {editingName ? (
-                  <Input
-                    autoFocus
-                    className="w-52"
-                    aria-label={t("general.name.title")}
-                    maxLength={120}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onBlur={() => void saveName()}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void saveName();
-                      if (e.key === "Escape") {
-                        setName(user.displayName);
-                        setEditingName(false);
-                      }
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setName(user.displayName);
-                      setEditingName(true);
-                    }}
-                    aria-label={t("general.name.edit")}
-                    className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-[0.9rem] text-[var(--ink)] transition hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-                  >
-                    <Pencil size={13} className="text-[var(--accent-brand)]" />
-                    <bdi>{user.displayName}</bdi>
-                  </button>
-                )}
-                <SaveStatus state={nameSave.state} message={nameSave.message} />
-              </div>
-            }
-          />
-
-          {/* FR-AUTH-006: the address is the identity key for OAuth links. */}
-          <SettingRow
-            title={t("general.email.title")}
-            description={t("general.email.immutable")}
-            control={
-              <div className="flex items-center gap-2">
-                <span className="text-[0.9rem] text-[var(--muted)]">
-                  <bdi>{profile.email}</bdi>
-                </span>
-                <Pill tone={profile.email_verified === false ? "warn" : "ok"}>
-                  {profile.email_verified === false ? t("general.email.unverified") : t("general.email.verified")}
-                </Pill>
-              </div>
-            }
-          />
-          {profile.email_verified === false ? (
-            <div className="border-b border-[var(--line)] px-6 py-3">
-              <VerifyEmailBanner email={profile.email} onVerified={load} />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setName(user.displayName);
+                    setEditingName(true);
+                  }}
+                  aria-label={t("general.name.edit")}
+                  className="inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-[0.875rem] text-[var(--ink)] transition hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+                >
+                  <bdi>{user.displayName}</bdi>
+                  <Pencil size={13} variant="Bold" className="text-[var(--muted)]" />
+                </button>
+              )}
+              <InlineSaveStatus state={nameSave.state} message={nameSave.message} className="mt-1 empty:mt-0" />
             </div>
-          ) : null}
+          }
+        />
 
-          {/* FR-SET-004: the plan's name is read from app.plans, not a local table. */}
-          <SettingRow
-            last
-            title={t("general.plan.title")}
-            control={
-              <div className="flex items-center gap-3">
-                <Pill>{plansLoading ? t("general.plan.loading") : <bdi>{plan?.display_name ?? user.plan}</bdi>}</Pill>
-                <Link href="/settings?tab=billing" className="text-[0.8125rem] font-medium text-[var(--accent-brand)] hover:underline">
-                  {t("general.plan.manage")}
-                </Link>
-                <Link href="/pricing" className="text-[0.8125rem] font-medium text-[var(--accent-brand)] hover:underline">
-                  {t("general.plan.compare")}
-                </Link>
+        {/* FR-AUTH-006: the address is the identity key for OAuth links. */}
+        <SettingsRow
+          title={t("general.email.title")}
+          description={
+            <>
+              {t("general.email.immutable")}
+              <span className="sr-only">. {t("general.email.immutableHint")}</span>
+            </>
+          }
+          control={
+            <div className="flex items-center gap-2" title={t("general.email.immutableHint")}>
+              {profile.email_verified === false ? <Pill tone="warn">{t("general.email.unverified")}</Pill> : null}
+              <span className="text-[0.875rem] text-[var(--ink)]">
+                <bdi>{profile.email}</bdi>
+              </span>
+              {profile.email_verified !== false ? <span className="sr-only">{t("general.email.verified")}</span> : null}
+            </div>
+          }
+          extra={
+            profile.email_verified === false ? (
+              <div className="mt-3">
+                <VerifyEmailBanner email={profile.email} onVerified={load} />
               </div>
-            }
-          />
-        </div>
-      </SectionCard>
+            ) : null
+          }
+        />
 
-      <SectionCard
-        icon={<Pencil size={16} />}
+        {/* FR-SET-004: the plan's name is read from app.plans, not a local table. */}
+        <SettingsRow
+          last
+          title={t("general.plan.title")}
+          control={
+            <div className="flex items-center gap-2.5">
+              <Link
+                href="/settings?tab=billing"
+                aria-label={plansLoading ? t("general.plan.manage") : `${planName} · ${t("general.plan.manage")}`}
+                className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)]"
+              >
+                <Pill>{plansLoading ? t("general.plan.loading") : <bdi>{planName}</bdi>}</Pill>
+              </Link>
+              <Link
+                href="/pricing"
+                className="text-[0.75rem] text-[var(--muted)] hover:text-[var(--accent-brand)] hover:underline"
+              >
+                {t("general.plan.upgrade")}
+              </Link>
+            </div>
+          }
+        />
+      </SettingsCard>
+
+      <SettingsCard
+        icon={<Pencil size={17} variant="Bold" />}
         title={t("general.professional.title")}
         subtitle={t("general.professional.subtitle")}
-        action={<SaveStatus state={profileSave.state} message={profileSave.message} />}
+        action={<InlineSaveStatus state={profileSave.state} message={profileSave.message} />}
       >
-        <div className="space-y-4 border-t border-[var(--line)] px-6 py-5">
+        <div className="space-y-4 pt-3">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t("general.professional.role")} id="st-role">
               <Input
                 id="st-role"
+                className="py-1.5"
                 maxLength={120}
                 placeholder={t("general.professional.rolePlaceholder")}
                 value={draft.role}
@@ -337,6 +384,7 @@ export function GeneralTab() {
             <Field label={t("general.professional.company")} id="st-company">
               <Input
                 id="st-company"
+                className="py-1.5"
                 maxLength={200}
                 placeholder={t("general.professional.companyPlaceholder")}
                 value={draft.company}
@@ -347,97 +395,87 @@ export function GeneralTab() {
           <Field label={t("general.professional.description")} id="st-does">
             <Textarea
               id="st-does"
+              rows={2}
+              className="min-h-[3.875rem]"
               maxLength={2000}
               placeholder={t("general.professional.descriptionPlaceholder")}
               value={draft.description}
               onChange={(e) => setDraft({ ...draft, description: e.target.value })}
             />
           </Field>
-          <Field label={t("general.professional.topics")} id="st-topics" hint={t("general.professional.topicsHint")}>
+          <Field label={t("general.professional.topics")} id="st-topics">
             <Textarea
               id="st-topics"
+              rows={2}
+              className="min-h-[3.875rem]"
+              aria-describedby="st-topics-hint"
               placeholder={t("general.professional.topicsPlaceholder")}
               value={draft.topics}
               onChange={(e) => setDraft({ ...draft, topics: e.target.value })}
             />
+            <p id="st-topics-hint" className="sr-only">
+              {t("general.professional.topicsHint")}
+            </p>
           </Field>
         </div>
-      </SectionCard>
+      </SettingsCard>
 
-      <SectionCard
-        icon={<ThemeSystem size={17} />}
+      <SettingsCard
+        icon={<ThemeSystem size={18} variant="Bold" />}
         title={t("general.appearance.title")}
         subtitle={t("general.appearance.subtitle")}
       >
-        <div className="border-t border-[var(--line)]">
-          <SettingRow
-            title={t("general.appearance.theme")}
-            description={t("general.appearance.themeHint")}
-            control={
-              <div className="flex gap-1.5" role="group" aria-label={t("general.appearance.theme")}>
-                {(
-                  [
-                    { v: "light", label: t("general.appearance.light"), icon: <Sun size={14} /> },
-                    { v: "dark", label: t("general.appearance.dark"), icon: <Moon size={14} /> },
-                    { v: "system", label: t("general.appearance.system"), icon: <ThemeSystem size={14} /> },
-                  ] as const
-                ).map((o) => (
+        <SettingsRow
+          title={t("general.appearance.theme")}
+          description={t("general.appearance.themeHint")}
+          control={
+            <PillButton
+              icon={themeIcon}
+              onClick={() => set("theme", nextTheme)}
+              aria-label={t("general.appearance.cycle", { theme: themeLabel })}
+            >
+              {themeLabel}
+            </PillButton>
+          }
+        />
+        {/* NFR-004: interface language and transcription language are separate
+            settings. C22: this switch changes the interface for real. */}
+        <SettingsRow
+          last
+          title={t("general.appearance.language")}
+          description={t("general.appearance.languageHint")}
+          control={
+            <div className="flex flex-col items-end">
+              <div className="flex gap-1.5" role="group" aria-label={t("general.appearance.language")}>
+                {LOCALES.map((l) => (
                   <button
-                    key={o.v}
+                    key={l}
                     type="button"
-                    onClick={() => set("theme", o.v)}
-                    aria-pressed={theme === o.v}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8125rem] font-semibold transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
-                      theme === o.v
+                    lang={l}
+                    onClick={() => void switchLanguage(l)}
+                    aria-pressed={t.locale === l}
+                    disabled={langSave.state === "saving"}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[0.8125rem] font-medium transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+                      t.locale === l
                         ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
                         : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
                     }`}
                   >
-                    {o.icon}
-                    {o.label}
+                    <Globe size={14} />
+                    {LOCALE_NAME[l]}
                   </button>
                 ))}
               </div>
-            }
-          />
-          {/* NFR-004: interface language and transcription language are separate
-              settings. C22: this switch changes the interface for real. */}
-          <SettingRow
-            last
-            title={t("general.appearance.language")}
-            description={t("general.appearance.languageHint")}
-            control={
-              <div className="flex flex-col items-end gap-1">
-                <div className="flex gap-1.5" role="group" aria-label={t("general.appearance.language")}>
-                  {LOCALES.map((l) => (
-                    <button
-                      key={l}
-                      type="button"
-                      lang={l}
-                      onClick={() => void switchLanguage(l)}
-                      aria-pressed={t.locale === l}
-                      disabled={langSave.state === "saving"}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8125rem] font-semibold transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
-                        t.locale === l
-                          ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
-                          : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
-                      }`}
-                    >
-                      <Globe size={14} />
-                      {LOCALE_NAME[l]}
-                    </button>
-                  ))}
-                </div>
-                <SaveStatus
-                  state={langSave.state}
-                  message={langSave.state === "saving" ? t("general.appearance.switching") : langSave.message}
-                />
-              </div>
-            }
-          />
-        </div>
+              <InlineSaveStatus
+                state={langSave.state}
+                message={langSave.state === "saving" ? t("general.appearance.switching") : langSave.message}
+                className="mt-1 empty:mt-0"
+              />
+            </div>
+          }
+        />
         <p className="sr-only">{t("general.appearance.current", { theme: themeLabel })}</p>
-      </SectionCard>
+      </SettingsCard>
     </>
   );
 }

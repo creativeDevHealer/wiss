@@ -6,11 +6,11 @@ import { ArrowLeft } from "@/components/icons";
 import { useT } from "@/lib/i18n/client";
 
 /**
- * Seven steps, not the benchmark's nine (FR-ONB-002: every step after the
- * first has a back control; position is shown as n of total). The last step
- * is the first capture, not a trial offer — FR-ONB-012.
+ * Nine steps, as on the reference screens (FR-ONB-002: every step after the
+ * first has a back control; position is shown as n / total). The last step is
+ * the Pro trial, with Basic offered beside it at equal weight (FR-ONB-013).
  */
-export const TOTAL_STEPS = 7;
+export const TOTAL_STEPS = 9;
 
 export function ProgressRail({ step, total = TOTAL_STEPS }: { step: number; total?: number }) {
   const t = useT();
@@ -27,7 +27,7 @@ export function ProgressRail({ step, total = TOTAL_STEPS }: { step: number; tota
         <span
           key={i}
           className={`h-[3px] flex-1 rounded-full transition-colors ${
-            i < step ? "bg-[var(--color-brand-600)]" : "bg-[var(--line)]"
+            i < step ? "bg-[var(--color-brand-600)]" : "bg-[var(--sunken)]"
           }`}
         />
       ))}
@@ -41,22 +41,25 @@ export function OnboardingLayout({
   total = TOTAL_STEPS,
   onBack,
   art,
+  artDecorative = true,
   children,
 }: {
   step: number;
   total?: number;
   onBack?: () => void;
   art: ReactNode;
+  /** False when the panel carries information (the trial timeline), so it is not hidden from assistive tech. */
+  artDecorative?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
   return (
     <main id="main" className="flex min-h-dvh">
-      <div className="flex flex-1 items-center justify-center bg-[var(--surface)] px-6 py-12">
+      <div className="flex flex-1 items-center justify-center bg-[var(--page)] px-6 py-12">
         <div className="w-full max-w-[24.5rem]">
           <ProgressRail step={step} total={total} />
 
-          <div className="mt-4 flex items-center justify-between">
+          <div className="mt-7 flex items-center justify-between">
             {onBack ? (
               <button
                 type="button"
@@ -70,19 +73,20 @@ export function OnboardingLayout({
             ) : (
               <span />
             )}
-            <span className="text-[0.8125rem] font-medium text-[var(--muted)]">
-              {t("onboarding.progress", { n: step, total })}
+            {/* The rail above already announces "step n of total". */}
+            <span aria-hidden="true" dir="ltr" className="text-[0.8125rem] font-medium text-[var(--muted)]">
+              {t("onboarding.counter", { n: step, total })}
             </span>
           </div>
 
-          <div key={step} className="mt-7 animate-fade-up">
+          <div key={step} className="mt-6 animate-fade-up">
             {children}
           </div>
         </div>
       </div>
 
       <aside
-        aria-hidden="true"
+        aria-hidden={artDecorative ? true : undefined}
         className="bg-clouds relative hidden flex-1 items-center justify-center overflow-hidden lg:flex"
       >
         {art}
@@ -101,5 +105,45 @@ export function ArtImage({ src, priority }: { src: string; priority?: boolean })
       priority={priority}
       className="w-[86%] max-w-[46rem] object-contain drop-shadow-[0_24px_48px_rgba(15,23,42,0.16)]"
     />
+  );
+}
+
+/** The trial step's panel: what happens today, during the week, and on day 7. */
+export function HowItWorksCard({ price }: { price: string }) {
+  const t = useT();
+  const rows = [
+    { title: t("onboarding.trial.how.todayTitle"), body: t("onboarding.trial.how.todayBody") },
+    { title: t("onboarding.trial.how.tryTitle"), body: t("onboarding.trial.how.tryBody") },
+    { title: t("onboarding.trial.how.endTitle"), body: t("onboarding.trial.how.endBody", { price }) },
+  ];
+
+  return (
+    <section
+      aria-labelledby="ob-how-title"
+      className="w-[24rem] max-w-[86%] rounded-2xl bg-[var(--on-clouds-chip)] p-7 shadow-[0_18px_50px_-16px_rgba(15,23,42,0.28)] backdrop-blur"
+    >
+      <h2 id="ob-how-title" className="text-center text-[1.125rem] font-extrabold text-[var(--ink)]">
+        {t("onboarding.trial.how.title")}
+      </h2>
+      <div className="relative mt-6">
+        <span aria-hidden="true" className="absolute bottom-3 start-[0.6875rem] top-3 w-px bg-[var(--color-brand-200)]" />
+        <ol className="relative space-y-6">
+          {rows.map((r, i) => (
+            <li key={r.title} className="flex gap-3">
+              <span
+                aria-hidden="true"
+                className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-brand-600)] text-[0.75rem] font-bold text-white"
+              >
+                {i + 1}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[0.875rem] font-bold text-[var(--ink)]">{r.title}</div>
+                <p className="mt-1 text-[0.8125rem] leading-5 text-[var(--muted)]">{r.body}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
   );
 }
