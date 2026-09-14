@@ -1,0 +1,12 @@
+# Kept out of `vercel` CLI uploads. Configuration belongs in Vercel's
+# Environment Variables, never in the uploaded source.
+.env
+.env.*
+!.env.example
+# Local storage driver data, build output and test artefacts.
+.data/
+.next/
+test-results/
+playwright-report/
+blob-report/
+tsconfig.tsbuildinfo
