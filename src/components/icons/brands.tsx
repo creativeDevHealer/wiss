@@ -114,6 +114,20 @@ export function MeetMark({ size = 18 }: { size?: number }) {
   );
 }
 
+/** Microsoft Teams: the two people behind a violet tile with a white "T". */
+export function TeamsMark({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="18.4" cy="6.4" r="2.3" fill="#7B83EB" />
+      <path d="M15.6 9.8h5.2c.66 0 1.2.54 1.2 1.2v4.2a3.2 3.2 0 0 1-3.2 3.2h-.1a3.2 3.2 0 0 1-3.1-2.4V9.8Z" fill="#7B83EB" />
+      <circle cx="11.8" cy="5.2" r="3" fill="#5059C9" />
+      <path d="M7.4 9.2h8.4c.55 0 1 .45 1 1v6.1a4.9 4.9 0 0 1-9.4 1.9V9.2Z" fill="#5059C9" />
+      <rect x="2" y="7" width="11" height="11" rx="1.6" fill="#4B53BC" />
+      <path d="M10.6 9.8H4.4v1.4h2.4v5.2h1.4v-5.2h2.4V9.8Z" fill="#fff" />
+    </svg>
+  );
+}
+
 export function GmailMark({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">

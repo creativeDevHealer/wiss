@@ -1,14 +1,16 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { withUser, withService, withServiceTx, type Db } from "../db";
-import { route, publicRoute, readJson, field } from "../http";
+import { route, publicRoute, readJson, field, clientIp } from "../http";
 import { problem } from "../problem";
 import { audit } from "../audit";
 import { capabilities, env } from "../env";
 import { encryptSecret, decryptSecret, newToken } from "../crypto";
-import { enqueueNow, QUEUES } from "../jobs";
+import { enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { notify } from "../notify";
 import { cancelSession, CANCELLABLE, type SessionStatus } from "../sessions";
+import { meetingKey, parseMeetingUrl, type MeetingPlatform } from "../meetingLinks";
+import { defaultEnd, EVENT_TITLE_MAX, eventJoinIntent, planEventEdit, type EventEdit } from "../../calendar";
 
 /**
  * Integrations. §15, §16.2
@@ -397,12 +399,24 @@ export const DELETE_disconnect = route(async ({ principal, params }) => {
  * going (FR-CAP-003). The raw pieces come alongside for the widget: the skip,
  * a forced join, why the scanner held back, and the dispatched session's
  * status.
+ *
+ * Synced and manual meetings alike (0046), with whatever the user edited in
+ * Wiss already in place: `source` is the calendar a meeting came from, or
+ * "manual"; `editable` says the day panel may change its title, time and link
+ * (an all-day event has no time to change); `edited` that a synced meeting
+ * differs from the provider's. A meeting deleted in Wiss is hidden and never
+ * listed. `from` and `to` bound the start; the month view asks for one month.
  */
+const CALENDAR_RANGE_MAX_MS = 62 * 86_400_000;
+
 export const GET_calendarEvents = route(async ({ principal, url }) => {
   const from = url.searchParams.get("from") ?? new Date(Date.now() - 6 * 3600_000).toISOString();
   const to = url.searchParams.get("to") ?? new Date(Date.now() + 30 * 86_400_000).toISOString();
   if (Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) {
     throw problem.validation("from and to are ISO timestamps.");
+  }
+  if (Date.parse(to) - Date.parse(from) > CALENDAR_RANGE_MAX_MS) {
+    throw problem.validation("from and to may be at most 62 days apart.", { field: "to" });
   }
 
   return withUser(principal.userId, async (db) => {
@@ -412,12 +426,15 @@ export const GET_calendarEvents = route(async ({ principal, url }) => {
               (e.join_intent and e.join_cancelled_at is null) as join_intent,
               e.join_forced, e.join_cancelled_at, e.skip_reason, e.missed_at, e.dispatched_session_id,
               jsonb_array_length(coalesce(e.attendees, '[]'::jsonb)) as attendee_count,
-              i.kind as source,
+              case when e.origin = 'manual' then 'manual' else i.kind::text end as source,
+              not e.is_all_day as editable,
+              (e.title_overridden or e.time_overridden or e.link_overridden) as edited,
               s.status as session_status, s.failure_code as session_failure_code
          from app.calendar_events e
-         join app.integrations i on i.id = e.integration_id
+         left join app.integrations i on i.id = e.integration_id
          left join app.sessions s on s.id = e.dispatched_session_id
-        where e.user_id = $1 and e.starts_at between $2::timestamptz and $3::timestamptz
+        where e.user_id = $1 and e.hidden_at is null
+          and e.starts_at between $2::timestamptz and $3::timestamptz
         order by e.starts_at`,
       [principal.userId, from, to],
     );
@@ -482,6 +499,357 @@ export const POST_calendarJoin = route(async ({ principal, params }) =>
     }
     return { id: row.id, join_intent: true };
   }),
+);
+
+// ---------------------------------------------------------------------------
+// Meetings added, edited and deleted in Wiss. FR-CAP-001, FR-INT-002
+//
+// The rail's day panel adds a meeting by hand, edits one, or deletes one. None
+// of it reaches Google or Zoom: the integrations are read-only toward the
+// provider (FR-INT-002). A manual meeting is a calendar_events row of origin
+// 'manual' (0046) and joins the same dispatch scan as a synced one. An edit to
+// a synced meeting marks the fields it changed as overridden, and the sync keeps
+// them (mergeSyncedEvent). A deleted synced meeting is hidden with its bot
+// cancelled, so the next sync cannot bring it back. Every statement runs under
+// the caller's RLS, which admits their own events and nothing else
+// (calendar_events_own, 0007).
+// ---------------------------------------------------------------------------
+
+/** One budget for adding, editing and deleting meetings, per user. */
+const EVENT_EDIT_LIMIT = { limit: 60, windowSeconds: 600 };
+
+/** How far from today a meeting may be placed: a year either way. */
+const EVENT_HORIZON_MS = 366 * 86_400_000;
+
+function eventTime(body: Record<string, unknown>, name: string): string {
+  const raw = field.string(body, name, { max: 40 });
+  const at = Date.parse(raw);
+  if (!Number.isFinite(at) || Math.abs(at - Date.now()) > EVENT_HORIZON_MS) {
+    throw problem.validation(`${name} must be an ISO timestamp within a year of today.`, { field: name });
+  }
+  return new Date(at).toISOString();
+}
+
+interface EventLink {
+  url: string | null;
+  platform: MeetingPlatform | null;
+  key: string | null;
+}
+
+/**
+ * The meeting link, classified exactly as the join dialog and the sync
+ * classify it (meetingLinks.ts). Empty or null means no link; anything that is
+ * not a Zoom, Meet or Teams meeting is refused with the parser's code.
+ */
+function eventLink(body: Record<string, unknown>): EventLink {
+  const raw = field.optionalString(body, "conference_url", { max: 2000 });
+  if (!raw) return { url: null, platform: null, key: null };
+  const parsed = parseMeetingUrl(raw);
+  if (!parsed.ok) {
+    throw problem.validation("conference_url must be a Zoom, Google Meet or Microsoft Teams meeting link.", {
+      field: "conference_url",
+      code: parsed.code,
+    });
+  }
+  return { url: parsed.target.meetingUrl, platform: parsed.target.platform, key: meetingKey(parsed.target) };
+}
+
+/** The caller's auto-join preference, as the sync reads it (join_mode 'all'). */
+async function joinsAll(db: Db, userId: string): Promise<boolean> {
+  const prefs = await db.maybe<{ join_mode: string }>("select join_mode from app.user_preferences where user_id = $1", [
+    userId,
+  ]);
+  return (prefs?.join_mode ?? "all") === "all";
+}
+
+/** Recalls a bot sent for a meeting since moved, relinked or deleted — unless capture has begun. */
+async function recallBot(
+  sessionId: string | null,
+  status: SessionStatus | null,
+  reason: "user" | "reschedule",
+  actorUserId: string,
+): Promise<boolean> {
+  if (!sessionId || !status || !CANCELLABLE.includes(status)) return false;
+  return !!(await cancelSession(sessionId, { reason, actorUserId }));
+}
+
+/** POST /calendar/events {title, starts_at, ends_at?, conference_url?} — a meeting added by hand. */
+export const POST_calendarEvent = route(
+  async ({ principal, request }) => {
+    const body = await readJson(request);
+    const title = field.string(body, "title", { max: EVENT_TITLE_MAX });
+    const startsAt = eventTime(body, "starts_at");
+    const endsAt = body.ends_at === undefined || body.ends_at === null ? defaultEnd(startsAt) : eventTime(body, "ends_at");
+    if (Date.parse(endsAt) <= Date.parse(startsAt)) {
+      throw problem.validation("ends_at must be after starts_at.", { field: "ends_at" });
+    }
+    const link = eventLink(body);
+
+    const row = await withUser(principal.userId, async (db) => {
+      // The rule a synced meeting follows (§8.1): a joinable link and the
+      // auto-join preference. The scan then applies the plan's auto_join.
+      const intent = eventJoinIntent(
+        { platform: link.platform, isAllDay: false, selfResponse: "accepted" },
+        await joinsAll(db, principal.userId),
+      );
+      return db.one<{ id: string; starts_at: Date }>(
+        `insert into app.calendar_events
+           (user_id, workspace_id, origin, title, starts_at, ends_at, conference_url, platform,
+            is_all_day, self_response, join_intent, meeting_key, updated_at)
+         values ($1, $2, 'manual', $3, $4::timestamptz, $5::timestamptz, $6, $7, false, 'accepted', $8, $9, now())
+         returning id, starts_at`,
+        [principal.userId, principal.workspaceId, title, startsAt, endsAt, link.url, link.platform, intent, link.key],
+      );
+    });
+
+    await audit({
+      actorUserId: principal.userId,
+      workspaceId: principal.workspaceId,
+      action: "calendar.event_created",
+      targetType: "calendar_event",
+      targetId: row.id,
+      ip: clientIp(request),
+      metadata: { platform: link.platform },
+    });
+    return {
+      id: row.id,
+      source: "manual",
+      title,
+      starts_at: row.starts_at,
+      ends_at: endsAt,
+      conference_url: link.url,
+      platform: link.platform,
+      editable: true,
+    };
+  },
+  { status: 201, rateLimit: EVENT_EDIT_LIMIT },
+);
+
+/**
+ * PATCH /calendar/events/:id {title?, starts_at?, conference_url?}
+ *
+ * Changes a meeting in Wiss only. On a synced meeting each field the edit
+ * actually changes is marked overridden (0046), and the sync keeps it from then
+ * on. A new start keeps the meeting's length and — like a meeting the provider
+ * moved (§8.1) — clears earlier refusals, counts as known from now, and
+ * recalls a bot already sent for the old time or link unless capture has begun.
+ */
+export const PATCH_calendarEvent = route(
+  async ({ principal, params, request }) => {
+    const body = await readJson(request);
+    const edit: EventEdit = {};
+    if ("title" in body) edit.title = field.string(body, "title", { max: EVENT_TITLE_MAX });
+    if ("starts_at" in body) edit.startsAt = eventTime(body, "starts_at");
+    const link = "conference_url" in body ? eventLink(body) : null;
+
+    const out = await withUser(principal.userId, async (db) => {
+      const current = await db.maybe<{
+        id: string;
+        origin: "sync" | "manual";
+        title: string | null;
+        starts_at: Date;
+        ends_at: Date | null;
+        conference_url: string | null;
+        platform: string | null;
+        meeting_key: string | null;
+        is_all_day: boolean;
+        self_response: string | null;
+      }>(
+        `select id, origin, title, starts_at, ends_at, conference_url, platform::text as platform, meeting_key,
+                is_all_day, self_response
+           from app.calendar_events
+          where id = $1 and user_id = $2 and hidden_at is null
+          for update`,
+        [params.id, principal.userId],
+      );
+      if (!current) throw problem.notFound("calendar event");
+      if (current.is_all_day) throw problem.conflict("An all-day event has no time to edit.", { field: "starts_at" });
+
+      // The same meeting pasted again, spelled differently, is not a change.
+      if (link && !(link.key && link.key === current.meeting_key)) edit.conferenceUrl = link.url;
+      const plan = planEventEdit(
+        {
+          title: current.title,
+          startsAt: new Date(current.starts_at).toISOString(),
+          endsAt: current.ends_at ? new Date(current.ends_at).toISOString() : null,
+          conferenceUrl: current.conference_url,
+        },
+        edit,
+      );
+      const platform = plan.changed.link ? (link?.platform ?? null) : current.platform;
+      const key = plan.changed.link ? (link?.key ?? null) : current.meeting_key;
+      const synced = current.origin === "sync";
+      const intent = eventJoinIntent(
+        { platform, isAllDay: false, selfResponse: current.self_response },
+        await joinsAll(db, principal.userId),
+      );
+
+      const row = await db.one<{
+        id: string;
+        title: string | null;
+        starts_at: Date;
+        ends_at: Date | null;
+        conference_url: string | null;
+        platform: string | null;
+        dispatched_session_id: string | null;
+      }>(
+        `update app.calendar_events
+            set title = $3, starts_at = $4::timestamptz, ends_at = $5::timestamptz,
+                conference_url = $6, platform = $7, meeting_key = $8,
+                join_intent = $9 or join_forced,
+                title_overridden = title_overridden or $10,
+                time_overridden = time_overridden or $11,
+                link_overridden = link_overridden or $12,
+                skip_reason = case when $13 then null else skip_reason end,
+                missed_at = case when $13 then null else missed_at end,
+                start_known_at = case when $13 then now() else start_known_at end,
+                updated_at = now()
+          where id = $1 and user_id = $2
+          returning id, title, starts_at, ends_at, conference_url, platform::text as platform, dispatched_session_id`,
+        [
+          current.id,
+          principal.userId,
+          plan.title,
+          plan.startsAt,
+          plan.endsAt,
+          plan.conferenceUrl,
+          platform,
+          key,
+          intent,
+          synced && plan.changed.title,
+          synced && plan.changed.time,
+          synced && plan.changed.link,
+          plan.changed.time,
+        ],
+      );
+      const session =
+        row.dispatched_session_id && (plan.changed.time || plan.changed.link)
+          ? await db.maybe<{ status: SessionStatus }>("select status from app.sessions where id = $1", [
+              row.dispatched_session_id,
+            ])
+          : null;
+      return { row, changed: plan.changed, synced, sessionStatus: session?.status ?? null };
+    });
+
+    if (await recallBot(out.row.dispatched_session_id, out.sessionStatus, "reschedule", principal.userId)) {
+      // Freed, so the scan dispatches the meeting afresh at its new time or link.
+      await withUser(principal.userId, (db) =>
+        db.query(
+          `update app.calendar_events set dispatched_session_id = null
+            where id = $1 and user_id = $2 and dispatched_session_id = $3`,
+          [out.row.id, principal.userId, out.row.dispatched_session_id],
+        ),
+      );
+    }
+
+    const fields = (Object.keys(out.changed) as (keyof typeof out.changed)[]).filter((k) => out.changed[k]);
+    if (fields.length) {
+      await audit({
+        actorUserId: principal.userId,
+        workspaceId: principal.workspaceId,
+        action: "calendar.event_changed",
+        targetType: "calendar_event",
+        targetId: out.row.id,
+        ip: clientIp(request),
+        metadata: { fields, origin: out.synced ? "sync" : "manual" },
+      });
+    }
+    return {
+      id: out.row.id,
+      title: out.row.title,
+      starts_at: out.row.starts_at,
+      ends_at: out.row.ends_at,
+      conference_url: out.row.conference_url,
+      platform: out.row.platform,
+    };
+  },
+  { rateLimit: EVENT_EDIT_LIMIT },
+);
+
+/**
+ * DELETE /calendar/events/:id
+ *
+ * A manual meeting is deleted. A synced one is hidden instead — the provider
+ * still lists it, and the next sync would insert it again — with its join
+ * cancelled. Either way a bot already sent is recalled unless it is recording.
+ */
+export const DELETE_calendarEvent = route(
+  async ({ principal, params, request }) => {
+    const out = await withUser(principal.userId, async (db) => {
+      const current = await db.maybe<{ id: string; origin: "sync" | "manual"; dispatched_session_id: string | null }>(
+        `select id, origin, dispatched_session_id from app.calendar_events
+          where id = $1 and user_id = $2 and hidden_at is null
+          for update`,
+        [params.id, principal.userId],
+      );
+      if (!current) throw problem.notFound("calendar event");
+      const session = current.dispatched_session_id
+        ? await db.maybe<{ status: SessionStatus }>("select status from app.sessions where id = $1", [
+            current.dispatched_session_id,
+          ])
+        : null;
+      if (current.origin === "manual") {
+        await db.query("delete from app.calendar_events where id = $1 and user_id = $2", [current.id, principal.userId]);
+      } else {
+        await db.query(
+          `update app.calendar_events
+              set hidden_at = now(), join_intent = false, join_forced = false,
+                  join_cancelled_at = coalesce(join_cancelled_at, now()), updated_at = now()
+            where id = $1 and user_id = $2`,
+          [current.id, principal.userId],
+        );
+      }
+      return { ...current, sessionStatus: session?.status ?? null };
+    });
+
+    await recallBot(out.dispatched_session_id, out.sessionStatus, "user", principal.userId);
+    await audit({
+      actorUserId: principal.userId,
+      workspaceId: principal.workspaceId,
+      action: "calendar.event_removed",
+      targetType: "calendar_event",
+      targetId: out.id,
+      ip: clientIp(request),
+      metadata: { origin: out.origin },
+    });
+    return { ok: true, outcome: out.origin === "manual" ? "deleted" : "hidden" };
+  },
+  { rateLimit: EVENT_EDIT_LIMIT },
+);
+
+/**
+ * POST /calendar/sync — "sync now" for the caller's own connected calendars.
+ *
+ * Enqueues the ordinary maintenance.calendar_sync job (workers/calendar.ts),
+ * one per connected Google Calendar or Zoom, scoped to the caller. The key is
+ * fixed per user and calendar, and a job leaves the queue only once it has run,
+ * so pressing again while one is waiting adds nothing. `requested_at` is the
+ * server's clock: the rail waits for last_sync_at (GET /integrations) to pass it.
+ */
+export const POST_calendarSync = route(
+  async ({ principal }) => {
+    const rows = await withUser(principal.userId, (db) =>
+      db.query<{ kind: "google_calendar" | "zoom" }>(
+        `select kind::text as kind from app.integrations
+          where user_id = $1 and status = 'active' and kind in ('google_calendar','zoom')`,
+        [principal.userId],
+      ),
+    );
+    if (rows.rows.length === 0) throw problem.conflict("No calendar is connected.", { code: "not_connected" });
+
+    const requestedAt = new Date().toISOString();
+    let queued = 0;
+    for (const { kind } of rows.rows) {
+      const added = await enqueueNow(
+        QUEUES.calendarSync,
+        { user_id: principal.userId, kind },
+        { key: idempotencyKey(QUEUES.calendarSync, ["now", principal.userId, kind]) },
+      );
+      if (added) queued++;
+    }
+    return { kinds: rows.rows.map((r) => r.kind), queued, requested_at: requestedAt };
+  },
+  { rateLimit: { limit: 10, windowSeconds: 300 } },
 );
 
 // ---------------------------------------------------------------------------

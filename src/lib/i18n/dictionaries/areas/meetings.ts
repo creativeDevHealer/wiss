@@ -215,6 +215,13 @@ export const meetingsHe = {
   row: {
     select: "בחירת {title}",
     participants: " משתתפים",
+    menu: "פעולות לפגישה {title}",
+    shareTeam: "שתף עם הצוות",
+    delete: "מחק פגישה",
+    confirm: "למחוק?",
+    confirmDelete: "מחק",
+    deleting: "מוחק…",
+    deleteFailed: "המחיקה נכשלה. נסו שוב.",
   },
 
   // MediaPlayer
@@ -933,6 +940,13 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
   row: {
     select: "Select {title}",
     participants: " participants",
+    menu: "Actions for {title}",
+    shareTeam: "Share with the team",
+    delete: "Delete meeting",
+    confirm: "Delete?",
+    confirmDelete: "Delete",
+    deleting: "Deleting…",
+    deleteFailed: "Couldn't delete the meeting. Try again.",
   },
 
   player: {

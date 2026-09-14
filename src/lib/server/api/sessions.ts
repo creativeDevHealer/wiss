@@ -233,8 +233,11 @@ export const GET_list = route(async ({ principal, url }) => {
     if (cursor) add((n) => `id < $${n}`, cursor);
 
     values.push(page.limit + 1);
-    const rows = await db.query<{ id: string }>(
+    const rows = await db.query<{ id: string; workspace_id: string; writable: boolean }>(
       `select ${SESSION_COLUMNS},
+              -- A1 or A2, as writable_session_ids() (0009) states it.
+              (owner_user_id = app.current_user_id()
+                 or workspace_id in (select app.admin_workspaces())) as writable,
               (select count(*)::int from app.action_items a
                 where a.session_id = sessions.id and a.status = 'open' and a.deleted_at is null) as open_actions,
               (select overview from app.summaries s
@@ -256,7 +259,16 @@ export const GET_list = route(async ({ principal, url }) => {
         limit $${values.length}`,
       values,
     );
-    return paginate(rows.rows, page.limit);
+    // What a row's menu may offer, by the rules the actions themselves enforce:
+    // delete is DELETE /sessions/:id (A1 or A2, never a viewer); share is that
+    // and POST /sessions/:id/share's "the workspace the caller is acting in".
+    const writer = principal.role !== "viewer";
+    const shaped = rows.rows.map(({ writable, ...row }) => ({
+      ...row,
+      can_manage: writer && writable,
+      can_share: writer && writable && row.workspace_id === principal.workspaceId,
+    }));
+    return paginate(shaped, page.limit);
   });
 });
 

@@ -96,6 +96,7 @@ export function Modal({
   children,
   footer,
   width = "md",
+  icon,
 }: {
   open: boolean;
   onClose: () => void;
@@ -104,6 +105,8 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   width?: "sm" | "md" | "lg";
+  /** A glyph on a brand tile beside the title, at its inline start. */
+  icon?: ReactNode;
 }) {
   const t = useT();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -130,11 +133,18 @@ export function Modal({
         className={`w-full ${widths[width]} overflow-hidden rounded-2xl bg-[var(--surface)] shadow-[var(--shadow-pop)] outline-none animate-pop-in`}
       >
         <div className="bg-clouds relative flex items-start justify-between gap-4 px-6 py-4">
-          <div className="min-w-0">
-            <h2 className="text-[1.0625rem] font-extrabold text-[var(--ink)]">{title}</h2>
-            {subtitle ? (
-              <p className="mt-0.5 text-[0.8125rem] text-[var(--ink-2)]">{subtitle}</p>
+          <div className="flex min-w-0 items-center gap-3">
+            {icon ? (
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
+                {icon}
+              </span>
             ) : null}
+            <div className="min-w-0">
+              <h2 className="text-[1.0625rem] font-extrabold text-[var(--ink)]">{title}</h2>
+              {subtitle ? (
+                <p className="mt-0.5 text-[0.8125rem] text-[var(--ink-2)]">{subtitle}</p>
+              ) : null}
+            </div>
           </div>
           {/* The reference draws the ✕ on a small grey disc, level with the
               middle of the header band whether the title has one line or

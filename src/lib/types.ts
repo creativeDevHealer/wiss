@@ -101,6 +101,13 @@ export interface MeetingSession {
   favorite?: boolean;
   /** FR-MTG-005: timestamped comments on the meeting. */
   commentCount?: number;
+  /**
+   * The row menu's actions, decided by the server: delete for the owner or a
+   * workspace admin (never a viewer), share for them too when the meeting is
+   * in the workspace they are acting in.
+   */
+  canManage?: boolean;
+  canShare?: boolean;
 }
 
 export interface CalendarEvent {

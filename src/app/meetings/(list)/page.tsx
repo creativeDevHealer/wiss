@@ -145,6 +145,8 @@ interface WireRow {
   comment_count: number | null;
   participant_count: number | null;
   participant_names: string[] | null;
+  can_manage?: boolean;
+  can_share?: boolean;
 }
 
 function toRow(r: WireRow): ArchiveRow {
@@ -163,6 +165,8 @@ function toRow(r: WireRow): ArchiveRow {
     tags: r.tags ?? [],
     favorite: !!r.is_favorite,
     commentCount: r.comment_count ?? 0,
+    canManage: !!r.can_manage,
+    canShare: !!r.can_share,
     participants: [],
     utterances: [],
     summary: null,
@@ -733,6 +737,15 @@ export default function MeetingsPage() {
                       })
                     }
                     onFavorite={(favorite) => setRows((r) => r.map((x) => (x.id === s.id ? { ...x, favorite } : x)))}
+                    onDeleted={() => {
+                      setRows((r) => r.filter((x) => x.id !== s.id));
+                      setSelected((prev) => {
+                        if (!prev.has(s.id)) return prev;
+                        const next = new Set(prev);
+                        next.delete(s.id);
+                        return next;
+                      });
+                    }}
                   />
                 )}
               />

@@ -4,6 +4,7 @@ import { useMemo, useRef } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Close } from "@/components/icons";
 import { useDialogBehaviour } from "@/components/ui/Modal";
 import { monthName, weekdayHeaders } from "@/components/capture/intlFormat";
+import { dayKey, dayKeyOf } from "@/lib/calendar";
 import { useT } from "@/lib/i18n/client";
 
 /**
@@ -44,21 +45,21 @@ export function MonthDialog({
     ];
     while (list.length % 7 !== 0) list.push(null);
 
-    const inMonth = eventDates
-      .map((iso) => new Date(iso))
-      .filter((d) => d.getMonth() === month && d.getFullYear() === year);
+    // Jerusalem days, as the rail draws them (lib/calendar.ts).
+    const prefix = dayKeyOf(year, month, 1).slice(0, 8);
+    const inMonth = eventDates.map((iso) => dayKey(iso)).filter((key) => key.startsWith(prefix));
 
     return {
       cells: list,
-      marked: new Set(inMonth.map((d) => d.getDate())),
+      marked: new Set(inMonth.map((key) => Number(key.slice(8)))),
       monthCount: inMonth.length,
     };
   }, [year, month, eventDates]);
 
   if (!open) return null;
 
-  const isToday = (d: number) =>
-    d === today.getDate() && month === today.getMonth() && year === today.getFullYear();
+  const todayKey = dayKey(today);
+  const isToday = (d: number) => dayKeyOf(year, month, d) === todayKey;
 
   return (
     <div

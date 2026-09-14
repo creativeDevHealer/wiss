@@ -5,6 +5,7 @@ import { cancelSession, estimateSeconds } from "../sessions";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
 import { firstMeetingLink, meetingKey, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
+import { eventJoinIntent, mergeSyncedEvent, SYNC_WINDOW, syncWindowStart, type StoredEvent } from "../../calendar";
 import { capabilities, env } from "../env";
 import { notify } from "../notify";
 import { audit } from "../audit";
@@ -21,6 +22,17 @@ import type { Handler, HandlerMap } from "./types";
  * join_intent, so a decline after the first sync still got a bot). The user's
  * own choices — a skip, a forced join — live in their own columns and survive.
  *
+ * So do the user's edits (0046). A title, time or link changed in Wiss is never
+ * written to the provider (FR-INT-002), so the provider keeps listing the old
+ * value; mergeSyncedEvent (lib/calendar.ts) keeps the edit instead. A meeting
+ * deleted in Wiss is hidden, not deleted, so the next sync cannot bring it back.
+ *
+ * The listing reaches back to the start of the previous month, so the month
+ * view shows meetings that already happened (SYNC_WINDOW). Those are shown and
+ * never dispatched: the scan takes only events whose start Wiss knew in time
+ * (start_known_at, 0046), so a backfill can neither send a bot late nor record
+ * a "missed" dispatch for a meeting nobody could have joined.
+ *
  * Attendee names are neither requested nor stored (owner decision: the
  * integration reads upcoming meetings and join links only). Speaker names come
  * from the meeting itself — the bot provider and the recogniser.
@@ -34,6 +46,8 @@ interface IntegrationRow {
   workspace_id: string;
   kind: SyncKind;
   sync_cursor: string | null;
+  /** The window the stored cursor was issued for (0046). */
+  sync_window: string | null;
 }
 
 /** One invitee, without a name: see the header. */
@@ -58,7 +72,6 @@ export interface NormalisedEvent {
   organizerEmail: string | null;
 }
 
-const WINDOW_BACK_MS = 86_400_000;
 const WINDOW_AHEAD_MS = 30 * 86_400_000;
 const RESCHEDULE_THRESHOLD_MS = 5 * 60_000;
 
@@ -144,7 +157,10 @@ export function normaliseZoomMeeting(m: Record<string, unknown>): NormalisedEven
 
 /** §8.1 join_intent ← auto-join on ∧ a joinable platform ∧ not all-day ∧ not declined. FR-CAP-005 */
 export function computeJoinIntent(event: NormalisedEvent, joinMode: string): boolean {
-  return joinMode === "all" && !!event.target && !event.isAllDay && event.selfResponse !== "declined";
+  return eventJoinIntent(
+    { platform: event.target?.platform ?? null, isAllDay: event.isAllDay, selfResponse: event.selfResponse },
+    joinMode === "all",
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -156,24 +172,79 @@ interface PendingCancel {
   reason: "reschedule" | "declined" | "removed";
 }
 
+/**
+ * The stored rows a listing touches, with what the user edited in each —
+ * locked for the transaction, so an edit committed between this read and the
+ * upsert cannot be overwritten by the provider's value it replaced.
+ */
+async function loadStored(db: Db, integration: IntegrationRow, externalIds: string[]): Promise<Map<string, StoredEvent>> {
+  const stored = new Map<string, StoredEvent>();
+  if (externalIds.length === 0) return stored;
+  const rows = await db.query<{
+    external_event_id: string;
+    title: string | null;
+    starts_at: Date;
+    ends_at: Date | null;
+    conference_url: string | null;
+    platform: string | null;
+    meeting_key: string | null;
+    title_overridden: boolean;
+    time_overridden: boolean;
+    link_overridden: boolean;
+    hidden: boolean;
+  }>(
+    `select external_event_id, title, starts_at, ends_at, conference_url, platform::text as platform, meeting_key,
+            title_overridden, time_overridden, link_overridden, hidden_at is not null as hidden
+       from app.calendar_events
+      where integration_id = $1 and user_id = $2 and external_event_id = any($3::text[])
+      for update`,
+    [integration.id, integration.user_id, externalIds],
+  );
+  for (const r of rows.rows) {
+    stored.set(r.external_event_id, {
+      title: r.title,
+      startsAt: new Date(r.starts_at).toISOString(),
+      endsAt: r.ends_at ? new Date(r.ends_at).toISOString() : null,
+      conferenceUrl: r.conference_url,
+      platform: r.platform,
+      meetingKey: r.meeting_key,
+      titleOverridden: r.title_overridden,
+      timeOverridden: r.time_overridden,
+      linkOverridden: r.link_overridden,
+      hidden: r.hidden,
+    });
+  }
+  return stored;
+}
+
 async function upsertEvent(
   db: Db,
   integration: IntegrationRow,
   event: NormalisedEvent,
-  joinMode: string,
+  stored: StoredEvent | null,
+  joinAll: boolean,
 ): Promise<PendingCancel | null> {
-  const intent = computeJoinIntent(event, joinMode);
+  const merged = mergeSyncedEvent(
+    stored,
+    {
+      title: event.title,
+      startsAt: event.startsAt,
+      endsAt: event.endsAt,
+      conferenceUrl: event.conferenceUrl,
+      platform: event.target?.platform ?? (event.conferenceUrl ? "other" : null),
+      meetingKey: event.target ? meetingKey(event.target) : null,
+      isAllDay: event.isAllDay,
+      selfResponse: event.selfResponse,
+    },
+    joinAll,
+  );
   const row = await db.maybe<{
     id: string;
-    prev_starts_at: Date | null;
     dispatched_session_id: string | null;
     join_intent: boolean;
     join_cancelled_at: Date | null;
   }>(
-    `with prev as (
-       select starts_at from app.calendar_events
-        where integration_id = $3 and external_event_id = $4 and user_id = $1)
-     insert into app.calendar_events
+    `insert into app.calendar_events
        (user_id, workspace_id, integration_id, external_event_id, title, starts_at, ends_at,
         conference_url, platform, is_all_day, self_response, join_intent, attendees,
         organizer_email, meeting_key, updated_at)
@@ -185,30 +256,32 @@ async function upsertEvent(
            join_intent = excluded.join_intent or app.calendar_events.join_forced,
            attendees = excluded.attendees, organizer_email = excluded.organizer_email,
            meeting_key = excluded.meeting_key,
-           -- A moved meeting is a fresh chance: earlier refusals do not carry over.
+           -- A moved meeting is a fresh chance: earlier refusals do not carry
+           -- over, and its new start is known from now (0046).
            skip_reason = case when app.calendar_events.starts_at <> excluded.starts_at
                               then null else app.calendar_events.skip_reason end,
            missed_at = case when app.calendar_events.starts_at <> excluded.starts_at
                             then null else app.calendar_events.missed_at end,
+           start_known_at = case when app.calendar_events.starts_at <> excluded.starts_at
+                                 then now() else app.calendar_events.start_known_at end,
            updated_at = now()
-     returning id, (select starts_at from prev) as prev_starts_at, dispatched_session_id,
-               join_intent, join_cancelled_at`,
+     returning id, dispatched_session_id, join_intent, join_cancelled_at`,
     [
       integration.user_id,
       integration.workspace_id,
       integration.id,
       event.externalId,
-      event.title,
-      event.startsAt,
-      event.endsAt,
-      event.conferenceUrl,
-      event.target?.platform ?? (event.conferenceUrl ? "other" : null),
+      merged.title,
+      merged.startsAt,
+      merged.endsAt,
+      merged.conferenceUrl,
+      merged.platform,
       event.isAllDay,
       event.selfResponse,
-      intent,
+      merged.joinIntent,
       JSON.stringify(event.attendees),
       event.organizerEmail,
-      event.target ? meetingKey(event.target) : null,
+      merged.meetingKey,
     ],
   );
   if (!row?.dispatched_session_id) return null;
@@ -217,7 +290,7 @@ async function upsertEvent(
   // cancelled and the event re-dispatched at the new one — unless capture has
   // begun, in which case the move is ignored and the capture stands.
   const moved =
-    row.prev_starts_at && Math.abs(new Date(row.prev_starts_at).getTime() - Date.parse(event.startsAt)) > RESCHEDULE_THRESHOLD_MS;
+    stored && Math.abs(Date.parse(stored.startsAt) - Date.parse(merged.startsAt)) > RESCHEDULE_THRESHOLD_MS;
   if (moved) return { sessionId: row.dispatched_session_id, eventId: row.id, reason: "reschedule" };
   // Declined (or made all-day, or the link removed) after the bot was sent.
   if (!row.join_intent || row.join_cancelled_at) {
@@ -278,7 +351,10 @@ async function listGoogle(
   integration: IntegrationRow,
   token: string,
 ): Promise<{ items: Record<string, unknown>[]; nextSyncToken: string | null; full: boolean }> {
-  let cursor = integration.sync_cursor;
+  // A token issued for another window keeps listing that window's changes and
+  // never the past this one adds, so it is set aside: the window is listed in
+  // full once, and the token that listing returns belongs to it.
+  let cursor = integration.sync_window === SYNC_WINDOW ? integration.sync_cursor : null;
   let restarted = false;
   const items: Record<string, unknown>[] = [];
   let pageToken: string | undefined;
@@ -295,7 +371,7 @@ async function listGoogle(
     if (cursor) {
       params.set("syncToken", cursor);
     } else {
-      params.set("timeMin", new Date(Date.now() - WINDOW_BACK_MS).toISOString());
+      params.set("timeMin", syncWindowStart());
       params.set("timeMax", new Date(Date.now() + WINDOW_AHEAD_MS).toISOString());
     }
     if (pageToken) params.set("pageToken", pageToken);
@@ -305,7 +381,7 @@ async function listGoogle(
       signal: AbortSignal.timeout(30_000),
     });
     if (res.status === 410 && cursor && !restarted) {
-      // The sync token expired: a full resync of the forward window only. §8.1
+      // The sync token expired: a full resync of the window. §8.1
       cursor = null;
       restarted = true;
       items.length = 0;
@@ -345,7 +421,8 @@ async function listZoom(token: string): Promise<Record<string, unknown>[]> {
 }
 
 // ---------------------------------------------------------------------------
-// maintenance.calendar_sync — every 5 min per active integration. §8.1
+// maintenance.calendar_sync — every 5 min per active integration, and on
+// demand from the rail (POST /calendar/sync). §8.1
 // ---------------------------------------------------------------------------
 async function syncOne(integration: IntegrationRow): Promise<{ events: number; cancelled: number }> {
   const token = await getAccessToken(integration.id);
@@ -355,7 +432,7 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
   const prefs = await withService((db) =>
     db.maybe<{ join_mode: string }>("select join_mode from app.user_preferences where user_id = $1", [integration.user_id]),
   );
-  const joinMode = prefs?.join_mode ?? "all";
+  const joinAll = (prefs?.join_mode ?? "all") === "all";
 
   let events: NormalisedEvent[];
   let nextCursor: string | null = null;
@@ -371,9 +448,20 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
   }
 
   const horizon = Date.now() + WINDOW_AHEAD_MS;
+  const windowStart = Date.parse(syncWindowStart());
+  // An incremental listing reports changes anywhere in the calendar; only the
+  // window is kept.
+  const inWindow = new Set(
+    events.filter((e) => {
+      if (e.cancelled) return false;
+      const at = Date.parse(e.startsAt);
+      return Number.isFinite(at) && at <= horizon && at >= windowStart;
+    }),
+  );
   const pending: PendingCancel[] = [];
   // Tenant predicate: user, workspace and integration ids from the integration row, on every statement.
   await withServiceTx(async (db) => {
+    const stored = await loadStored(db, integration, [...inWindow].map((e) => e.externalId));
     const seen: string[] = [];
     for (const event of events) {
       if (event.cancelled) {
@@ -381,10 +469,9 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
         if (c) pending.push(c);
         continue;
       }
-      const at = Date.parse(event.startsAt);
-      if (!Number.isFinite(at) || at > horizon || at < Date.now() - WINDOW_BACK_MS) continue;
+      if (!inWindow.has(event)) continue;
       seen.push(event.externalId);
-      const c = await upsertEvent(db, integration, event, joinMode);
+      const c = await upsertEvent(db, integration, event, stored.get(event.externalId) ?? null, joinAll);
       if (c) pending.push(c);
     }
 
@@ -403,12 +490,15 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
       }
     }
 
-    // The provider's new token is stored in the same transaction as the changes it covers. §8.1
+    // The provider's new token is stored in the same transaction as the changes
+    // it covers (§8.1), with the window it belongs to. After a full Google
+    // listing it replaces the old one outright: that one was for another window.
     await db.query(
       `update app.integrations
-          set sync_cursor = coalesce($3, sync_cursor), last_sync_at = now(), last_error = null
+          set sync_cursor = case when $4::boolean then $3 else coalesce($3, sync_cursor) end,
+              sync_window = $5, last_sync_at = now(), last_error = null
         where id = $1 and user_id = $2`,
-      [integration.id, integration.user_id, nextCursor],
+      [integration.id, integration.user_id, nextCursor, fullListing && integration.kind === "google_calendar", SYNC_WINDOW],
     );
   });
 
@@ -424,7 +514,7 @@ const syncCalendars: Handler = async (payload) => {
   const integrations = await withService((db) =>
     // tenancy: exempt — calendar sync sweep over active integrations; each row carries its own user and workspace.
     db.query<IntegrationRow>(
-      `select id, user_id, workspace_id, kind::text as kind, sync_cursor from app.integrations
+      `select id, user_id, workspace_id, kind::text as kind, sync_cursor, sync_window from app.integrations
         where kind in ('google_calendar','zoom') and status = 'active'
           and ($1::char(26) is null or user_id = $1)
           and ($2::text is null or kind::text = $2)
@@ -487,6 +577,11 @@ const ELIGIBLE = `
  where e.join_intent
    and e.join_cancelled_at is null
    and e.dispatched_session_id is null
+   and e.hidden_at is null
+   -- Only a meeting Wiss knew about in time (0046). One first seen after it
+   -- began — the past the sync now imports, or a meeting entered for earlier
+   -- today — is never dispatched late and never recorded as missed.
+   and e.start_known_at <= e.starts_at + interval '5 minutes'
    -- A meeting set aside as "not in the plan" is eligible again once the plan
    -- includes auto-join (an upgrade, or a plan change such as 0045); until then
    -- it stays out, so the scan doesn't mark it again on every tick.

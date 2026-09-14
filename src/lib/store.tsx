@@ -273,6 +273,8 @@ interface SessionRow {
   tags?: string[];
   is_favorite?: boolean;
   comment_count?: number;
+  can_manage?: boolean;
+  can_share?: boolean;
 }
 
 function mapSession(row: SessionRow): AppState["sessions"][number] {
@@ -291,6 +293,8 @@ function mapSession(row: SessionRow): AppState["sessions"][number] {
     tags: row.tags ?? [],
     favorite: !!row.is_favorite,
     commentCount: row.comment_count ?? 0,
+    canManage: !!row.can_manage,
+    canShare: !!row.can_share,
     // The list endpoint deliberately does not ship transcripts or summaries;
     // the workspace fetches them per session. §16.2
     participants: [],

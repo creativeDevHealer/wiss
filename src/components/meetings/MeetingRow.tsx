@@ -2,6 +2,8 @@
 
 import { Spinner } from "@/components/ui/Spinner";
 import Link from "next/link";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   CircleCheck,
   CircleX,
@@ -9,11 +11,14 @@ import {
   CloudUpload,
   MessageSquare,
   Mic,
+  More,
+  Trash2,
   Users,
   Video,
 } from "@/components/icons";
 import { Pill } from "@/components/ui/primitives";
 import { FavoriteButton } from "@/components/meetings/Organise";
+import { ShareDialog } from "@/components/meetings/MeetingActions";
 import {
   failureMessage,
   formatDateTime,
@@ -22,6 +27,7 @@ import {
   statusLabel,
 } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
+import { api, useStore } from "@/lib/store";
 import type { MeetingSession } from "@/lib/types";
 
 const sourceIcon = {
@@ -94,9 +100,9 @@ export function StatusBadge({ session }: { session: { status: string; failureCod
 }
 
 /**
- * One archive row. The selection box and the favourite heart sit outside the
- * link: a control nested inside an anchor is invalid HTML, and a press on it
- * would also navigate.
+ * One archive row. The selection box, the favourite heart and the "⋯" menu
+ * sit outside the link: a control nested inside an anchor is invalid HTML, and
+ * a press on it would also navigate.
  */
 export function MeetingRow({
   session,
@@ -104,6 +110,7 @@ export function MeetingRow({
   selected = false,
   onSelect,
   onFavorite,
+  onDeleted,
   participantCount,
   participantNames,
   fixedHeight = false,
@@ -115,6 +122,8 @@ export function MeetingRow({
   onSelect?: (next: boolean) => void;
   /** FR-MTG-006. Without it the row shows no heart (the dashboard's compact list). */
   onFavorite?: (next: boolean) => void;
+  /** After the row's menu deleted the meeting, for a list that keeps its own rows. */
+  onDeleted?: () => void;
   /** FR-MTG-020: from the list endpoint, which does not ship the participants themselves. */
   participantCount?: number;
   participantNames?: string[];
@@ -125,12 +134,13 @@ export function MeetingRow({
   const Icon = sourceIcon[session.source] ?? Mic;
   const tags = session.tags ?? [];
   const people = participantCount ?? session.participants.length;
+  const menu = !!(session.canManage || session.canShare);
 
   return (
     <li
       className={`flex items-center transition hover:bg-[var(--sunken)] ${
         selected ? "bg-[var(--tint-brand)]" : ""
-      } ${onFavorite ? "pe-3" : ""} ${fixedHeight ? "h-[76px] overflow-hidden" : ""}`}
+      } ${onFavorite || menu ? "pe-3" : ""} ${fixedHeight ? "h-[76px] overflow-hidden" : ""}`}
     >
       {selectable ? (
         <span className="grid shrink-0 place-items-center ps-4">
@@ -214,6 +224,237 @@ export function MeetingRow({
       {onFavorite ? (
         <FavoriteButton sessionId={session.id} favorite={!!session.favorite} onChange={onFavorite} size={15} />
       ) : null}
+      {menu ? <RowMenu session={session} onDeleted={onDeleted} /> : null}
     </li>
+  );
+}
+
+/**
+ * The row's "⋯" menu: share with the team, and delete — each only where the
+ * server says the caller may (canShare, canManage). Delete is confirmed in
+ * place and is the meeting page's own soft delete (DELETE /sessions/:id, the
+ * content purged 24 hours later).
+ *
+ * "Share with the team" opens the share dialog. The product has no "visible
+ * to the whole workspace" setting to switch on: a colleague reads a meeting
+ * through an explicit share or a shared folder (§5.1 A3, A4).
+ *
+ * The menu is portalled with fixed positioning because the archive's rows are
+ * a fixed height with their overflow clipped (NFR-021); an in-row popover
+ * would be cut off. It closes on scroll rather than drifting from its row.
+ */
+function RowMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: () => void }) {
+  const t = useT();
+  const { refreshSessions } = useStore();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [pos, setPos] = useState<{ top: number; end: number } | null>(null);
+  const title = session.title || t("mtg.common.untitled");
+
+  const close = useCallback((restoreFocus: boolean) => {
+    setOpen(false);
+    setConfirming(false);
+    setError(null);
+    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
+  }, []);
+
+  function openMenu() {
+    const r = trigger.current?.getBoundingClientRect();
+    if (!r) return;
+    // The menu's end edge meets the button's end edge, in either direction.
+    const end = t.dir === "rtl" ? r.left : document.documentElement.clientWidth - r.right;
+    setPos({ top: r.bottom + 4, end });
+    setOpen(true);
+  }
+
+  // Opens upward when there is no room below the row.
+  useLayoutEffect(() => {
+    if (!open || !panel.current || !trigger.current) return;
+    const height = panel.current.offsetHeight;
+    const r = trigger.current.getBoundingClientRect();
+    if (r.bottom + 4 + height > window.innerHeight - 8 && r.top - 4 - height > 8) {
+      setPos((p) => (p ? { ...p, top: r.top - 4 - height } : p));
+    }
+  }, [open, confirming]);
+
+  // Focus moves into the menu: its first item, or "cancel" when confirming.
+  useEffect(() => {
+    if (!open) return;
+    panel.current
+      ?.querySelector<HTMLElement>(confirming ? "[data-autofocus]" : '[role="menuitem"]')
+      ?.focus({ preventScroll: true });
+  }, [open, confirming]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (panel.current?.contains(target) || trigger.current?.contains(target)) return;
+      close(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      close(true);
+    };
+    const onMove = () => close(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onMove);
+    window.addEventListener("scroll", onMove, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onMove);
+      window.removeEventListener("scroll", onMove, true);
+    };
+  }, [open, close]);
+
+  /** Arrow keys move between items (WAI-ARIA menu pattern); Tab leaves and closes. */
+  function onMenuKey(e: React.KeyboardEvent) {
+    if (e.key === "Tab") {
+      close(false);
+      return;
+    }
+    const items = Array.from(panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next =
+      e.key === "ArrowDown"
+        ? (at + 1) % items.length
+        : e.key === "ArrowUp"
+          ? (at - 1 + items.length) % items.length
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? items.length - 1
+              : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    items[next].focus();
+  }
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/sessions/${session.id}`, { method: "DELETE" });
+      close(false);
+      onDeleted?.();
+      void refreshSessions();
+    } catch {
+      setError(t("mtg.row.deleteFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const item =
+    "flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-[0.8125rem] font-medium outline-none transition hover:bg-[var(--sunken)] focus-visible:bg-[var(--sunken)]";
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        onClick={() => (open ? close(false) : openMenu())}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("mtg.row.menu", { title })}
+        className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--faint)] transition hover:bg-[var(--line)] hover:text-[var(--ink)]"
+      >
+        <More size={16} />
+      </button>
+
+      {open && pos
+        ? createPortal(
+            <div
+              ref={panel}
+              style={{ top: pos.top, insetInlineEnd: pos.end }}
+              className="fixed z-50 min-w-44 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1 shadow-[var(--shadow-pop)] animate-pop-in"
+            >
+              {confirming ? (
+                <div role="alertdialog" aria-label={t("mtg.row.confirm")} className="px-2 py-1.5">
+                  <p className="text-[0.8125rem] font-bold text-[var(--ink)]">{t("mtg.row.confirm")}</p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void remove()}
+                      disabled={busy}
+                      className="inline-flex h-8 items-center rounded-lg bg-[var(--color-danger-solid)] px-3 text-[0.75rem] font-bold text-white transition hover:opacity-90 disabled:opacity-60"
+                    >
+                      {busy ? t("mtg.row.deleting") : t("mtg.row.confirmDelete")}
+                    </button>
+                    <button
+                      type="button"
+                      data-autofocus
+                      onClick={() => close(true)}
+                      className="inline-flex h-8 items-center rounded-lg px-3 text-[0.75rem] font-medium text-[var(--ink-2)] transition hover:bg-[var(--sunken)]"
+                    >
+                      {t("common.cancel")}
+                    </button>
+                  </div>
+                  {error ? (
+                    <p role="alert" className="mt-1.5 text-[0.75rem] text-[var(--color-danger)]">
+                      {error}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <div role="menu" aria-label={t("mtg.row.menu", { title })} onKeyDown={onMenuKey}>
+                  {session.canShare ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      onClick={() => {
+                        // Focus back on "⋯" first: the dialog returns it there on close.
+                        close(true);
+                        setSharing(true);
+                      }}
+                      className={`${item} text-[var(--ink)]`}
+                    >
+                      <Users size={15} className="text-[var(--faint)]" />
+                      {t("mtg.row.shareTeam")}
+                    </button>
+                  ) : null}
+                  {session.canManage ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      onClick={() => setConfirming(true)}
+                      className={`${item} text-[var(--color-danger)]`}
+                    >
+                      <Trash2 size={15} />
+                      {t("mtg.row.delete")}
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            </div>,
+            document.body,
+          )
+        : null}
+
+      {sharing
+        ? createPortal(
+            <ShareDialog
+              open
+              onClose={() => setSharing(false)}
+              sessionId={session.id}
+              sessionTitle={title}
+              clip={false}
+              utterances={[]}
+            />,
+            document.body,
+          )
+        : null}
+    </>
   );
 }

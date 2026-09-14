@@ -97,6 +97,8 @@ export const Download = tune(Ix.DocumentDownload);
 export const Share2 = tune(Ix.Share);
 export const Send = tune(Ix.Send2);
 export const Trash2 = tune(Ix.Trash);
+/** A row's overflow menu, "⋯". */
+export const More = tune(Ix.More);
 
 /* ---------------- people ---------------- */
 export const User = tune(Ix.User);
@@ -110,6 +112,10 @@ export const CalendarDays = tune(Ix.Calendar);
 /** Open the full view — a boxed diagonal arrow, as in the calendar header. */
 export const Expand = tune(Ix.Maximize3);
 export const CalendarCheck = tune(Ix.CalendarTick);
+/** Add or edit a meeting — beside the day panel's dialog title. */
+export const CalendarEdit = tune(Ix.CalendarEdit);
+/** Sync the connected calendars now: two arrows chasing round a circle. */
+export const Sync = tune(Ix.Refresh);
 export const Link2 = tune(Ix.Link);
 /** Disconnect an integration. */
 export const Unplug = tune(Ix.CloseCircle);
@@ -145,6 +151,8 @@ export const CircleCheck = tune(Ix.TickCircle);
 export const CircleX = tune(Ix.CloseCircle);
 export const TriangleAlert = tune(Ix.Warning2);
 export const Clock = tune(Ix.Timer);
+/** A time of day — the meeting dialog's time field. `Clock` above is a waiting state. */
+export const TimeOfDay = tune(Ix.Clock);
 export const InfoCircle = tune(Ix.InfoCircle);
 export const TickCircle = tune(Ix.TickCircle);
 // No spinner here on purpose. The one that lived here spun Refresh2 — a

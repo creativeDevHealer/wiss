@@ -120,8 +120,10 @@ async function databaseMetrics(): Promise<string> {
              and s.status_changed_at < now() - interval '1 hour') as stuck_sessions,
          (select count(*)::int from jobs.dead j where j.replayed_at is null) as dead_letters,
          -- §19.3 missed dispatch: an event with join intent passed its start with no session.
+         -- Only one Wiss knew about in time: the past the sync imports is not a miss (0046).
          (select count(*)::int from app.calendar_events e
            where e.join_intent and e.join_cancelled_at is null and e.dispatched_session_id is null
+             and e.hidden_at is null and e.start_known_at <= e.starts_at + interval '5 minutes'
              and e.starts_at < now() - interval '2 minutes'
              and e.starts_at > now() - interval '24 hours') as missed_dispatches,
          -- §19.3 ingest failure: the durability boundary gave up, or a capture is stuck before it.

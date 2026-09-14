@@ -60,6 +60,10 @@ export const AUDIT_ACTIONS = [
   "capture.dispatch_missed",
   "session.cancelled",
   "vocabulary.changed",
+  /** A meeting added, edited or deleted in Wiss from the rail's day panel (0046). */
+  "calendar.event_created",
+  "calendar.event_changed",
+  "calendar.event_removed",
   // [assistant-delivery]
   "delivery.confirmed",
   "delivery.suppression_changed",

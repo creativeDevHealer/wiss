@@ -161,6 +161,11 @@ const ROUTES = {
   "vocabulary/suggestions/[id]/dismiss": ["api/vocabulary", { POST: "POST_dismissSuggestion" }],
   // §8.2, §15.4: signed Vexa status webhooks (register with scripts/vexa-webhook.mjs).
   "webhooks/bots":                     ["api/webhooks", { POST: "POST_botEvents" }],
+  // Meetings added, edited and deleted in Wiss only — never written to the
+  // provider (FR-INT-002) — and "sync now" for the caller's own calendars.
+  "calendar/events":                   ["api/integrations", { GET: "GET_calendarEvents", POST: "POST_calendarEvent" }],
+  "calendar/events/[id]":              ["api/integrations", { PATCH: "PATCH_calendarEvent", DELETE: "DELETE_calendarEvent" }],
+  "calendar/sync":                     ["api/integrations", { POST: "POST_calendarSync" }],
   // --- [meetings] workspace, transcript, ask, exports, sharing -------------
   // C13: status and stage changes as server-sent events.
   "sessions/[id]/events":              ["api/sessions", { GET: "GET_events" }],
