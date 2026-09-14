@@ -20,6 +20,15 @@ import { ButtonLink } from "@/components/ui/Button";
 import { IconBadge } from "@/components/ui/primitives";
 import { GCalMark, ZoomMark } from "@/components/icons/brands";
 import { MeetingRow } from "@/components/meetings/MeetingRow";
+import { CalendarMeetingRow } from "@/components/meetings/CalendarMeetingRow";
+import {
+  groupRecent,
+  mergeRecent,
+  pastCalendarMeetings,
+  pastMeetingsRange,
+  type CalendarEventRow,
+  type PastCalendarMeeting,
+} from "@/components/meetings/recentMeetings";
 import { brand } from "@/lib/brand";
 import { formatDayHeading, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
@@ -76,6 +85,9 @@ const SUGGESTIONS_SHOWN = 3;
 /** The calendar prompts name the product by its short name ("Wiss"), as the reference screen does. */
 const SHORT_BRAND = brand.name.replace(/\s+AI$/i, "");
 
+/** How many meetings the "Recent meetings" card lists. */
+const RECENT_ROWS = 4;
+
 // The shell is in layout.tsx, so it persists across loading and navigation.
 export default function DashboardPage() {
   return <DashboardBody />;
@@ -129,6 +141,23 @@ function DashboardBody() {
     };
   }, []);
 
+  // Past calendar meetings the bot never joined — null until the first answer.
+  // Read again whenever the sessions are, so both halves of the list stay in
+  // step. A failed read, or no calendar at all, leaves just the sessions.
+  const [pastMeetings, setPastMeetings] = useState<PastCalendarMeeting[] | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    const now = new Date();
+    const { from, to } = pastMeetingsRange(now);
+    api<{ data: CalendarEventRow[] }>(`/calendar/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
+      .then((res) => !cancelled && setPastMeetings(pastCalendarMeetings(res.data, now)))
+      .catch(() => !cancelled && setPastMeetings((prev) => prev ?? []));
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, sessions]);
+
   const today = useMemo(() => new Date(), []);
   const dateLabel = formatDayHeading(today, t.locale);
   // "Forward" points to the inline-end in either direction.
@@ -160,6 +189,8 @@ function DashboardBody() {
   const recent = sessions.filter(
     (s) => !["scheduled", "dispatching", "joining", "waiting_room", "capturing", "cancelled", "deleted"].includes(s.status),
   );
+  // With them, the past calendar meetings the bot never joined, newest first.
+  const rows = mergeRecent(recent, pastMeetings ?? [], RECENT_ROWS);
 
   async function ask(q: string) {
     const text = q.trim();
@@ -404,8 +435,12 @@ function DashboardBody() {
             ) : null}
           </header>
 
-          {recent.length === 0 ? (
-            <div className="flex flex-col items-center px-6 py-[7.5rem] text-center">
+          {rows.length === 0 ? (
+            // Held unseen until the calendar has answered, so an account whose
+            // only past meetings are on the calendar never sees it flash.
+            <div
+              className={`flex flex-col items-center px-6 py-[7.5rem] text-center ${pastMeetings === null ? "invisible" : ""}`}
+            >
               <span className="grid size-14 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
                 <CalendarDays size={22} />
               </span>
@@ -416,11 +451,40 @@ function DashboardBody() {
               </ButtonLink>
             </div>
           ) : (
-            <ul className="divide-y divide-[var(--line)]">
-              {recent.slice(0, 4).map((s) => (
-                <MeetingRow key={s.id} session={s} />
+            // Under recency headings, as the existing app lists them: today,
+            // yesterday, this week, this month, earlier (Jerusalem days).
+            <div className="px-1 pb-2">
+              {groupRecent(rows).map(({ group, items }) => (
+                <section key={group} aria-labelledby={`recent-${group}`}>
+                  <h3 id={`recent-${group}`} className="px-3 pb-1 pt-3 text-[0.75rem] font-medium text-[var(--muted)]">
+                    {t(
+                      (
+                        {
+                          today: "mtg.dashboard.recentToday",
+                          yesterday: "mtg.dashboard.recentYesterday",
+                          week: "mtg.dashboard.recentWeek",
+                          month: "mtg.dashboard.recentMonth",
+                          earlier: "mtg.dashboard.recentEarlier",
+                        } as const
+                      )[group],
+                    )}
+                  </h3>
+                  <ul>
+                    {items.map((row) =>
+                      row.kind === "session" ? (
+                        <MeetingRow key={row.key} session={row.session} />
+                      ) : (
+                        <CalendarMeetingRow
+                          key={row.key}
+                          meeting={row.meeting}
+                          onDeleted={(id) => setPastMeetings((prev) => prev?.filter((m) => m.id !== id) ?? null)}
+                        />
+                      ),
+                    )}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           )}
         </section>
       </div>

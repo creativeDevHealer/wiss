@@ -224,28 +224,62 @@ export function MeetingRow({
       {onFavorite ? (
         <FavoriteButton sessionId={session.id} favorite={!!session.favorite} onChange={onFavorite} size={15} />
       ) : null}
-      {menu ? <RowMenu session={session} onDeleted={onDeleted} /> : null}
+      {menu ? <SessionMenu session={session} onDeleted={onDeleted} /> : null}
     </li>
   );
 }
 
 /**
- * The row's "⋯" menu: share with the team, and delete — each only where the
- * server says the caller may (canShare, canManage). Delete is confirmed in
- * place and is the meeting page's own soft delete (DELETE /sessions/:id, the
- * content purged 24 hours later).
+ * A session row's "⋯" menu: share with the team, and delete — each only where
+ * the server says the caller may (canShare, canManage). Delete is the meeting
+ * page's own soft delete (DELETE /sessions/:id, the content purged 24 hours
+ * later).
  *
  * "Share with the team" opens the share dialog. The product has no "visible
  * to the whole workspace" setting to switch on: a colleague reads a meeting
  * through an explicit share or a shared folder (§5.1 A3, A4).
+ */
+function SessionMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: () => void }) {
+  const t = useT();
+  const { refreshSessions } = useStore();
+  return (
+    <RowMenu
+      title={session.title || t("mtg.common.untitled")}
+      shareSessionId={session.canShare ? session.id : undefined}
+      onDelete={session.canManage ? () => api(`/sessions/${session.id}`, { method: "DELETE" }) : undefined}
+      onDeleted={() => {
+        onDeleted?.();
+        void refreshSessions();
+      }}
+    />
+  );
+}
+
+/**
+ * A row's "⋯" menu, its delete confirmed in place. The caller decides what
+ * delete removes — a session, or on the dashboard a calendar meeting the bot
+ * never joined — and whether the menu shares.
  *
  * The menu is portalled with fixed positioning because the archive's rows are
  * a fixed height with their overflow clipped (NFR-021); an in-row popover
  * would be cut off. It closes on scroll rather than drifting from its row.
  */
-function RowMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: () => void }) {
+export function RowMenu({
+  title,
+  shareSessionId,
+  onDelete,
+  onDeleted,
+}: {
+  /** The row's title, for the menu's label and the share dialog. */
+  title: string;
+  /** The session "Share with the team" shares; without it there is no share. */
+  shareSessionId?: string;
+  /** The delete request; without it there is no delete. */
+  onDelete?: () => Promise<unknown>;
+  /** After the delete succeeded. */
+  onDeleted?: () => void;
+}) {
   const t = useT();
-  const { refreshSessions } = useStore();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -254,7 +288,6 @@ function RowMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: 
   const [error, setError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [pos, setPos] = useState<{ top: number; end: number } | null>(null);
-  const title = session.title || t("mtg.common.untitled");
 
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
@@ -340,13 +373,13 @@ function RowMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: 
   }
 
   async function remove() {
+    if (!onDelete) return;
     setBusy(true);
     setError(null);
     try {
-      await api(`/sessions/${session.id}`, { method: "DELETE" });
+      await onDelete();
       close(false);
       onDeleted?.();
-      void refreshSessions();
     } catch {
       setError(t("mtg.row.deleteFailed"));
     } finally {
@@ -407,7 +440,7 @@ function RowMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: 
                 </div>
               ) : (
                 <div role="menu" aria-label={t("mtg.row.menu", { title })} onKeyDown={onMenuKey}>
-                  {session.canShare ? (
+                  {shareSessionId ? (
                     <button
                       type="button"
                       role="menuitem"
@@ -423,7 +456,7 @@ function RowMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: 
                       {t("mtg.row.shareTeam")}
                     </button>
                   ) : null}
-                  {session.canManage ? (
+                  {onDelete ? (
                     <button
                       type="button"
                       role="menuitem"
@@ -442,12 +475,12 @@ function RowMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: 
           )
         : null}
 
-      {sharing
+      {sharing && shareSessionId
         ? createPortal(
             <ShareDialog
               open
               onClose={() => setSharing(false)}
-              sessionId={session.id}
+              sessionId={shareSessionId}
               sessionTitle={title}
               clip={false}
               utterances={[]}
