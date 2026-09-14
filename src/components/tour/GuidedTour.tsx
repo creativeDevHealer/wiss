@@ -72,8 +72,16 @@ interface Rect {
 }
 
 const PAD = 8;
-const GAP = 8;
-const MARGIN = 12;
+/** Between the highlight's outline and the card, on every side (reference 10–15). */
+const GAP = 5;
+/** The closest the card comes to a viewport edge — step 5 (14.jpg) rests on it. */
+const MARGIN = 16;
+/**
+ * A card beside its region hangs from a fixed point: its top edge sits this far
+ * above the region's centre line, however tall the step's text makes the card
+ * (10.jpg, 11.jpg and 15.jpg all measure 80px).
+ */
+const SIDE_ANCHOR = 80;
 
 function isShown(el: Element): boolean {
   const r = el.getBoundingClientRect();
@@ -96,7 +104,8 @@ export function GuidedTour({ open, onClose }: { open: boolean; onClose: () => vo
   const [rect, setRect] = useState<Rect | null>(null);
   const [pop, setPop] = useState<{ top: number; left: number; width: number } | null>(null);
   const [fallback, setFallback] = useState(false);
-  // The card's own height, so it can be centred on a region beside it.
+  // The card's own height, to flip it above a region near the bottom and to
+  // keep it inside the viewport.
   const [cardH, setCardH] = useState(240);
   const cardRef = useRef<HTMLDivElement>(null);
 
@@ -133,8 +142,9 @@ export function GuidedTour({ open, onClose }: { open: boolean; onClose: () => vo
 
     // Placement uses the measured, physical rectangle, so it is computed in
     // physical coordinates on purpose. A region in the middle of the page (the
-    // capture bar, the question box) gets the card underneath it; a region at
-    // either edge (the navigation, the rail) gets it alongside, centred on it.
+    // capture bar, the question box) gets the card underneath it, centred on
+    // it; a region at either edge (the navigation, the rail) gets it
+    // alongside, hanging from SIDE_ANCHOR above the region's centre line.
     const central = box.left > vw * 0.2 && box.left + box.width < vw * 0.8;
     const below = central || box.width > vw * 0.55 || vw < 640;
     let left: number;
@@ -144,7 +154,7 @@ export function GuidedTour({ open, onClose }: { open: boolean; onClose: () => vo
       top = box.top + box.height + GAP;
       if (top + cardH > vh - MARGIN) top = box.top - cardH - GAP;
     } else {
-      top = box.top + box.height / 2 - cardH / 2;
+      top = box.top + box.height / 2 - SIDE_ANCHOR;
       left = box.left + box.width / 2 > vw / 2 ? box.left - width - GAP : box.left + box.width + GAP;
     }
     setPop({

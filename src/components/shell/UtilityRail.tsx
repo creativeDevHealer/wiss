@@ -74,17 +74,26 @@ export function UtilityRail({
               <div key={r.kind} className="surface-flat flex items-center gap-2.5 rounded-xl px-3 py-2.5">
                 {r.icon}
                 <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-[var(--ink)]">{r.label}</span>
-                {/* Both states share one treatment — only the word changes. Before
-                    /me resolves, "connect" would claim a disconnect that may not
-                    be true, so neither word shows. */}
+                {/* As in the existing app: "connect" in the brand blue, and a
+                    connected service as a green dot with "connected" — a status,
+                    not a control (connections are managed in Settings →
+                    Integrations). Before /me resolves, "connect" would claim a
+                    disconnect that may not be true, so neither shows. */}
                 {hydrated ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpen(r.modal)}
-                    className="shrink-0 text-[0.75rem] text-[var(--link-quiet)] transition hover:text-[var(--accent-brand)]"
-                  >
-                    {connected ? t("cap.common.connected") : t("cap.common.connect")}
-                  </button>
+                  connected ? (
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.75rem] font-medium text-[var(--color-ok)]">
+                      <span aria-hidden className="size-1.5 rounded-full bg-[var(--color-ok)]" />
+                      {t("cap.common.connected")}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpen(r.modal)}
+                      className="shrink-0 text-[0.75rem] font-medium text-[var(--accent-brand)] transition hover:underline"
+                    >
+                      {t("cap.common.connect")}
+                    </button>
+                  )
                 ) : (
                   <Skeleton w={34} h={10} />
                 )}
@@ -128,11 +137,9 @@ export function UtilityRail({
       </section>
 
       <section data-tour="calendar">
+        {/* The month view only, as in the existing app: upcoming meetings are
+            dots on their days, not a list. */}
         <MonthCalendar eventDates={eventDates} />
-        <UpcomingMeetings
-          upcoming={upcoming}
-          connected={integrations.google_calendar.connected || integrations.zoom.connected}
-        />
       </section>
     </div>
   );

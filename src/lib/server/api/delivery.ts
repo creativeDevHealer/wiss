@@ -33,8 +33,37 @@ import { slidingWindow } from "../realtime/limits";
 const E164 = /^\+[1-9]\d{7,14}$/;
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-/** The wording the opt-in checkbox shows. Stored with each consent as evidence. FR-INT-021 */
-const WHATSAPP_CONSENT_VERSION = "whatsapp_optin.he.v1";
+/**
+ * The wording the opt-in checkbox shows, by version. FR-INT-021
+ *
+ * Each consent stores the version it was given under (evidence.consent_text)
+ * and, from v2, the wording itself (evidence.consent_wording). Re-wording the
+ * checkbox — cap.whatsapp.consent, onboarding.delivery.consent — is a new
+ * version here, never an edit of an old one: earlier versions stay so their
+ * records still read as what the person was shown. Hebrew is the source text;
+ * the English interface shows its mirror.
+ */
+export const WHATSAPP_CONSENT_TEXTS = {
+  // As rendered ({brand} = brand.name). The settings and dialog checkbox until
+  // v2; onboarding consents of that period recorded no version.
+  "whatsapp_optin.he.v1":
+    "אני מסכים/ה לקבל ב־WhatsApp סיכומים אוטומטיים של הפגישות שלי מ־Wiss AI, מהמספר 055-989-9532. אלה הודעות על הפגישות שלי בלבד, בלי פרסום. אפשר להפסיק בכל רגע בשליחת STOP או הפסק, או כאן בהגדרות.",
+  // The reference dialog's sentence (screen 18), on every surface, as rendered.
+  "whatsapp_optin.he.v2":
+    "אני מסכים/ה לקבל סיכומי פגישות אוטומטיים ב-WhatsApp מ-Wiss AI (מהמספר 055-989-9532). ניתן לבטל בכל עת בשליחת STOP בוואטסאפ, או דרך מסך זה.",
+} as const;
+
+export type WhatsAppConsentVersion = keyof typeof WHATSAPP_CONSENT_TEXTS;
+
+/** The version new opt-ins are recorded under. Older ones are kept above for reading only. */
+export const WHATSAPP_CONSENT_VERSION: WhatsAppConsentVersion = "whatsapp_optin.he.v2";
+
+/** The wording a stored consent was given under, when its version is known. */
+export function whatsappConsentWording(version: unknown): string | null {
+  return typeof version === "string" && Object.prototype.hasOwnProperty.call(WHATSAPP_CONSENT_TEXTS, version)
+    ? WHATSAPP_CONSENT_TEXTS[version as WhatsAppConsentVersion]
+    : null;
+}
 
 async function sessionAccess(userId: string, sessionId: string) {
   const row = await withUser(userId, (db) =>
@@ -388,6 +417,7 @@ export const POST_whatsapp = route(async ({ principal, request }) => {
         JSON.stringify({
           checkbox: true,
           consent_text: WHATSAPP_CONSENT_VERSION,
+          consent_wording: WHATSAPP_CONSENT_TEXTS[WHATSAPP_CONSENT_VERSION],
           surface,
           entered_format: raw.trim().startsWith("+") || raw.trim().startsWith("00") ? "international" : "local",
           ip: clientIp(request),

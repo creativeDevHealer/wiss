@@ -523,7 +523,7 @@ export const captureHe = {
     listAria: "מונחים במילון",
     removeAria: "הסרת {term}",
     suggestions: "הצעות",
-    suggestionsHint: "שמות ממוזמנים ביומן ומילים שתוקנו בתמלולים. הן לא נכנסות למילון עד שתאשרו.",
+    suggestionsHint: "מילים שתוקנו בתמלולים. הן לא נכנסות למילון עד שתאשרו.",
     suggestionsAria: "הצעות למילון",
     fromCalendar: "מהיומן",
     fromCorrection: "מתיקון בתמלול",
@@ -644,8 +644,7 @@ export const captureHe = {
     landline: " · שימו לב: WhatsApp עובד רק על מספר נייד.",
     hint: "מספר ישראלי או בינלאומי, עם או בלי מקפים.",
     consent:
-      "אני מסכים/ה לקבל ב־{whatsapp} סיכומים אוטומטיים של הפגישות שלי מ־{brand}, מהמספר {number}. אלה הודעות על הפגישות שלי בלבד, בלי פרסום. אפשר להפסיק בכל רגע בשליחת {stop} או {stopHe}, או כאן בהגדרות.",
-    stopHe: "הפסק",
+      "אני מסכים/ה לקבל סיכומי פגישות אוטומטיים ב-{whatsapp} מ-{brand} (מהמספר {number}). ניתן לבטל בכל עת בשליחת {stop} בוואטסאפ, או דרך מסך זה.",
     enable: "הפעלת סיכומים ב־WhatsApp",
   },
   events: {
@@ -757,7 +756,7 @@ export const captureHe = {
       cta: "התחברות ליומן גוגל",
       body: "אחרי החיבור, {brand} יראה פגישות עתידיות מהיומן ויצטרף לפגישות {meet} או {zoom} עם לינק. אין שינוי של אירועים.",
       more: "גם קישורי {teams} נתמכים, וגם קישור שמופיע בתיאור האירוע. פגישות שדחיתם ואירועים של יום שלם לא מקבלים בוט.",
-      reads: "אירועים עתידיים, קישורי הצטרפות ושמות המוזמנים",
+      reads: "פגישות עתידיות, קישורי הצטרפות וכתובות מוזמנים",
       never: "שינוי או מחיקה של אירועים, Gmail, Drive או אנשי קשר",
     },
   },
@@ -997,7 +996,7 @@ export const captureHe = {
     disconnectFailed: "הניתוק לא הצליח. נסו שוב.",
     scopes: {
       google_calendar:
-        "{brand} קורא רק פגישות עתידיות, קישורי הצטרפות ושמות מוזמנים כדי לשלוח בוט אוטומטית · לא משנה אירועים ולא קורא את תוכן המיילים",
+        "{brand} קורא רק פגישות עתידיות, קישורי הצטרפות וכתובות מוזמנים כדי לשלוח בוט אוטומטית ולשלוח את הסיכום · לא משנה אירועים ולא קורא את תוכן המיילים",
       zoom: "{brand} קורא רק רשימת פגישות עתידיות וקישורי הצטרפות כדי לשגר בוט תמלול · לא ניגש להקלטות, צ׳אטים או תמלולי Zoom",
       whatsapp:
         "{brand} שולח רק סיכומי פגישות אוטומטיים למספר שלך · לא קורא הודעות ולא משתף את המספר. ביטול בכל עת בשליחת STOP",
@@ -1660,7 +1659,7 @@ export const captureEn: Mirror<typeof captureHe> = {
     listAria: "Vocabulary terms",
     removeAria: "Remove {term}",
     suggestions: "Suggestions",
-    suggestionsHint: "Invitee names from your calendar and words corrected in transcripts. They're not added until you approve them.",
+    suggestionsHint: "Words corrected in transcripts. They're not added until you approve them.",
     suggestionsAria: "Vocabulary suggestions",
     fromCalendar: "From your calendar",
     fromCorrection: "From a transcript correction",
@@ -1781,8 +1780,7 @@ export const captureEn: Mirror<typeof captureHe> = {
     landline: " · Note: WhatsApp works only with a mobile number.",
     hint: "An Israeli or international number, with or without dashes.",
     consent:
-      "I agree to receive automatic summaries of my meetings from {brand} on {whatsapp}, from the number {number}. These are messages about my own meetings only, with no marketing. I can stop at any time by sending {stop}, or here in settings.",
-    stopHe: "STOP",
+      "I agree to receive automatic meeting summaries on {whatsapp} from {brand} (from the number {number}). You can cancel at any time by sending {stop} on WhatsApp, or through this screen.",
     enable: "Turn on WhatsApp summaries",
   },
   events: {
@@ -1894,7 +1892,7 @@ export const captureEn: Mirror<typeof captureHe> = {
       cta: "Sign in to Google Calendar",
       body: "Once connected, {brand} sees upcoming meetings in your calendar and joins {meet} or {zoom} meetings that have a link. Events are never changed.",
       more: "{teams} links work too, as do links in the event description. Meetings you declined and all-day events don't get a notetaker.",
-      reads: "Upcoming events, join links and invitee names",
+      reads: "Upcoming meetings, join links and invitees' email addresses",
       never: "Changing or deleting events, Gmail, Drive or contacts",
     },
   },
@@ -2134,7 +2132,7 @@ export const captureEn: Mirror<typeof captureHe> = {
     disconnectFailed: "Couldn't disconnect. Try again.",
     scopes: {
       google_calendar:
-        "{brand} reads only upcoming meetings, join links and invitee names so it can send a notetaker automatically · never changes events or reads the content of your email",
+        "{brand} reads only upcoming meetings, join links and invitees' email addresses so it can send a notetaker automatically and deliver the summary · never changes events or reads the content of your email",
       zoom: "{brand} reads only your list of upcoming meetings and their join links so it can send a transcription notetaker · never accesses Zoom recordings, chats or transcripts",
       whatsapp:
         "{brand} only sends automatic meeting summaries to your number · never reads messages or shares the number. Opt out any time by sending STOP",

@@ -5,7 +5,6 @@ import { cancelSession, estimateSeconds } from "../sessions";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
 import { firstMeetingLink, meetingKey, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
-import { suggestTerms } from "../vocabulary";
 import { capabilities, env } from "../env";
 import { notify } from "../notify";
 import { audit } from "../audit";
@@ -21,6 +20,10 @@ import type { Handler, HandlerMap } from "./types";
  * description all change the intent (the previous upsert never updated
  * join_intent, so a decline after the first sync still got a bot). The user's
  * own choices — a skip, a forced join — live in their own columns and survive.
+ *
+ * Attendee names are neither requested nor stored (owner decision: the
+ * integration reads upcoming meetings and join links only). Speaker names come
+ * from the meeting itself — the bot provider and the recogniser.
  */
 
 type SyncKind = "google_calendar" | "zoom";
@@ -33,8 +36,8 @@ interface IntegrationRow {
   sync_cursor: string | null;
 }
 
+/** One invitee, without a name: see the header. */
 export interface Attendee {
-  name: string | null;
   email: string | null;
   organizer: boolean;
   self: boolean;
@@ -92,7 +95,6 @@ export function normaliseGoogleEvent(item: Record<string, unknown>): NormalisedE
     // Meeting rooms are attendees in Google's model and people in nobody's.
     .filter((a) => !a.resource)
     .map((a) => ({
-      name: typeof a.displayName === "string" ? a.displayName : null,
       email: typeof a.email === "string" ? a.email.toLowerCase() : null,
       organizer: !!a.organizer,
       self: !!a.self,
@@ -262,6 +264,16 @@ async function applyCancellations(integration: IntegrationRow, pending: PendingC
 // ---------------------------------------------------------------------------
 // Providers
 // ---------------------------------------------------------------------------
+/**
+ * Google's partial-response selector for events.list: the fields
+ * normaliseGoogleEvent reads and nothing else, so attendee display names are
+ * never requested, let alone stored.
+ */
+export const GOOGLE_EVENT_FIELDS =
+  "items(id,status,summary,start,end,hangoutLink,location,description," +
+  "conferenceData(entryPoints(uri,entryPointType)),organizer(email,self)," +
+  "attendees(email,organizer,self,responseStatus,resource)),nextPageToken,nextSyncToken";
+
 async function listGoogle(
   integration: IntegrationRow,
   token: string,
@@ -273,7 +285,13 @@ async function listGoogle(
   let nextSyncToken: string | null = null;
 
   for (let page = 0; page < 40; page++) {
-    const params = new URLSearchParams({ singleEvents: "true", showDeleted: "true", maxResults: "250" });
+    const params = new URLSearchParams({
+      singleEvents: "true",
+      showDeleted: "true",
+      maxResults: "250",
+      // Only what normaliseGoogleEvent reads — attendees without displayName.
+      fields: GOOGLE_EVENT_FIELDS,
+    });
     if (cursor) {
       params.set("syncToken", cursor);
     } else {
@@ -395,15 +413,7 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
   });
 
   const cancelled = await applyCancellations(integration, pending);
-
-  // FR-ASR-006: invited people's names are vocabulary candidates.
-  const names = [...new Set(events.flatMap((e) => e.attendees.filter((a) => !a.self && a.name).map((a) => a.name!)))];
-  if (names.length) {
-    // Tenant predicate: the integration's workspace on every statement.
-    await withServiceTx((db) => suggestTerms(db, integration.workspace_id, names, "calendar")).catch((err) =>
-      console.warn("[calendar_sync] vocabulary:", (err as Error).message),
-    );
-  }
+  // No vocabulary harvest from invitations: names are not read (see the header).
   return { events: events.length, cancelled };
 }
 
@@ -477,7 +487,11 @@ const ELIGIBLE = `
  where e.join_intent
    and e.join_cancelled_at is null
    and e.dispatched_session_id is null
-   and e.skip_reason is null
+   -- A meeting set aside as "not in the plan" is eligible again once the plan
+   -- includes auto-join (an upgrade, or a plan change such as 0045); until then
+   -- it stays out, so the scan doesn't mark it again on every tick.
+   and (e.skip_reason is null
+        or (e.skip_reason = 'plan' and coalesce((p.features ->> 'auto_join')::boolean, false)))
    and e.conference_url is not null
    and e.platform in ('zoom','meet','teams')
    and not e.is_all_day`;

@@ -2,14 +2,13 @@
 
 import { DashboardSkeleton } from "@/components/skeletons";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   Close,
   Crown,
-  Filter,
   Mic,
   RotateCw,
   Send,
@@ -22,7 +21,6 @@ import { IconBadge } from "@/components/ui/primitives";
 import { GCalMark, ZoomMark } from "@/components/icons/brands";
 import { MeetingRow } from "@/components/meetings/MeetingRow";
 import { brand } from "@/lib/brand";
-import { canStore } from "@/lib/consent";
 import { formatDayHeading, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
@@ -61,7 +59,19 @@ function UnverifiedEmailNotice() {
 }
 
 /** Starter questions; each is sent as it reads, in the interface language. */
-const SUGGESTIONS: TKey[] = ["mtg.dashboard.suggestion1", "mtg.dashboard.suggestion2", "mtg.dashboard.suggestion3"];
+/** Starter questions (FR-ASK-004). Three show at a time; ↻ turns to the next three. */
+const SUGGESTIONS: TKey[] = [
+  "mtg.dashboard.suggestion1",
+  "mtg.dashboard.suggestion2",
+  "mtg.dashboard.suggestion3",
+  "mtg.dashboard.suggestion4",
+  "mtg.dashboard.suggestion5",
+  "mtg.dashboard.suggestion6",
+  "mtg.dashboard.suggestion7",
+  "mtg.dashboard.suggestion8",
+  "mtg.dashboard.suggestion9",
+];
+const SUGGESTIONS_SHOWN = 3;
 
 /** The calendar prompts name the product by its short name ("Wiss"), as the reference screen does. */
 const SHORT_BRAND = brand.name.replace(/\s+AI$/i, "");
@@ -72,51 +82,11 @@ export default function DashboardPage() {
 }
 
 /**
- * FR-ONB-014: the calendar is asked for at most twice — once in onboarding,
- * and once here, as one persistent prompt the user can dismiss for good. The
- * dismissal is stored with the account (C9, `dismissed_prompts`), and — with
- * storage consent (NFR-044) — in this browser too, so it holds even where the
- * account setting cannot be written.
+ * The calendar ask shows until both Google Calendar and Zoom are connected and
+ * cannot be dismissed (the owner's decision, as in the existing app), so
+ * nothing is stored for it. `wiss.dismissed.calendar_connect` stays in
+ * lib/consent.ts only so a withdrawal still clears what earlier versions wrote.
  */
-const CALENDAR_PROMPT = "calendar_connect";
-const LOCAL_DISMISSED = "wiss.dismissed.calendar_connect";
-
-function useDismissedPrompt(id: string) {
-  const [dismissed, setDismissed] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    let local = false;
-    try {
-      local = window.localStorage.getItem(LOCAL_DISMISSED) === "1";
-    } catch {
-      /* private mode: the account setting decides */
-    }
-    if (local) {
-      setDismissed(true);
-      return;
-    }
-    let cancelled = false;
-    api<{ preferences: { dismissed_prompts?: string[] | null } | null }>("/me")
-      .then((me) => !cancelled && setDismissed(!!me.preferences?.dismissed_prompts?.includes(id)))
-      .catch(() => !cancelled && setDismissed(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [id]);
-
-  const dismiss = useCallback(async () => {
-    setDismissed(true);
-    try {
-      // NFR-044: this browser's copy only with consent (lib/consent.ts); the account setting below applies regardless.
-      if (canStore("preferences")) window.localStorage.setItem(LOCAL_DISMISSED, "1");
-    } catch {
-      /* the account setting below still applies */
-    }
-    await api("/preferences", { method: "PATCH", json: { dismissed_prompts: [id] } }).catch(() => {});
-  }, [id]);
-
-  return { dismissed, dismiss };
-}
 
 interface Quota {
   entitled_seconds: number;
@@ -135,12 +105,12 @@ function DashboardBody() {
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [connectModal, setConnectModal] = useState<"gcal" | "zoom" | null>(null);
   const [quota, setQuota] = useState<Quota | null>(null);
-  // FR-ASK-005: the question box narrows by date and participant before retrieval.
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  // FR-ASK-005: the question box can narrow by date and participant before
+  // retrieval. The controls are hidden on this screen (the existing app has
+  // none), so these stay empty and a question covers every meeting.
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [participant, setParticipant] = useState("");
-  const calendarPrompt = useDismissedPrompt(CALENDAR_PROMPT);
 
   // FR-ASK-004: speak the question, in the interface language. Interim words
   // fill the box as they are heard; the final result submits it.
@@ -164,20 +134,32 @@ function DashboardBody() {
   // "Forward" points to the inline-end in either direction.
   const Forward = t.dir === "rtl" ? ChevronLeft : ChevronRight;
 
-  const anyCalendar = integrations.google_calendar.connected || integrations.zoom.connected;
-  // The one calendar ask (FR-ONB-014) shows in two places — the banner and the
-  // strip atop the question box. Connecting either provider, or dismissing it
-  // once, ends both.
-  const calendarAsk = !anyCalendar && calendarPrompt.dismissed === false;
+  const gcalConnected = integrations.google_calendar.connected;
+  const zoomConnected = integrations.zoom.connected;
+  // The calendar ask shows in two places — the banner and the strip atop the
+  // question box — until BOTH Google Calendar and Zoom are connected; each
+  // banner button goes once its own service is. It cannot be dismissed (the
+  // owner's decision). Held until /me has loaded, so a connected user never
+  // sees it flash.
+  const calendarAsk = ready && !(gcalConnected && zoomConnected);
   // The sidebar's plan pod rule: every plan but the top one has an upgrade.
   const planCode = normalisePlanCode(user.plan);
   const upgradeable = planCode !== "business";
-  // Held until the dismissal is known, so the banner doesn't open as
-  // upgrade-only and then grow a connect ask under the reader.
-  const showBanner = (anyCalendar || calendarPrompt.dismissed !== null) && (calendarAsk || upgradeable);
+  const showBanner = ready && (calendarAsk || upgradeable);
   const exhausted = !!quota && quota.entitled_seconds > 0 && quota.remaining_seconds <= 0;
   const low = !!quota && !exhausted && quota.entitled_seconds > 0 && quota.remaining_seconds < quota.entitled_seconds * 0.2;
-  const activeFilters = (from ? 1 : 0) + (to ? 1 : 0) + (participant.trim() ? 1 : 0);
+  // Which three starter questions show; ↻ turns to the next three.
+  const [suggestionPage, setSuggestionPage] = useState(0);
+  const pageCount = Math.ceil(SUGGESTIONS.length / SUGGESTIONS_SHOWN);
+  const shownSuggestions = SUGGESTIONS.slice(
+    (suggestionPage % pageCount) * SUGGESTIONS_SHOWN,
+    (suggestionPage % pageCount) * SUGGESTIONS_SHOWN + SUGGESTIONS_SHOWN,
+  );
+  // "Recent meetings" are meetings you already had — finished or failed — never
+  // ones not yet held or still running, and never cancelled ones.
+  const recent = sessions.filter(
+    (s) => !["scheduled", "dispatching", "joining", "waiting_room", "capturing", "cancelled", "deleted"].includes(s.status),
+  );
 
   async function ask(q: string) {
     const text = q.trim();
@@ -255,8 +237,9 @@ function DashboardBody() {
         </div>
       ) : null}
 
-      {/* Hero: the calendar ask on the start side (persistent until connected
-          or dismissed), the upgrade on the end side while there is one. */}
+      {/* Hero: the calendar ask on the start side until both Google Calendar
+          and Zoom are connected — each button leaves once its own service is —
+          and the upgrade on the end side while there is one. */}
       {showBanner ? (
         <div className="px-5 pt-5">
           <div className="bg-clouds flex flex-wrap items-end justify-between gap-3 overflow-hidden rounded-2xl border border-[var(--line)] px-3.5 py-3">
@@ -266,20 +249,12 @@ function DashboardBody() {
                   {t.rich("mtg.dashboard.calendarPrompt", { brand: <bdi>{SHORT_BRAND}</bdi> })}
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
-                  <HeroConnect icon={<ZoomMark size={17} />} label={t("mtg.dashboard.connectZoom")} onClick={() => setConnectModal("zoom")} />
-                  {/* FR-ONB-014: dismisses the connect ask for good. Kept quiet,
-                      beside the asks rather than in the banner's corner, since
-                      the upgrade stays. */}
-                  <button
-                    type="button"
-                    onClick={() => void calendarPrompt.dismiss()}
-                    aria-label={t("mtg.dashboard.dismissPrompt")}
-                    title={t("mtg.dashboard.dismissTitle")}
-                    className="grid size-7 place-items-center rounded-lg text-[var(--faint)] transition hover:bg-[var(--on-clouds-chip)] hover:text-[var(--ink)]"
-                  >
-                    <Close size={14} />
-                  </button>
+                  {!gcalConnected ? (
+                    <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
+                  ) : null}
+                  {!zoomConnected ? (
+                    <HeroConnect icon={<ZoomMark size={17} />} label={t("mtg.dashboard.connectZoom")} onClick={() => setConnectModal("zoom")} />
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -309,20 +284,22 @@ function DashboardBody() {
 
         {/* Cross-meeting question box (FR-ASK-001) */}
         <section data-tour="ask" className="surface overflow-hidden">
-          {calendarAsk ? (
+          {/* The question box's own calendar row goes as soon as Google
+              Calendar is connected (the banner above waits for Zoom too). */}
+          {ready && !gcalConnected ? (
             <div className="flex items-center gap-2.5 border-b border-[var(--line)] bg-[var(--tint-brand)] px-4 py-2.5">
               <GCalMark size={17} />
               <p className="min-w-0 flex-1 truncate text-[0.8125rem] text-[var(--accent-brand-strong)]">
                 {t.rich("mtg.dashboard.askCalendarPrompt", { brand: <bdi>{SHORT_BRAND}</bdi> })}
               </p>
-              <button
-                type="button"
-                onClick={() => setConnectModal("gcal")}
+              {/* As in the existing app: the connections live in Settings → Integrations. */}
+              <Link
+                href="/settings?tab=integrations"
                 className="inline-flex shrink-0 items-center gap-0.5 text-[0.8125rem] font-bold text-[var(--accent-brand-strong)] hover:underline"
               >
                 {t("mtg.dashboard.connect")}
                 <Forward size={14} />
-              </button>
+              </Link>
             </div>
           ) : null}
 
@@ -365,89 +342,39 @@ function DashboardBody() {
           </form>
 
           <div className="flex flex-wrap items-center gap-2 px-4 pb-3.5">
+            {/* ↻ brings the next three starter questions, and clears the last answer. */}
             <button
               type="button"
               onClick={() => {
+                setSuggestionPage((p) => p + 1);
                 setResult(null);
                 setAskError(null);
               }}
-              aria-label={t("mtg.dashboard.clearAnswer")}
+              aria-label={t("mtg.dashboard.moreSuggestions")}
+              title={t("mtg.dashboard.moreSuggestions")}
               className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--faint)] transition hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
             >
-              <RotateCw size={14} />
+              {/* One full turn per press (the reduced-motion override stills it). */}
+              <span
+                className="grid transition-transform duration-500 ease-out"
+                style={{ transform: `rotate(${suggestionPage * 360}deg)` }}
+              >
+                <RotateCw size={14} />
+              </span>
             </button>
-            {SUGGESTIONS.map((key) => (
+            {shownSuggestions.map((key, i) => (
               <button
-                key={key}
+                // Keyed by the page, so each new three mount and fade up in turn.
+                key={`${suggestionPage}-${key}`}
                 type="button"
                 onClick={() => void ask(t(key))}
-                className="rounded-full border border-[var(--line)] bg-[var(--sunken)] px-2.5 py-1 text-[0.75rem] text-[var(--ink-2)] transition hover:bg-[var(--tint-brand)] hover:text-[var(--accent-brand-strong)]"
+                style={{ animationDelay: `${i * 70}ms`, animationFillMode: "both" }}
+                className="animate-fade-up rounded-full border border-[var(--line)] bg-[var(--sunken)] px-2 py-0.5 text-[0.6875rem] leading-4 text-[var(--ink-2)] transition hover:bg-[var(--tint-brand)] hover:text-[var(--accent-brand-strong)]"
               >
                 {t(key)}
               </button>
             ))}
-            {/* FR-ASK-005's filters, kept one quiet icon away; the count shows
-                while any is set, so a narrowed question never looks unfiltered. */}
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((v) => !v)}
-              aria-expanded={filtersOpen}
-              aria-controls="ask-filters"
-              aria-label={activeFilters ? `${t("mtg.dashboard.filtersLabel")} (${activeFilters})` : t("mtg.dashboard.filtersLabel")}
-              title={t("mtg.dashboard.filtersLabel")}
-              className={`relative ms-auto grid size-7 shrink-0 place-items-center rounded-lg transition ${
-                activeFilters || filtersOpen
-                  ? "bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
-                  : "text-[var(--faint)] hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
-              }`}
-            >
-              <Filter size={14} />
-              {activeFilters ? (
-                <span
-                  aria-hidden
-                  className="absolute -end-1 -top-1 grid size-4 place-items-center rounded-full bg-[var(--color-brand-600)] text-[0.625rem] font-bold text-white"
-                >
-                  {activeFilters}
-                </span>
-              ) : null}
-            </button>
           </div>
-
-          {filtersOpen ? (
-            <div id="ask-filters" className="flex flex-wrap items-end gap-3 border-t border-[var(--line)] px-4 py-3 text-[0.75rem] text-[var(--muted)]">
-              <label className="flex flex-col gap-1">
-                {t("mtg.dashboard.fromDate")}
-                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="field h-8 w-auto text-[0.75rem]" />
-              </label>
-              <label className="flex flex-col gap-1">
-                {t("mtg.dashboard.toDate")}
-                <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="field h-8 w-auto text-[0.75rem]" />
-              </label>
-              <label className="flex min-w-[10rem] flex-1 flex-col gap-1">
-                {t("mtg.common.participant")}
-                <input
-                  value={participant}
-                  onChange={(e) => setParticipant(e.target.value)}
-                  placeholder={t("mtg.common.participantPlaceholder")}
-                  className="field h-8 text-[0.75rem]"
-                />
-              </label>
-              {activeFilters ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFrom("");
-                    setTo("");
-                    setParticipant("");
-                  }}
-                  className="h-8 text-[var(--accent-brand)] hover:underline"
-                >
-                  {t("mtg.dashboard.clear")}
-                </button>
-              ) : null}
-              <p className="basis-full">{t("mtg.dashboard.scope")}</p>
-            </div>
-          ) : null}
 
           {asking || result || askError ? (
             <div aria-live="polite" className="border-t border-[var(--line)] bg-[var(--tint-brand)] px-4 py-3 animate-fade-up">
@@ -477,7 +404,7 @@ function DashboardBody() {
             ) : null}
           </header>
 
-          {sessions.length === 0 ? (
+          {recent.length === 0 ? (
             <div className="flex flex-col items-center px-6 py-[7.5rem] text-center">
               <span className="grid size-14 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
                 <CalendarDays size={22} />
@@ -490,7 +417,7 @@ function DashboardBody() {
             </div>
           ) : (
             <ul className="divide-y divide-[var(--line)]">
-              {sessions.slice(0, 4).map((s) => (
+              {recent.slice(0, 4).map((s) => (
                 <MeetingRow key={s.id} session={s} />
               ))}
             </ul>

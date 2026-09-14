@@ -10,7 +10,6 @@ import {
   CloudUpload,
   FileText,
   Home,
-  ListChecks,
   LogOut,
   Moon,
   Settings,
@@ -39,7 +38,6 @@ const NAV: { href: string; label: TKey; icon: typeof Home; tour?: string }[] = [
   { href: "/dashboard", label: "cap.nav.dashboard", icon: Home },
   { href: "/meetings", label: "cap.nav.meetings", icon: FileText },
   // FR-SUM-013: open action items across every meeting.
-  { href: "/tasks", label: "cap.nav.tasks", icon: ListChecks },
   // The label carries the brand name ({brand}, filled by useT()).
   { href: "/assistant", label: "cap.nav.assistant", icon: Sparkles, tour: "assistant-nav" },
   { href: "/upload", label: "cap.nav.upload", icon: CloudUpload },
@@ -63,33 +61,36 @@ export function NavSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <WorkspaceSwitcher />
 
-      <nav aria-label={t("cap.nav.mainNav")} className="px-3">
-        <ul className="space-y-1">
-          {NAV.map(({ href, label, icon: Icon, tour }) => {
-            const active = pathname === href || pathname.startsWith(`${href}/`);
-            return (
-              <li key={href}>
-                <Link
-                  href={href}
-                  onClick={onNavigate}
-                  data-tour={tour}
-                  aria-current={active ? "page" : undefined}
-                  className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[0.8125rem] font-medium transition ${
-                    active
-                      ? "bg-[var(--nav-active)] text-[var(--ink)]"
-                      : "text-[var(--muted)] hover:bg-[var(--sunken)]"
-                  }`}
-                >
-                  <Icon size={17} variant="Bold" className="text-[var(--faint)]" />
-                  <span className="min-w-0 flex-1 truncate">{t(label)}</span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
-
-      <div className="flex-1" />
+      {/* Tour step 1 spotlights the destinations and the space under them —
+          not the logo or the plan card (screenshot 10). It also takes the
+          spare height, which keeps the plan card at the bottom. */}
+      <div data-tour="nav-list" className="flex-1">
+        <nav aria-label={t("cap.nav.mainNav")} className="px-3">
+          <ul className="space-y-1">
+            {NAV.map(({ href, label, icon: Icon, tour }) => {
+              const active = pathname === href || pathname.startsWith(`${href}/`);
+              return (
+                <li key={href}>
+                  <Link
+                    href={href}
+                    onClick={onNavigate}
+                    data-tour={tour}
+                    aria-current={active ? "page" : undefined}
+                    className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[0.8125rem] font-medium transition ${
+                      active
+                        ? "bg-[var(--nav-active)] text-[var(--ink)]"
+                        : "text-[var(--muted)] hover:bg-[var(--sunken)]"
+                    }`}
+                  >
+                    <Icon size={17} variant="Bold" className="text-[var(--faint)]" />
+                    <span className="min-w-0 flex-1 truncate">{t(label)}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      </div>
 
       <div className="p-3">
         <QuotaPod onNavigate={onNavigate} />

@@ -297,7 +297,8 @@ export const en: Mirror<typeof he> = {
       phoneLabel: "Phone number",
       phonePlaceholder: "Phone number (05X-XXXXXXX)",
       phoneInvalid: "That number isn't valid. Type a mobile number, for example 050-1234567.",
-      consent: "I agree to receive meeting summaries on WhatsApp at this number. I can stop at any time by replying STOP or in settings.",
+      consent:
+        "I agree to receive automatic meeting summaries on WhatsApp from {brand} (from the number {number}). You can cancel at any time by sending STOP on WhatsApp, or through this screen.",
       consentRequired: "To turn on WhatsApp, please agree to receive messages.",
       saveFailed: "We couldn't save your delivery channels. Please try again.",
       noneSelected: "Without a channel, summaries wait for you in the app.",

@@ -143,13 +143,12 @@ const transcribe: Handler = async (payload, job) => {
     };
     provenance.source = "provider_transcript";
   } else {
-    // §9.2: names are where Hebrew recognisers fail most visibly.
-    // Tenant predicate: workspace_id on every statement (vocabulary, calendar event, assistant profile are the session's own).
+    // §9.2: names are where Hebrew recognisers fail most visibly. They come
+    // from the meeting itself (the provider) — never from the invitation.
+    // Tenant predicate: workspace_id on every statement (vocabulary and assistant profile are the session's own).
     const vocabulary = await withWorkspace(session.workspace_id, async (db) => {
-      const cal = await calendarAttendees(db, session);
       const names = [
         ...(snapshot?.participants ?? []).map((p) => p.name),
-        ...cal.attendees.map((a) => a.name ?? ""),
         ...(snapshot?.segments ?? []).map((s) => s.speaker ?? ""),
       ].filter(Boolean);
       return vocabularyForSession(db, session, { includeCustom: !!session.features?.custom_vocab, names });
@@ -218,7 +217,8 @@ const transcribe: Handler = async (payload, job) => {
     ]);
 
     // C15: speakers, the provider's participants and the invitation's
-    // attendees, matched to workspace members by email.
+    // attendees (emails and the organiser flag, no names), matched to
+    // workspace members by email.
     const cal = await calendarAttendees(db, session);
     const roster = mergeRoster(snapshot?.participants ?? [], cal.attendees);
     const labels = [...new Set(utterances.map((u) => u.speaker_label).filter((l): l is string => !!l))];

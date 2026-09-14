@@ -36,6 +36,7 @@ import {
 } from "../storage";
 import { toE164 } from "../../phone";
 import { readMe } from "./auth";
+import { WHATSAPP_CONSENT_TEXTS, WHATSAPP_CONSENT_VERSION } from "./delivery";
 
 /**
  * Profile, preferences, security, team and the data lifecycle.
@@ -333,6 +334,13 @@ export const PATCH_preferences = route(async ({ principal, request }) => {
             JSON.stringify({
               surface,
               explicit_checkbox: body.whatsapp_consent === true,
+              // The wording that checkbox shows (onboarding.delivery.consent). FR-INT-021
+              ...(body.whatsapp_consent === true
+                ? {
+                    consent_text: WHATSAPP_CONSENT_VERSION,
+                    consent_wording: WHATSAPP_CONSENT_TEXTS[WHATSAPP_CONSENT_VERSION],
+                  }
+                : {}),
               at: new Date().toISOString(),
               ip: clientIp(request),
               user_agent: request.headers.get("user-agent")?.slice(0, 300) ?? null,

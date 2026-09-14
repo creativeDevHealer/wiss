@@ -11,6 +11,7 @@ import { GCalMark, GoogleG, MeetMark, WhatsAppMark, ZoomMark } from "@/component
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { toE164 } from "@/lib/phone";
+import { WA_NUMBER } from "@/components/modals/shared";
 import { formatAgorot, planPrice, usePlans } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
@@ -26,8 +27,9 @@ import type { TKey } from "@/lib/i18n/translate";
  *     on every move, so the OAuth round trip, a reload or a second device
  *     resumes at the same step. The connect buttons pass return_to so the
  *     provider sends the person back here, not to settings (C18).
- *   - The meeting defaults are the spec's: join every calendar meeting
- *     (FR-ONB-004), summaries to me only (FR-ONB-005).
+ *   - The meeting defaults: join every calendar meeting (FR-ONB-004) and send
+ *     summaries to all participants, as the reference screen does; the first
+ *     send to everyone is held for the owner's confirmation (FR-DLV-003).
  *   - Role has a free-text fallback (FR-ONB-006) and seeds the assistant only
  *     as drafts (FR-ONB-007, done server-side with the completion write). The
  *     business line is kept the same way: a draft no prompt reads until it is
@@ -116,11 +118,11 @@ function initialAnswers(me: MeLite): Answers {
     role_other: "",
     // FR-ONB-004: join every calendar meeting by default.
     join_mode: prefs.join_mode === "none" ? "none" : "all",
-    // FR-ONB-005: only me, never "everyone", for someone who has not seen a summary.
-    recipients:
-      prefs.recipients === "owner_and_organiser" || prefs.recipients === "all_participants"
-        ? prefs.recipients
-        : "owner_only",
+    // All participants, as on the reference screen (2.jpg). A new account is
+    // provisioned with "owner_only", which is not a choice anyone made, so it
+    // does not hold the default back. The first send to everyone still waits
+    // for the owner to confirm the address list (FR-DLV-003).
+    recipients: prefs.recipients === "owner_and_organiser" ? prefs.recipients : "all_participants",
     deliver_email: prefs.deliver_email ?? true,
     deliver_whatsapp: prefs.deliver_whatsapp ?? false,
     whatsapp_saved: !!prefs.deliver_whatsapp,
@@ -699,7 +701,7 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
                     aria-describedby="ob-consent-error"
                     className="mt-0.5 size-3.5 shrink-0 accent-[var(--color-brand-600)]"
                   />
-                  <span>{t("onboarding.delivery.consent")}</span>
+                  <span>{t("onboarding.delivery.consent", { number: WA_NUMBER })}</span>
                 </label>
                 <p id="ob-consent-error" role="alert" className="text-[0.75rem] text-[var(--color-danger)] empty:hidden">
                   {consentError ?? ""}

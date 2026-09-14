@@ -13,8 +13,10 @@ import { normaliseForStorage, searchKey } from "./hebrew";
  * misrecognised name propagates into the summary, the action items and the
  * email, and it is the error a user notices first.
  *
- * Harvesting only ever *suggests*: calendar attendee names and words people
- * corrected in transcripts become candidates the settings screen offers.
+ * Harvesting only ever *suggests*: words people corrected in transcripts
+ * become candidates the settings screen offers. Calendar invitations are not a
+ * source — attendee names are never read from a calendar (0044); older
+ * suggestions may still carry source 'calendar'.
  */
 
 export const MAX_TERMS_PER_WORKSPACE = 500;
@@ -87,7 +89,7 @@ export async function suggestTerms(
   db: Db,
   workspaceId: string,
   terms: string[],
-  source: "calendar" | "correction",
+  source: "correction",
 ): Promise<number> {
   let written = 0;
   const seen = new Set<string>();

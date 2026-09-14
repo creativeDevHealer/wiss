@@ -9,7 +9,6 @@ import {
   CircleX,
   CreditCard,
   Download,
-  Link2,
   ListChecks,
   Mail,
   Menu,
@@ -180,7 +179,14 @@ export function TopBar({
         />
         <CaptureButton
           onClick={onJoinLink}
-          icon={<Link2 size={15} className="text-[var(--color-amber-cta)]" />}
+          // The reference marks this one with a small amber dot, not a glyph. It
+          // sits in the same 15px slot as its neighbours' icons, so the three
+          // labels line up; the button's name is still its visible label.
+          icon={
+            <span aria-hidden="true" className="grid size-3.75 shrink-0 place-items-center">
+              <span className="size-1.5 rounded-full bg-[var(--color-amber-cta)] ring-[3px] ring-[color-mix(in_oklab,var(--color-amber-cta)_35%,transparent)]" />
+            </span>
+          }
           label={t("cap.topBar.link")}
         />
         <CaptureButton

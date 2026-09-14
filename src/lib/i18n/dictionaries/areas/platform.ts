@@ -222,10 +222,6 @@ export const platformHe = {
   paywall: {
     title: "בחרו את החבילה שלכם",
     allInclude: "כל החבילות כוללות תמלול, סיכום, שאלות על פגישה וחיפוש.",
-    upTo: "עד {percent}",
-    priceError: "המחיר לא נטען, ולכן אי אפשר לבחור בחבילה כרגע.",
-    savingYear: "חיסכון של {saving} בשנה ({percent})",
-    current: "החבילה הנוכחית",
   },
   billing: {
     status: {
@@ -1110,10 +1106,6 @@ export const platformEn: Mirror<typeof platformHe> = {
   paywall: {
     title: "Choose your plan",
     allInclude: "Every plan includes transcription, summaries, meeting Q&A and search.",
-    upTo: "up to {percent}",
-    priceError: "The price didn't load, so this plan can't be chosen right now.",
-    savingYear: "Save {saving} a year ({percent})",
-    current: "Current plan",
   },
   billing: {
     status: {

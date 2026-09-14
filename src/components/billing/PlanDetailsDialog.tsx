@@ -58,7 +58,7 @@ export function PlanDetailsDialog({
   onRetry,
 }: {
   open: boolean;
-  /** Must be stable: useDialogBehaviour re-runs, and moves focus, when it changes. */
+  /** Any function will do: useDialogBehaviour keeps the latest without re-running. */
   onClose: () => void;
   onNavigate?: () => void;
   quota: QuotaStatus | null;

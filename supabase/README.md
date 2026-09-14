@@ -38,8 +38,9 @@ product owns, `jobs` for the queue.
 | `migrations/0038_billing_accounts.sql` | billing profiles, auto-recharge, tax documents |
 | `migrations/0041_platform_controls.sql` | shared rate limits, idempotency, feature flags, key rotation |
 | `migrations/0042_data_lifecycle.sql` | media-only retention and the complete purge |
+| `migrations/0044_calendar_attendee_names.sql` | strips stored calendar attendee names and the vocabulary suggestions harvested from them |
 
-Numbers 0024, 0026–0028, 0031–0032, 0034–0036, 0039–0040 and 0043–0044 were
+Numbers 0024, 0026–0028, 0031–0032, 0034–0036 and 0039–0040 were
 reserved for parallel work areas and left unused; the runner orders by name, so
 the gaps are harmless.
 

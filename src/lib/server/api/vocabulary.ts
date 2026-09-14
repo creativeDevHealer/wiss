@@ -10,8 +10,8 @@ import { cleanTerm, MAX_TERMS_PER_WORKSPACE, termKey } from "../vocabulary";
 /**
  * Custom vocabulary. FR-ASR-005, FR-ASR-006
  *
- * The workspace's key terms, and the suggestions harvested from calendar
- * attendees and corrected transcripts. Reading is open to every member (the
+ * The workspace's key terms, and the suggestions harvested from corrected
+ * transcripts (calendar names are no longer read). Reading is open to every member (the
  * settings screen explains what the plan does or does not include); adding a
  * term needs the `custom_vocab` feature, because that is what injects it into
  * the recogniser.

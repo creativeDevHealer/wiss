@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Close, Menu } from "@/components/icons";
+import { Close } from "@/components/icons";
 import { NavSidebar, QuotaBanner } from "./NavSidebar";
 import { UtilityRail } from "./UtilityRail";
 import { TopBar } from "./TopBar";
@@ -111,26 +111,30 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
 
   return (
     <div className="flex min-h-dvh">
-      {/* Navigation — persistent on large screens, a drawer below. */}
-      <div
-        data-tour="nav"
-        style={{ width: navWidth }}
-        className="relative hidden shrink-0 border-e border-[var(--line)] lg:block print:hidden"
-      >
-        <div className="sticky top-0 h-dvh">
-          <NavSidebar />
+      {/* Navigation — the home page only, as in the existing app: persistent on
+          large screens, a drawer below (opened from the home page's top bar).
+          Every other page returns home through its header's back arrow. */}
+      {onDashboard ? (
+        <div
+          data-tour="nav"
+          style={{ width: navWidth }}
+          className="relative hidden shrink-0 border-e border-[var(--line)] lg:block print:hidden"
+        >
+          <div className="sticky top-0 h-dvh">
+            <NavSidebar />
+          </div>
+          <ResizeHandle
+            side="inline-end"
+            grow={navGrow}
+            width={navWidth}
+            min={NAV_WIDTH_MIN}
+            max={NAV_WIDTH_MAX}
+            defaultWidth={NAV_WIDTH_DEFAULT}
+            onResize={(w) => set("navWidth", w)}
+            label={t("plat.shell.resizeNav")}
+          />
         </div>
-        <ResizeHandle
-          side="inline-end"
-          grow={navGrow}
-          width={navWidth}
-          min={NAV_WIDTH_MIN}
-          max={NAV_WIDTH_MAX}
-          defaultWidth={NAV_WIDTH_DEFAULT}
-          onResize={(w) => set("navWidth", w)}
-          label={t("plat.shell.resizeNav")}
-        />
-      </div>
+      ) : null}
 
       {drawer ? (
         <div className="fixed inset-0 z-50 lg:hidden">
@@ -161,9 +165,9 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* The capture bar belongs to the home page. Elsewhere it is not shown,
-            except the menu button below `lg`, where the navigation is a drawer
-            and that button is the only way to open it. */}
+        {/* The top bar, like the navigation, belongs to the home page, as in the
+            existing app. Every other page has its own header with a back arrow
+            to the home page (PageHeader). */}
         {onDashboard ? (
           <header className="print:hidden">
             <TopBar
@@ -172,19 +176,7 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
               onOpenMenu={() => setDrawer(true)}
             />
           </header>
-        ) : (
-          <header className="flex h-14 items-center border-b border-[var(--line)] bg-[var(--page)] px-4 lg:hidden print:hidden">
-            <button
-              type="button"
-              onClick={() => setDrawer(true)}
-              aria-label={t("cap.topBar.openMenu")}
-              data-tour="menu"
-              className="grid size-9 place-items-center rounded-lg text-[var(--ink-2)] transition hover:bg-[var(--sunken)]"
-            >
-              <Menu size={18} />
-            </button>
-          </header>
-        )}
+        ) : null}
         {/* A block, not a flex column: pages centre themselves with mx-auto and
             a max width, which a column's stretch alignment would shrink-wrap. */}
         <div className="min-w-0 flex-1">

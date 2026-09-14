@@ -11,7 +11,9 @@ import { searchKey } from "./hebrew";
  *              provider attributed speech, anonymous "S1…" where only the
  *              recogniser separated voices;
  *   provider   the bot's participant list (names, sometimes emails);
- *   calendar   the invitation's attendees (emails, the organiser flag).
+ *   calendar   the invitation's attendees: emails and the organiser flag
+ *              only. Names are never read from a calendar — every name here
+ *              is the meeting's own (0044).
  *
  * Emails are matched to workspace members so a participant carries `user_id`,
  * which is what "my action items" resolves through. Renames a user made are
@@ -24,8 +26,8 @@ export interface RosterEntry {
   organizer: boolean;
 }
 
+/** An invitee as the calendar sync stores it: no name (see the header). */
 export interface CalendarAttendee {
-  name?: string | null;
   email?: string | null;
   organizer?: boolean;
   self?: boolean;
@@ -63,8 +65,9 @@ export function anonymousDisplayName(label: string): string {
 
 /**
  * Provider participants and calendar attendees as one list, one entry per
- * person: matched by email first, then by name. The calendar's organiser flag
- * wins; the provider's spelling of a name wins (it is what the meeting showed).
+ * person: matched by email first, then by name. The calendar contributes
+ * emails and the organiser flag; every name is the provider's (it is what the
+ * meeting showed).
  */
 export function mergeRoster(
   provider: { name: string | null; email: string | null }[],
@@ -79,15 +82,12 @@ export function mergeRoster(
     );
   for (const a of calendar) {
     const email = cleanEmail(a.email);
-    const name = cleanName(a.name);
-    if (!email && !name) continue;
-    const existing = find(email, name);
+    if (!email) continue;
+    const existing = find(email, null);
     if (existing) {
-      existing.email ??= email;
-      existing.name ??= name;
       existing.organizer ||= !!a.organizer;
     } else {
-      out.push({ name, email, organizer: !!a.organizer });
+      out.push({ name: null, email, organizer: !!a.organizer });
     }
   }
   for (const p of provider) {
@@ -119,9 +119,13 @@ export async function calendarAttendees(
   const attendees = Array.isArray(row?.attendees) ? row!.attendees : [];
   const organizerEmail = cleanEmail(row?.organizer_email);
   return {
+    // Field by field, not spread: a row synced before 0044 may still carry a
+    // name, and it is not read.
     attendees: attendees.map((a) => ({
-      ...a,
+      email: a.email ?? null,
       organizer: !!a.organizer || (!!organizerEmail && cleanEmail(a.email) === organizerEmail),
+      self: !!a.self,
+      response: a.response ?? null,
     })),
     organizerEmail,
   };

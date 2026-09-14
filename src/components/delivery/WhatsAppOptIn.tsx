@@ -137,8 +137,6 @@ export function WhatsAppOptIn({
             brand: <bdi>{brand.name}</bdi>,
             number: <bdi>{WA_BUSINESS_NUMBER}</bdi>,
             stop: <strong>STOP</strong>,
-            // The Hebrew opt-out word the inbound matcher also accepts (optout.ts).
-            stopHe: <strong>{t("cap.whatsapp.stopHe")}</strong>,
           })}
         </span>
       </label>

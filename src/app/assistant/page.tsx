@@ -238,7 +238,7 @@ export default function AssistantPage() {
   if (!detail || !form) {
     return (
       <>
-        <PageHeader title={brand.name} subtitle={t("cap.assistant.tagline")} />
+        <PageHeader title={brand.name} subtitle={t("cap.assistant.tagline")} width="narrow" />
         <main id="main" className="mx-auto max-w-5xl px-6 py-8">
           <div role="alert" className="surface p-6 text-[0.9rem] text-[var(--ink-2)]">
             <p>{t("cap.assistant.loadFailed")}</p>
@@ -255,7 +255,8 @@ export default function AssistantPage() {
 
   return (
     <>
-      <PageHeader title={brand.name} subtitle={t("cap.assistant.subtitle")} />
+      {/* The reference screen tops the wide two-column page with the narrow band, like record and upload. */}
+      <PageHeader title={brand.name} subtitle={t("cap.assistant.subtitle")} width="narrow" />
 
       <main id="main" className="mx-auto max-w-5xl px-6 py-8">
         <div className="flex flex-col-reverse gap-8 lg:flex-row">
@@ -540,6 +541,13 @@ function kbErrorText(err: unknown, maxBytes: number, t: Translator): string {
   return t("cap.assistant.kb.errors.failed");
 }
 
+/**
+ * The formats the drop area names, in the reference screen's order. Every
+ * extension the server accepts (limits.kb_extensions — MD, TSV, JSON, DOCX as
+ * well) can still be chosen and dropped; the line names the common four.
+ */
+const KB_NAMED = ["csv", "txt", "doc", "pdf"];
+
 function indexErrorText(error: string, t: Translator): string {
   return /no extractable text/i.test(error) ? t("cap.assistant.kb.errors.noText") : t("cap.assistant.kb.errors.indexFailed");
 }
@@ -560,6 +568,8 @@ function KnowledgeBase({
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const docs = detail.documents;
   const exts = detail.limits.kb_extensions;
+  const named = KB_NAMED.filter((e) => exts.includes(e));
+  const shownExts = named.length ? named : exts;
   const pendingCount = docs.filter((d) => d.index_status === "pending").length;
 
   // The store's list is what other screens read.
@@ -731,7 +741,7 @@ function KnowledgeBase({
         </span>
         <span className="text-[0.6875rem] text-[var(--muted)]">
           {t.rich("cap.assistant.kb.limit", {
-            exts: <bdi>{exts.map((e) => e.toUpperCase()).join(", ")}</bdi>,
+            exts: <bdi>{shownExts.map((e) => e.toUpperCase()).join(", ")}</bdi>,
             max: <bdi>{formatBytes(detail.limits.kb_max_bytes)}</bdi>,
           })}
         </span>

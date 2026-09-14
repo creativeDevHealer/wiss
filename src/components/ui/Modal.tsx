@@ -7,6 +7,15 @@ import {
 import { useT } from "@/lib/i18n/client";
 
 /**
+ * The dialogs open right now, oldest first. Only the last one — the dialog on
+ * top — answers Escape and Tab, so Escape in a dialog opened from the mobile
+ * navigation drawer closes that dialog and leaves the drawer behind it open.
+ * Every dialog listens on document for the same keypress, which is why
+ * stopPropagation could not tell them apart.
+ */
+const openDialogs: object[] = [];
+
+/**
  * Dialog behaviour shared by every modal surface: body scroll lock, Escape to
  * dismiss, a focus trap, and focus restored to the opener on close (NFR-011).
  * Split out so a dialog with its own chrome gets the same handling.
@@ -17,9 +26,18 @@ export function useDialogBehaviour(
   panelRef: RefObject<HTMLDivElement | null>,
 ) {
   const openerRef = useRef<HTMLElement | null>(null);
+  // Read through a ref. Callers pass inline functions (the drawer does), and
+  // re-running the effect on each render would move focus back to the panel
+  // and re-stack the dialog above the one opened from it.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
+    const entry = {};
+    openDialogs.push(entry);
     openerRef.current = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -36,9 +54,10 @@ export function useDialogBehaviour(
     panelRef.current?.focus();
 
     const onKey = (e: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== entry) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -58,10 +77,12 @@ export function useDialogBehaviour(
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
+      const at = openDialogs.indexOf(entry);
+      if (at !== -1) openDialogs.splice(at, 1);
       document.body.style.overflow = prevOverflow;
       openerRef.current?.focus?.();
     };
-  }, [open, onClose, panelRef]);
+  }, [open, panelRef]);
 }
 
 /**
@@ -115,13 +136,18 @@ export function Modal({
               <p className="mt-0.5 text-[0.8125rem] text-[var(--ink-2)]">{subtitle}</p>
             ) : null}
           </div>
+          {/* The reference draws the ✕ on a small grey disc, level with the
+              middle of the header band whether the title has one line or
+              two. The 28px button around the disc keeps it easy to hit. */}
           <button
             type="button"
             onClick={onClose}
             aria-label={t("common.close")}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--ink-2)] transition hover:bg-[var(--on-clouds-chip)]"
+            className="group grid size-7 shrink-0 place-items-center self-center rounded-full"
           >
-            <Close size={18} />
+            <span className="grid size-3.5 place-items-center rounded-full bg-[color-mix(in_oklab,var(--line-strong)_45%,var(--surface))] text-[var(--ink-2)] transition group-hover:bg-[color-mix(in_oklab,var(--line-strong)_70%,var(--surface))] group-hover:text-[var(--ink)]">
+              <Close size={14} />
+            </span>
           </button>
         </div>
 

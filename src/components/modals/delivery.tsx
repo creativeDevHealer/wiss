@@ -66,9 +66,10 @@ function whatsappUnavailable(s: DeliverySettings | null, t: Translator): string 
  * FR-DLV-021, FR-INT-021.
  *
  * The number is normalised with lib/phone.ts as it is typed — the function the
- * server uses. The consent wording is cap.whatsapp.consent, unchanged: the
- * server stores each consent against that wording's version
- * (whatsapp_optin.he.v1) as evidence, so it is not re-worded here.
+ * server uses. The consent wording is cap.whatsapp.consent — the reference
+ * dialog's sentence. The server stores each consent against that wording's
+ * version (WHATSAPP_CONSENT_VERSION, whatsapp_optin.he.v2, in api/delivery.ts)
+ * as evidence, so re-wording it means a new version there, never an edit here.
  */
 export function ConnectWhatsAppModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT();
@@ -223,8 +224,6 @@ export function ConnectWhatsAppModal({ open, onClose }: { open: boolean; onClose
                 brand: <bdi>{brand.name}</bdi>,
                 number: <bdi>{WA_NUMBER}</bdi>,
                 stop: <strong>STOP</strong>,
-                // The Hebrew opt-out word the inbound matcher also accepts (optout.ts).
-                stopHe: <strong>{t("cap.whatsapp.stopHe")}</strong>,
               })}
             </span>
           </label>

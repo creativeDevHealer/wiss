@@ -292,7 +292,9 @@ export const he = {
       phoneLabel: "מספר טלפון",
       phonePlaceholder: "מספר טלפון (05X-XXXXXXX)",
       phoneInvalid: "המספר אינו תקין. הקלידו מספר נייד, לדוגמה 050-1234567.",
-      consent: "אני מאשר/ת קבלת סיכומי פגישות ב־WhatsApp למספר הזה. אפשר להפסיק בכל רגע בהשבת STOP או בהגדרות.",
+      // The reference dialog's (18) sentence — cap.whatsapp.consent, recorded as whatsapp_optin.he.v2 (api/delivery.ts).
+      consent:
+        "אני מסכים/ה לקבל סיכומי פגישות אוטומטיים ב-WhatsApp מ-{brand} (מהמספר {number}). ניתן לבטל בכל עת בשליחת STOP בוואטסאפ, או דרך מסך זה.",
       consentRequired: "כדי להפעיל WhatsApp יש לאשר קבלת הודעות.",
       saveFailed: "לא הצלחנו לשמור את ערוצי השליחה. נסו שוב.",
       noneSelected: "בלי ערוץ שליחה, הסיכומים יחכו לכם באפליקציה.",

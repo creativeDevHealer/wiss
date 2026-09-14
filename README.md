@@ -108,7 +108,7 @@ src/lib/server/
   quota.ts        the hold/consume/release ledger (§14)
   jobs.ts         queue, retry policies, schedules (§17)
   sessions.ts     the one state machine every capture path converges on (§7)
-  participants.ts speaker names from the bot, calendar attendees, workspace members
+  participants.ts speaker names from the bot, calendar attendee emails, workspace members
   understand.ts   summarisation, extraction, the §10.2 validation pipeline
   retrieval.ts    chunking, hybrid search, the citation gate (§11)
   prompts.ts      versioned prompts and their schemas (§10.1)
@@ -211,7 +211,7 @@ provider string.
 existing bot). "Meeting ended" never means "recording ready": the recording is
 waited for, and if none arrives the bot's own live transcript — with speaker
 names — becomes the record, so a completed meeting is never lost. Speaker names
-come from the bot and calendar attendees; the bot leaves when idle or at the
+come from the meeting itself (calendar invitations add emails, never names); the bot leaves when idle or at the
 plan's session cap.
 
 **Ingest** probes the real duration with ffmpeg (quota is held against it, not
@@ -279,12 +279,12 @@ reproducing; the layout is unchanged, only the behaviour.
 
 | Benchmark | Here | Requirement |
 |---|---|---|
-| Summary recipients default to *all participants* | Defaults to *only me*; the first all-participants send lists the addresses and waits for confirmation | FR-ONB-005, FR-DLV-003 |
+| Summary recipients default to *all participants* | Kept as the reference shows (owner's decision, overriding FR-ONB-005); the first all-participants send still lists the addresses and waits for confirmation | FR-ONB-005, FR-DLV-003 |
 | Every plan renders `0₪` | Prices from live plan data; a missing price is an error state that blocks checkout | FR-BIL-011 |
 | Seats: 3 on pricing, 5 in team settings | One number from `app.plans` | FR-TEA-009 |
 | Role silently writes first-person business context | Written as a labelled draft, excluded from prompts until confirmed | FR-RTA-014 |
 | Mic-only is the recording default | Mic + system is the default, marked *recommended* | FR-CAP-020 |
-| Onboarding ends on a card wall | Ends on the first capture; Free and the trial offered with equal weight after the first summary | FR-ONB-012/013 |
+| Onboarding ends on a card wall | Kept as the reference shows (owner's decision, overriding FR-ONB-012): step 9/9 offers the 7-day Pro trial or continuing free; the choice is recorded, so the dashboard's plan prompt doesn't ask again | FR-ONB-012/013 |
 | Calendar requested five times | Once in onboarding, once as a dismissible dashboard prompt | FR-ONB-014 |
 | Language policy differs between settings and FAQ | One sentence, one source (`src/lib/language-policy.ts`) | FR-ASR-004 |
 
