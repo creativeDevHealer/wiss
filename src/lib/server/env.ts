@@ -238,7 +238,7 @@ export const env = {
    */
   twilioContentSidSummary: read("TWILIO_CONTENT_SID_SUMMARY"),
   /** Meta: the approved template's name and language for the same message. */
-  whatsappTemplateSummary: read("WHATSAPP_TEMPLATE_SUMMARY") ?? "meeting_summary",
+  whatsappTemplateSummary: read("WHATSAPP_TEMPLATE_SUMMARY") ?? read("WHATSAPP_TEMPLATE_NAME") ?? "meeting_summary",
   whatsappTemplateLanguage: read("WHATSAPP_TEMPLATE_LANG") ?? "he",
   /**
    * The assistant's generation stage (§12.2). The classifier in front of it is
