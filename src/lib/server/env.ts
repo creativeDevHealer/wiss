@@ -165,8 +165,11 @@ export const env = {
   emailProviderKey: read("RESEND_API_KEY") ?? read("EMAIL_PROVIDER_KEY"),
   emailFrom: read("EMAIL_FROM") ?? "Wiss <no-reply@example.com>",
   whatsappProvider: read("WHATSAPP_PROVIDER") ?? "meta",
-  whatsappPhoneId: read("WHATSAPP_PHONE_ID") ?? read("WHATSAPP_BUSINESS_PHONE_NUMBER_ID"),
-  whatsappToken: read("WHATSAPP_TOKEN") ?? read("WHATSAPP_BUSINESS_ACCESS_TOKEN"),
+  whatsappPhoneId:
+    read("WHATSAPP_PHONE_ID") ?? read("WHATSAPP_BUSINESS_PHONE_NUMBER_ID") ?? read("WHATSAPP_PHONE_NUMBER_ID"),
+  whatsappToken: read("WHATSAPP_TOKEN") ?? read("WHATSAPP_BUSINESS_ACCESS_TOKEN") ?? read("WHATSAPP_ACCESS_TOKEN"),
+  /** The Graph API version in the Cloud API's URL ("v24.0"). */
+  whatsappApiVersion: read("WHATSAPP_API_VERSION") ?? "v24.0",
   whatsappVerifyToken: read("WHATSAPP_BUSINESS_VERIFY_TOKEN"),
   /** Meta signs inbound webhooks with the app secret (X-Hub-Signature-256). */
   whatsappAppSecret: read("WHATSAPP_APP_SECRET"),

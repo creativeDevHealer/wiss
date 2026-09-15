@@ -566,7 +566,7 @@ function metaAdapter(): WhatsappAdapter {
       // through one row and one job. What that cannot cover is a retried
       // timeout after Meta had accepted the message; that is the price of
       // retrying timeouts, and the reason a malformed 2xx below is not retried.
-      const res = await post("meta", `https://graph.facebook.com/v21.0/${env.whatsappPhoneId}/messages`, {
+      const res = await post("meta", `https://graph.facebook.com/${env.whatsappApiVersion}/${env.whatsappPhoneId}/messages`, {
         headers: {
           authorization: `Bearer ${env.whatsappToken}`,
           "content-type": "application/json",

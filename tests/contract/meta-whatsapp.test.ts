@@ -2,7 +2,8 @@
  * Contract: the Meta WhatsApp Cloud API as whatsapp() in adapters/delivery.ts
  * calls it with WHATSAPP_PROVIDER=meta.
  *
- * Pins POST https://graph.facebook.com/v21.0/{phone-number-id}/messages
+ * Pins POST https://graph.facebook.com/v24.0/{phone-number-id}/messages (the
+ * default WHATSAPP_API_VERSION)
  * (bearer token, a `template` message — never free text — with the approved
  * template's name and language and positional body parameters sanitised the
  * way Meta requires, a bounding abort signal, and no idempotency header: the
@@ -29,7 +30,7 @@ import {
 } from "../../src/lib/server/adapters/delivery";
 import { fixture, jsonBody, rejection, withFetch, type RecordedResponse } from "./harness";
 
-const ENDPOINT = "https://graph.facebook.com/v21.0/106540352242922/messages";
+const ENDPOINT = "https://graph.facebook.com/v24.0/106540352242922/messages";
 const MESSAGE: WhatsappTemplateMessage = {
   to: "+972501234567",
   template: "meeting_summary",
