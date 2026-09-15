@@ -157,7 +157,14 @@ test("My Meetings' filters read a calendar meeting as a failed bot meeting that 
   assert.equal(shows({ max_duration: "900" }), true);
   assert.equal(shows({ min_duration: "900", max_duration: "3600" }), false);
   // Folders (and "unfiled"), favourites, tags and participants hold sessions only.
-  for (const params of [{ folder_id: "f1" }, { folder_id: "none" }, { favorite: "1" }, { tag: "sales" }, { participant: "dana" }]) {
+  const sessionOnly: Record<string, string>[] = [
+    { folder_id: "f1" },
+    { folder_id: "none" },
+    { favorite: "1" },
+    { tag: "sales" },
+    { participant: "dana" },
+  ];
+  for (const params of sessionOnly) {
     assert.equal(shows(params), false, JSON.stringify(params));
   }
 });
