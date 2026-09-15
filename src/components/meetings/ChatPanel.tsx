@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { FileText, Sparkles } from "@/components/icons";
-import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatClock, formatDate } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
@@ -10,7 +9,7 @@ import type { TKey } from "@/lib/i18n/translate";
 import { API, api } from "@/lib/store";
 
 /**
- * Chat over one meeting. FR-SUM-020–023, C13, C17.
+ * Chat over one meeting — the "Ask Wiss" tab. FR-SUM-020–023, C13, C17.
  *
  * The answer streams in as the model writes it (SSE), shown as a draft; when
  * it ends, the server's gated answer replaces the draft — citations checked,
@@ -18,6 +17,12 @@ import { API, api } from "@/lib/store";
  * artefacts directly: a client-ready recap, a follow-up email draft, every
  * question the other side asked. Reference documents from the knowledge base
  * that an answer used are named under it.
+ *
+ * Laid out as the existing app: before the first question, a tinted sparkles
+ * tile, one muted line and three starter chips, centred near the top; the
+ * question box pinned to the bottom under a rule, its send button at the inline
+ * end. The quick actions are small links under the chips. Before there is a
+ * transcript everything looks the same, and a question says what it waits for.
  */
 
 interface Citation {
@@ -49,6 +54,9 @@ interface Message {
 }
 
 type Intent = "answer" | "recap" | "follow_up_email" | "prospect_questions";
+
+/** The existing app's three starter questions, each sent as it reads. */
+const STARTERS: TKey[] = ["mtg.chat.chipPoints", "mtg.chat.chipDecisions", "mtg.chat.chipActions"];
 
 /** The label is also the question sent, in the interface language; the intent drives the server. */
 const QUICK: { intent: Intent; label: TKey }[] = [
@@ -92,7 +100,8 @@ export function ChatPanel({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
-  const listEnd = useRef<HTMLDivElement>(null);
+  const [waiting, setWaiting] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
 
   // FR-SUM-023: the conversation persists per meeting.
   useEffect(() => {
@@ -127,8 +136,10 @@ export function ChatPanel({
     };
   }, [sessionId]);
 
+  // The newest message stays in view — scrolling the panel, never the page.
   useEffect(() => {
-    listEnd.current?.scrollIntoView({ block: "end" });
+    const box = scroller.current;
+    if (box && messages.length) box.scrollTop = box.scrollHeight;
   }, [messages]);
 
   const update = (key: string, patch: Partial<Message> | ((m: Message) => Partial<Message>)) =>
@@ -147,7 +158,11 @@ export function ChatPanel({
 
   async function send(question: string, intent: Intent) {
     const q = question.trim();
-    if (!q || busy || !enabled) return;
+    if (!q || busy) return;
+    if (!enabled) {
+      setWaiting(true);
+      return;
+    }
     const aiKey = nextKey();
     setMessages((m) => [
       ...m,
@@ -224,121 +239,154 @@ export function ChatPanel({
     }
   }
 
-  return (
-    <div className="flex h-full flex-col">
-      <div className="mb-3 flex flex-wrap gap-1.5" aria-label={t("mtg.chat.quickLabel")}>
-        {QUICK.map((q) => (
-          <button
-            key={q.intent}
-            type="button"
-            onClick={() => void send(t(q.label), q.intent)}
-            disabled={busy || !enabled}
-            className="rounded-full bg-[var(--sunken)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--ink-2)] transition hover:bg-[var(--tint-brand)] hover:text-[var(--accent-brand-strong)] disabled:opacity-50"
-          >
-            {t(q.label)}
-          </button>
-        ))}
-      </div>
+  const quickActions = (className: string) => (
+    <div role="group" aria-label={t("mtg.chat.quickLabel")} className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.75rem] ${className}`}>
+      {QUICK.map((q) => (
+        <button
+          key={q.intent}
+          type="button"
+          onClick={() => void send(t(q.label), q.intent)}
+          disabled={busy}
+          className="text-[var(--muted)] underline-offset-2 transition hover:text-[var(--accent-brand-strong)] hover:underline disabled:opacity-50"
+        >
+          {t(q.label)}
+        </button>
+      ))}
+    </div>
+  );
 
-      <div className="flex-1 space-y-3" aria-live="polite">
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto scroll-thin px-4 py-6 lg:px-6" aria-live="polite">
         {history === "loading" ? (
-          <p className="inline-flex items-center gap-2 py-6 text-[0.8125rem] text-[var(--muted)]">
+          <p className="flex items-center justify-center gap-2 py-6 text-[0.8125rem] text-[var(--muted)]">
             <Spinner size={13} /> {t("mtg.chat.loading")}
           </p>
         ) : messages.length === 0 ? (
-          <p className="py-6 text-center text-[0.875rem] leading-6 text-[var(--muted)]">
-            {enabled ? t("mtg.chat.emptyEnabled") : t("mtg.chat.emptyDisabled")}
-            {history === "failed" ? <span className="block text-[0.75rem]">{t("mtg.chat.historyFailed")}</span> : null}
-          </p>
-        ) : (
-          messages.map((m) => (
-            <div
-              key={m.key}
-              aria-busy={m.state === "streaming" || undefined}
-              className={`rounded-xl px-3.5 py-2.5 text-[0.875rem] leading-6 ${
-                m.role === "user"
-                  ? "bg-[var(--color-brand-600)] text-white"
-                  : m.state === "error"
-                    ? "bg-[var(--color-danger-soft)] text-[var(--color-danger)]"
-                    : "bg-[var(--sunken)] text-[var(--ink)]"
-              }`}
-            >
-              {m.role === "ai" && m.state === "streaming" ? (
-                <span className="mb-1 flex items-center gap-1.5 text-[0.6875rem] text-[var(--muted)]">
-                  <Spinner size={11} /> {m.stage}
-                </span>
-              ) : null}
-              {m.role === "ai" && m.state === "notfound" ? (
-                // §11.3: say so, and name what was searched. Never an answer
-                // from general knowledge.
-                <span>
-                  {t("mtg.chat.notFound", {
-                    date: m.searched?.from ? ` (${formatDate(m.searched.from, t.locale)})` : "",
-                  })}
-                </span>
-              ) : (
-                <span dir="auto" className="whitespace-pre-line">
-                  {m.text}
-                </span>
-              )}
-              {/* FR-SUM-021: timestamps, one click from the line. */}
-              {m.role === "ai" && m.state === "done" && (m.citations?.length || m.sources?.length) ? (
-                <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  {m.citations?.map((c) => (
-                    <button
-                      key={c.utterance_id}
-                      type="button"
-                      onClick={() => onCite(c.utterance_id)}
-                      title={c.quote}
-                      className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[0.6875rem] font-bold text-[var(--accent-brand-strong)] hover:underline"
-                    >
-                      <bdi dir="ltr">{formatClock(c.start_ms)}</bdi>
-                    </button>
-                  ))}
-                  {m.sources?.map((s) => (
-                    <span
-                      key={s.document_id}
-                      className="inline-flex items-center gap-1 rounded bg-[var(--surface)] px-1.5 py-0.5 text-[0.6875rem] text-[var(--muted)]"
-                    >
-                      <FileText size={11} /> <bdi>{s.filename}</bdi>
-                    </span>
-                  ))}
-                </span>
-              ) : null}
-              {m.role === "ai" && m.state === "done" && m.text ? (
+          <div className="flex flex-col items-center pt-4 text-center">
+            <span className="grid size-12 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
+              <Sparkles size={22} />
+            </span>
+            <p className="mt-3 text-[0.875rem] text-[var(--muted)]">{t("mtg.chat.askTitle")}</p>
+            <div role="group" aria-label={t("mtg.chat.suggestionsLabel")} className="mt-4 flex max-w-lg flex-wrap justify-center gap-2">
+              {STARTERS.map((key) => (
                 <button
+                  key={key}
                   type="button"
-                  onClick={() => void copy(m)}
-                  className="mt-1 block text-[0.6875rem] text-[var(--muted)] hover:underline"
+                  onClick={() => void send(t(key), "answer")}
+                  disabled={busy}
+                  className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-3.5 py-1.5 text-[0.8125rem] text-[var(--ink-2)] shadow-[var(--shadow-card)] transition hover:border-[var(--color-brand-300)] hover:text-[var(--accent-brand-strong)] disabled:opacity-60"
                 >
-                  {copied === m.key ? t("mtg.common.copied") : t("mtg.common.copy")}
+                  {t(key)}
                 </button>
-              ) : null}
+              ))}
             </div>
-          ))
+            {quickActions("mt-4 justify-center")}
+            {waiting || history === "failed" ? (
+              <p className="mt-4 text-[0.75rem] leading-5 text-[var(--muted)]">
+                {waiting ? t("mtg.chat.emptyDisabled") : null}
+                {history === "failed" ? <span className="block">{t("mtg.chat.historyFailed")}</span> : null}
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {messages.map((m) => (
+              <div
+                key={m.key}
+                aria-busy={m.state === "streaming" || undefined}
+                className={`rounded-xl px-3.5 py-2.5 text-[0.875rem] leading-6 ${
+                  m.role === "user"
+                    ? "bg-[var(--color-brand-600)] text-white"
+                    : m.state === "error"
+                      ? "bg-[var(--color-danger-soft)] text-[var(--color-danger)]"
+                      : "bg-[var(--sunken)] text-[var(--ink)]"
+                }`}
+              >
+                {m.role === "ai" && m.state === "streaming" ? (
+                  <span className="mb-1 flex items-center gap-1.5 text-[0.6875rem] text-[var(--muted)]">
+                    <Spinner size={11} /> {m.stage}
+                  </span>
+                ) : null}
+                {m.role === "ai" && m.state === "notfound" ? (
+                  // §11.3: say so, and name what was searched. Never an answer
+                  // from general knowledge.
+                  <span>
+                    {t("mtg.chat.notFound", {
+                      date: m.searched?.from ? ` (${formatDate(m.searched.from, t.locale)})` : "",
+                    })}
+                  </span>
+                ) : (
+                  <span dir="auto" className="whitespace-pre-line">
+                    {m.text}
+                  </span>
+                )}
+                {/* FR-SUM-021: timestamps, one click from the line. */}
+                {m.role === "ai" && m.state === "done" && (m.citations?.length || m.sources?.length) ? (
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {m.citations?.map((c) => (
+                      <button
+                        key={c.utterance_id}
+                        type="button"
+                        onClick={() => onCite(c.utterance_id)}
+                        title={c.quote}
+                        className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[0.6875rem] font-bold text-[var(--accent-brand-strong)] hover:underline"
+                      >
+                        <bdi dir="ltr">{formatClock(c.start_ms)}</bdi>
+                      </button>
+                    ))}
+                    {m.sources?.map((s) => (
+                      <span
+                        key={s.document_id}
+                        className="inline-flex items-center gap-1 rounded bg-[var(--surface)] px-1.5 py-0.5 text-[0.6875rem] text-[var(--muted)]"
+                      >
+                        <FileText size={11} /> <bdi>{s.filename}</bdi>
+                      </span>
+                    ))}
+                  </span>
+                ) : null}
+                {m.role === "ai" && m.state === "done" && m.text ? (
+                  <button
+                    type="button"
+                    onClick={() => void copy(m)}
+                    className="mt-1 block text-[0.6875rem] text-[var(--muted)] hover:underline"
+                  >
+                    {copied === m.key ? t("mtg.common.copied") : t("mtg.common.copy")}
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
         )}
-        <div ref={listEnd} />
       </div>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send(draft, "answer");
-        }}
-        className="mt-4 flex items-center gap-2"
-      >
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={enabled ? t("mtg.chat.placeholder") : t("mtg.chat.waiting")}
-          aria-label={t("mtg.chat.inputLabel")}
-          disabled={!enabled}
-          className="field h-10 flex-1 text-[0.875rem]"
-        />
-        <Button size="md" type="submit" icon={<Sparkles size={14} />} disabled={busy || !enabled || !draft.trim()}>
-          {t("mtg.common.send")}
-        </Button>
-      </form>
+      <div className="shrink-0 border-t border-[var(--line)] px-4 py-3.5 lg:px-6">
+        {messages.length > 0 ? quickActions("mb-2.5") : null}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send(draft, "answer");
+          }}
+          className="flex items-center gap-2"
+        >
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={t("mtg.chat.askPlaceholder")}
+            aria-label={t("mtg.chat.inputLabel")}
+            dir="auto"
+            className="h-11 min-w-0 flex-1 rounded-xl bg-[var(--sunken)] px-4 text-[0.875rem] text-[var(--ink)] outline-none transition placeholder:text-[var(--faint)] focus:ring-2 focus:ring-[var(--color-brand-300)]"
+          />
+          <button
+            type="submit"
+            aria-label={t("mtg.common.send")}
+            disabled={busy}
+            className="grid size-11 shrink-0 place-items-center rounded-xl bg-[var(--tint-brand)] text-[var(--accent-brand)] transition hover:bg-[var(--tint-brand-strong)] disabled:opacity-60"
+          >
+            {busy ? <Spinner size={16} /> : <Sparkles size={18} />}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

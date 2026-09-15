@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Pencil, Plus, RotateCw, TriangleAlert } from "@/components/icons";
+import { ClipboardText, Pencil, Plus, RotateCw, TriangleAlert } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
@@ -20,6 +20,7 @@ import {
   type Workspace,
   type WsSummary,
 } from "./detail";
+import { PanelEmpty } from "./PanelEmpty";
 
 /**
  * The summary. FR-SUM-001–007, §10.5.
@@ -281,21 +282,20 @@ export function SummaryPanel({
     </>
   );
 
+  // As the existing app: a grey clipboard and "no summary available", centred.
+  // With a transcript to summarise, the one action that makes one sits under it.
   if (!s) {
     return (
       <div>
         {banners}
         {!running ? (
-          <div className="py-8 text-center">
-            <p className="text-[0.875rem] text-[var(--muted)]">
-              {ws.utteranceCount ? t("mtg.summary.noneYet") : t("mtg.summary.noTranscript")}
-            </p>
+          <PanelEmpty icon={<ClipboardText size={40} />} text={t("mtg.summary.empty")}>
             {ws.utteranceCount > 0 && ws.canWrite ? (
-              <Button size="sm" variant="secondary" icon={<RotateCw size={13} />} onClick={onRegenerate} className="mt-3">
+              <Button size="sm" variant="secondary" icon={<RotateCw size={13} />} onClick={onRegenerate}>
                 {t("mtg.summary.create")}
               </Button>
             ) : null}
-          </div>
+          </PanelEmpty>
         ) : null}
       </div>
     );

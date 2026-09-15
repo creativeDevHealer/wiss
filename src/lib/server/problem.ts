@@ -46,6 +46,9 @@ export const FAILURE_CODES = {
   llm_timeout: { retryable: true, stage: "summarise" },
   // [pipeline] FR-CAP-030: an upload over the 500 MB limit reached storage anyway.
   media_too_large: { retryable: false, stage: "ingest" },
+  // [meetings] A past calendar meeting nobody recorded, opened from the lists
+  // (POST /calendar/events/:id/session). Nothing was captured; nothing resumes.
+  not_recorded: { retryable: false, stage: "capture" },
 } as const;
 
 export type FailureCode = keyof typeof FAILURE_CODES;

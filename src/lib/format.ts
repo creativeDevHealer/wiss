@@ -63,6 +63,11 @@ export function formatDate(iso: string, locale: Locale = DEFAULT_LOCALE): string
   return dateFormat(locale, "date", { day: "numeric", month: "long" }).format(new Date(iso));
 }
 
+/** "14 September 2026" / "14 בספטמבר 2026" — the meeting page's date line. */
+export function formatLongDate(iso: string, locale: Locale = DEFAULT_LOCALE): string {
+  return dateFormat(locale, "longdate", { day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
+}
+
 export function formatDateTime(iso: string, locale: Locale = DEFAULT_LOCALE): string {
   return dateFormat(locale, "datetime", {
     day: "numeric",

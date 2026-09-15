@@ -61,13 +61,20 @@ export function StatusBadge({ session }: { session: { status: string; failureCod
         {statusLabel(s, t.locale)}
       </Pill>
     );
-  if (s === "failed")
+  if (s === "failed") {
+    // Always "failed" ("נכשל"), as the existing app shows it and as a calendar
+    // meeting's row reads before it is opened; the reason is the tooltip.
+    const reason = session.failureCode ? failureMessage(session.failureCode, t.locale) : null;
     return (
-      <Pill tone="danger">
-        <CircleX size={12} />
-        {session.failureCode ? failureMessage(session.failureCode, t.locale) : statusLabel(s, t.locale)}
-      </Pill>
+      <span title={reason ?? undefined}>
+        <Pill tone="danger">
+          <CircleX size={12} />
+          {statusLabel(s, t.locale)}
+          {reason ? <span className="sr-only">, {reason}</span> : null}
+        </Pill>
+      </span>
     );
+  }
   if (s === "cancelled" || s === "deleted")
     return (
       <Pill tone="neutral">

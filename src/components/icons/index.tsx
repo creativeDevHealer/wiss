@@ -83,6 +83,12 @@ export const Video = tune(Ix.Video);
 /* ---------------- meeting workspace ---------------- */
 export const FileText = tune(Ix.DocumentText);
 export const ListChecks = tune(Ix.TaskSquare);
+/** The meeting page's summary tab and its empty state. */
+export const ClipboardText = tune(Ix.ClipboardText);
+/** The meeting page's tasks tab: a ticked square. */
+export const CheckSquare = tune(Ix.TickSquare);
+/** The meeting page's insights tab. */
+export const BarChart = tune(Ix.Chart);
 export const MessageSquare = tune(Ix.Message);
 export const MessageSquareQuote = tune(Ix.MessageText);
 export const Pencil = tune(Ix.Edit2);

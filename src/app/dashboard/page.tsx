@@ -1,6 +1,6 @@
 "use client";
 
-import { DashboardSkeleton } from "@/components/skeletons";
+import { DashboardSkeleton, RecentMeetingsSkeleton } from "@/components/skeletons";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -435,12 +435,13 @@ function DashboardBody() {
             ) : null}
           </header>
 
-          {rows.length === 0 ? (
-            // Held unseen until the calendar has answered, so an account whose
-            // only past meetings are on the calendar never sees it flash.
-            <div
-              className={`flex flex-col items-center px-6 py-[7.5rem] text-center ${pastMeetings === null ? "invisible" : ""}`}
-            >
+          {pastMeetings === null ? (
+            // Until the calendar has answered as well, so its meetings never pop
+            // in under the sessions, and an account whose only past meetings are
+            // on the calendar never sees "no meetings" flash.
+            <RecentMeetingsSkeleton rows={RECENT_ROWS} />
+          ) : rows.length === 0 ? (
+            <div className="flex flex-col items-center px-6 py-[7.5rem] text-center">
               <span className="grid size-14 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
                 <CalendarDays size={22} />
               </span>

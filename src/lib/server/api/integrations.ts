@@ -4,6 +4,7 @@ import { withUser, withService, withServiceTx, type Db } from "../db";
 import { route, publicRoute, readJson, field, clientIp } from "../http";
 import { problem } from "../problem";
 import { audit } from "../audit";
+import { requireWriter } from "../auth";
 import { capabilities, env } from "../env";
 import { encryptSecret, decryptSecret, newToken } from "../crypto";
 import { enqueueNow, idempotencyKey, QUEUES } from "../jobs";
@@ -813,6 +814,109 @@ export const DELETE_calendarEvent = route(
       metadata: { origin: out.origin },
     });
     return { ok: true, outcome: out.origin === "manual" ? "deleted" : "hidden" };
+  },
+  { rateLimit: EVENT_EDIT_LIMIT },
+);
+
+/**
+ * POST /calendar/events/:id/session — a meeting page for a past calendar
+ * meeting that was never recorded.
+ *
+ * The dashboard and My Meetings list such a meeting as a failed row; opening
+ * it needs a session to open. This creates one: the caller's own meeting only,
+ * once it is over, as a bot meeting failed with `not_recorded` — title, times,
+ * platform and link from the calendar, and nothing else. No quota is held or
+ * consumed (nothing was captured) and nobody is notified (nothing happened).
+ * The event is marked dispatched to it, so the lists show the session once,
+ * as a failed meeting, and no longer the calendar row.
+ *
+ * Idempotent: the event row is locked, and a second press returns the session
+ * the first one created. A meeting still running is refused — the bot may yet
+ * be sent to it.
+ */
+export const POST_calendarSession = route(
+  async ({ principal, params, request }) => {
+    requireWriter(principal);
+    const out = await withUser(principal.userId, async (db) => {
+      const event = await db.maybe<{
+        id: string;
+        workspace_id: string;
+        title: string | null;
+        starts_at: Date;
+        ends_at: Date | null;
+        conference_url: string | null;
+        platform: string | null;
+        is_all_day: boolean;
+        over: boolean;
+        dispatched_session_id: string | null;
+      }>(
+        `select id, workspace_id, title, starts_at, ends_at, conference_url, platform::text as platform,
+                is_all_day, coalesce(ends_at, starts_at) <= now() as over, dispatched_session_id
+           from app.calendar_events
+          where id = $1 and user_id = $2 and hidden_at is null
+          for update`,
+        [params.id, principal.userId],
+      );
+      if (!event) throw problem.notFound("calendar event");
+      if (event.dispatched_session_id) return { sessionId: event.dispatched_session_id, created: false, platform: event.platform };
+      if (event.is_all_day) throw problem.conflict("An all-day event is not a meeting.", { code: "all_day" });
+      if (!event.over) throw problem.conflict("The meeting has not ended yet.", { code: "not_ended" });
+
+      // One opened earlier whose link to the event was since let go (a forced
+      // join frees a failed session) is the same meeting, not a second one.
+      const earlier = await db.maybe<{ id: string }>(
+        `select id from app.sessions
+          where calendar_event_id = $1 and owner_user_id = $2 and failure_code = 'not_recorded'
+            and deleted_at is null
+          order by created_at desc limit 1`,
+        [event.id, principal.userId],
+      );
+      let sessionId = earlier?.id ?? null;
+      if (!sessionId) {
+        const prefs = await db.maybe<{ language: string }>(
+          "select language::text as language from app.user_preferences where user_id = $1",
+          [principal.userId],
+        );
+        const row = await db.one<{ id: string }>(
+          `insert into app.sessions
+             (workspace_id, owner_user_id, title, source, platform, join_url, language, status,
+              failure_code, scheduled_at, started_at, ended_at, calendar_event_id)
+           values ($1,$2,$3,'bot',$4,$5,$6,'failed','not_recorded',$7::timestamptz,$7::timestamptz,$8::timestamptz,$9)
+           returning id`,
+          [
+            event.workspace_id,
+            principal.userId,
+            event.title ?? "",
+            event.platform,
+            event.conference_url,
+            prefs?.language === "en" ? "en" : "he",
+            event.starts_at,
+            event.ends_at,
+            event.id,
+          ],
+        );
+        sessionId = row.id;
+      }
+      await db.query("update app.calendar_events set dispatched_session_id = $3 where id = $1 and user_id = $2", [
+        event.id,
+        principal.userId,
+        sessionId,
+      ]);
+      return { sessionId, created: !earlier, platform: event.platform };
+    });
+
+    if (out.created) {
+      await audit({
+        actorUserId: principal.userId,
+        workspaceId: principal.workspaceId,
+        action: "session.created",
+        targetType: "session",
+        targetId: out.sessionId,
+        ip: clientIp(request),
+        metadata: { created_via: "calendar", calendar_event_id: params.id, failure_code: "not_recorded", platform: out.platform },
+      });
+    }
+    return { session_id: out.sessionId, created: out.created };
   },
   { rateLimit: EVENT_EDIT_LIMIT },
 );

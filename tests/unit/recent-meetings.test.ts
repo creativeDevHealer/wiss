@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   groupRecent,
+  interleaveRecent,
+  matchesArchiveFilters,
+  meetingEnded,
   mergeRecent,
   pastCalendarMeetings,
   pastMeetingsRange,
@@ -110,4 +113,109 @@ test("a heading appears only when it has meetings, in the list's own order", () 
     ],
   );
   assert.deepEqual(groupRecent([], now), []);
+});
+
+test("the platform the listing carries is kept, for My Meetings' platform filter", () => {
+  const now = new Date("2026-09-15T09:00:00Z");
+  assert.deepEqual(pastCalendarMeetings([event({ platform: "zoom" }), event({ id: "e2", platform: null })], now), [
+    { id: "e1", title: "Label | Dev Weekly Meeting", startsAt: "2026-09-14T19:58:00Z", platform: "zoom" },
+    { id: "e2", title: "Label | Dev Weekly Meeting", startsAt: "2026-09-14T19:58:00Z", platform: null },
+  ]);
+});
+
+test("My Meetings' filters read a calendar meeting as a failed bot meeting that never recorded", () => {
+  const meeting = { id: "c1", title: "Label | Dev Weekly Meeting", startsAt: "2026-09-14T19:58:00Z", platform: "zoom" };
+  const shows = (params: Record<string, string>) => matchesArchiveFilters(meeting, { limit: "100", ...params });
+  assert.equal(shows({}), true);
+  // The title, on the §9.4 search key: any case, punctuation ignored, from two letters.
+  assert.equal(shows({ q: "dev WEEKLY" }), true);
+  assert.equal(shows({ q: "label dev" }), true);
+  assert.equal(shows({ q: "standup" }), false);
+  assert.equal(shows({ q: "x" }), true);
+  // A final letter, in the title or the query, never stops a match.
+  const hebrew = { id: "c2", title: "סנכרון עם דן", startsAt: meeting.startsAt };
+  assert.equal(matchesArchiveFilters(hebrew, { q: "עמ דנ" }), true);
+  assert.equal(matchesArchiveFilters(hebrew, { q: "סנכרון עם דן" }), true);
+  // Status: "failed", alone or among others.
+  assert.equal(shows({ status_group: "failed" }), true);
+  assert.equal(shows({ status_group: "ready" }), false);
+  assert.equal(shows({ status: "ready,failed" }), true);
+  assert.equal(shows({ status: "ready" }), false);
+  // Source: the bot's.
+  assert.equal(shows({ source: "bot" }), true);
+  assert.equal(shows({ source: "browser" }), false);
+  assert.equal(shows({ source: "upload" }), false);
+  // Platform: the calendar's, and none when it is not known.
+  assert.equal(shows({ platform: "zoom" }), true);
+  assert.equal(shows({ platform: "meet" }), false);
+  assert.equal(matchesArchiveFilters(hebrew, { platform: "zoom" }), false);
+  // Date range: when it started.
+  assert.equal(shows({ from: "2026-09-14T00:00:00Z", to: "2026-09-14T23:59:59Z" }), true);
+  assert.equal(shows({ from: "2026-09-15T00:00:00Z" }), false);
+  assert.equal(shows({ to: "2026-09-14T12:00:00Z" }), false);
+  // No recording, so no duration: short, never mid or long.
+  assert.equal(shows({ max_duration: "900" }), true);
+  assert.equal(shows({ min_duration: "900", max_duration: "3600" }), false);
+  // Folders (and "unfiled"), favourites, tags and participants hold sessions only.
+  for (const params of [{ folder_id: "f1" }, { folder_id: "none" }, { favorite: "1" }, { tag: "sales" }, { participant: "dana" }]) {
+    assert.equal(shows(params), false, JSON.stringify(params));
+  }
+});
+
+test("calendar meetings join the sessions by date, and rows already shown never move", () => {
+  const firstPage = [
+    { id: "s3", startedAt: "2026-09-14T08:00:00Z" },
+    { id: "s2", startedAt: "2026-09-10T08:00:00Z" },
+  ];
+  const secondPage = [{ id: "s1", startedAt: "2026-09-01T08:00:00Z" }];
+  const meetings = [
+    { id: "c-old", title: "", startsAt: "2026-08-20T08:00:00Z" },
+    { id: "c-new", title: "", startsAt: "2026-09-15T06:00:00Z" },
+    { id: "c-sep5", title: "", startsAt: "2026-09-05T08:00:00Z" },
+    { id: "c-sep12", title: "", startsAt: "2026-09-12T08:00:00Z" },
+  ];
+  const keys = (items: { key: string }[]) => items.map((i) => i.key);
+  // With more to load, a meeting older than every loaded session waits: the
+  // next page may begin with a session newer than it.
+  const first = interleaveRecent(firstPage, meetings, false);
+  assert.deepEqual(keys(first), ["event:c-new", "session:s3", "event:c-sep12", "session:s2"]);
+  // Once the last page is in, the rest follow — below what was already shown.
+  const all = interleaveRecent([...firstPage, ...secondPage], meetings, true);
+  assert.deepEqual(keys(all), [
+    "event:c-new",
+    "session:s3",
+    "event:c-sep12",
+    "session:s2",
+    "event:c-sep5",
+    "session:s1",
+    "event:c-old",
+  ]);
+  assert.deepEqual(keys(all).slice(0, first.length), keys(first));
+  // With no sessions, the calendar alone, newest first; a meeting listed twice shows once.
+  assert.deepEqual(keys(interleaveRecent([], [...meetings, meetings[0]], true)), [
+    "event:c-new",
+    "event:c-sep12",
+    "event:c-sep5",
+    "event:c-old",
+  ]);
+  // At the same minute as a session, a meeting goes after it.
+  assert.deepEqual(keys(interleaveRecent([{ id: "s", startedAt: "2026-09-12T08:00:00Z" }], [meetings[3]], true)), [
+    "session:s",
+    "event:c-sep12",
+  ]);
+});
+
+test("a past calendar meeting opens as a meeting page only once it is over", () => {
+  const now = new Date("2026-09-15T09:00:00Z");
+  const [kept] = pastCalendarMeetings([event({ starts_at: "2026-09-15T08:00:00Z", ends_at: "2026-09-15T08:45:00Z" })], now);
+  assert.equal(kept.endsAt, "2026-09-15T08:45:00Z");
+  assert.equal(meetingEnded(kept, now), true);
+
+  const base = { id: "e", title: "", startsAt: "2026-09-15T08:00:00Z" };
+  // Still running: the bot may yet join it.
+  assert.equal(meetingEnded({ ...base, endsAt: "2026-09-15T09:30:00Z" }, now), false);
+  // No end from the calendar: over once it has started, as the server reads it.
+  assert.equal(meetingEnded({ ...base, endsAt: null }, now), true);
+  assert.equal(meetingEnded(base, now), true);
+  assert.equal(meetingEnded({ ...base, startsAt: "2026-09-15T10:00:00Z" }, now), false);
 });

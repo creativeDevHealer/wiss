@@ -9,7 +9,19 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { EmptyState, IconBadge } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
 import { MeetingRow } from "@/components/meetings/MeetingRow";
+import { CalendarMeetingRow } from "@/components/meetings/CalendarMeetingRow";
 import { WindowedList } from "@/components/meetings/WindowedList";
+import {
+  groupRecent,
+  interleaveRecent,
+  matchesArchiveFilters,
+  pastCalendarMeetings,
+  pastMeetingsRange,
+  type CalendarEventRow,
+  type PastCalendarMeeting,
+  type RecentGroup,
+  type RecentItem,
+} from "@/components/meetings/recentMeetings";
 import {
   BulkBar,
   FolderAccessDialog,
@@ -38,6 +50,12 @@ import type { MeetingSession } from "@/lib/types";
  * scrolled, and the list is windowed, so it stays responsive at thousands of
  * meetings. Loading, failure, an empty archive and a filter with no matches
  * are four different screens.
+ *
+ * With them, as in the existing app, the past calendar meetings the bot never
+ * joined — the "failed" badge, no page of their own. They are read once, over
+ * the calendar's short window (recentMeetings.ts), matched here against the
+ * same filters, and placed among the sessions by date; the whole list sits
+ * under the dashboard's recency headings.
  *
  * The layout follows the reference screens: the heading card with search, AI
  * and filter, and one results card. What they do not show — folders and
@@ -127,6 +145,17 @@ interface ArchiveRow extends MeetingSession {
   participantNames: string[];
 }
 
+/** The windowed list's items: the meetings, and the recency headings between them. */
+type ListItem = RecentItem<ArchiveRow> | { kind: "heading"; key: string; group: RecentGroup };
+
+const GROUP_LABEL: Record<RecentGroup, TKey> = {
+  today: "mtg.dashboard.recentToday",
+  yesterday: "mtg.dashboard.recentYesterday",
+  week: "mtg.dashboard.recentWeek",
+  month: "mtg.dashboard.recentMonth",
+  earlier: "mtg.dashboard.recentEarlier",
+};
+
 interface WireRow {
   id: string;
   title: string;
@@ -202,7 +231,6 @@ export default function MeetingsPage() {
   const { refreshSessions, sessions } = useStore();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [aiMode, setAiMode] = useState(false);
   const [aiResult, setAiResult] = useState<AskResult | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -238,6 +266,9 @@ export default function MeetingsPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
   const [nonce, setNonce] = useState(0);
+  // Past calendar meetings the bot never joined — null until the calendar has
+  // answered. A failed read, or no calendar at all, leaves just the sessions.
+  const [pastMeetings, setPastMeetings] = useState<PastCalendarMeeting[] | null>(null);
 
   const isAdmin = folders.some((f) => f.granted_membership_ids !== undefined);
 
@@ -272,7 +303,7 @@ export default function MeetingsPage() {
 
   const params = useMemo(() => {
     const p: Record<string, string> = { limit: String(PAGE) };
-    if (!aiMode && debouncedQuery.length >= 2) p.q = debouncedQuery;
+    if (debouncedQuery.length >= 2) p.q = debouncedQuery;
     if (view.kind === "favorites") p.favorite = "1";
     else if (view.kind === "unfiled") p.folder_id = "none";
     else if (view.kind === "folder") p.folder_id = view.id;
@@ -288,7 +319,7 @@ export default function MeetingsPage() {
     else if (platform !== "all") p.platform = platform;
     if (debouncedParticipant) p.participant = debouncedParticipant;
     return p;
-  }, [aiMode, debouncedQuery, view, tagFilter, from, to, len, status, source, platform, debouncedParticipant]);
+  }, [debouncedQuery, view, tagFilter, from, to, len, status, source, platform, debouncedParticipant]);
   const paramsKey = JSON.stringify(params) + (impossible ? "|none" : "");
   const liveKey = useRef(paramsKey);
   liveKey.current = paramsKey;
@@ -322,6 +353,22 @@ export default function MeetingsPage() {
     };
   }, [fetchPage, nonce]);
 
+  // Read again whenever the archive is reloaded outright (a retry, a bulk
+  // action); the filters themselves apply here, not on the server.
+  useEffect(() => {
+    let cancelled = false;
+    const now = new Date();
+    const range = pastMeetingsRange(now);
+    api<{ data: CalendarEventRow[] }>(
+      `/calendar/events?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
+    )
+      .then((res) => !cancelled && setPastMeetings(pastCalendarMeetings(res.data, now)))
+      .catch(() => !cancelled && setPastMeetings((prev) => prev ?? []));
+    return () => {
+      cancelled = true;
+    };
+  }, [nonce]);
+
   const loadMore = useCallback(async () => {
     if (!cursor || loadingMore || phase !== "ready") return;
     const key = paramsKey;
@@ -342,6 +389,21 @@ export default function MeetingsPage() {
       setLoadingMore(false);
     }
   }, [cursor, loadingMore, phase, paramsKey, fetchPage]);
+
+  // The calendar meetings these filters keep — none when nothing can match —
+  // placed among the loaded sessions by date, then the whole list under its headings.
+  const items = useMemo(() => {
+    const meetings = impossible || !pastMeetings ? [] : pastMeetings.filter((m) => matchesArchiveFilters(m, params));
+    return interleaveRecent(rows, meetings, !cursor);
+  }, [impossible, pastMeetings, params, rows, cursor]);
+  const listItems = useMemo<ListItem[]>(
+    () =>
+      groupRecent(items).flatMap(({ group, items: grouped }) => [
+        { kind: "heading" as const, key: `heading:${grouped[0].key}`, group },
+        ...grouped,
+      ]),
+    [items],
+  );
 
   function changeView(v: ArchiveView) {
     setView(v);
@@ -394,9 +456,7 @@ export default function MeetingsPage() {
     (platform !== "all" ? 1 : 0) +
     (participant.trim() ? 1 : 0) +
     (tagFilter ? 1 : 0);
-  // In AI mode the question does not narrow the list, but an empty result
-  // under a question reads "no results", not "no meetings yet".
-  const queryActive = aiMode ? query.trim().length > 0 : debouncedQuery.length >= 2;
+  const queryActive = debouncedQuery.length >= 2;
   const narrowed = activeFilters > 0 || queryActive || view.kind !== "all";
   // Folders, favourites and selection organise meetings: they appear once
   // there is something to organise.
@@ -404,7 +464,7 @@ export default function MeetingsPage() {
 
   async function runAsk() {
     const q = query.trim();
-    if (!aiMode || !q || aiBusy) return;
+    if (!q || aiBusy) return;
     setAiBusy(true);
     setAiError(null);
     try {
@@ -455,33 +515,27 @@ export default function MeetingsPage() {
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <form
-              className="relative min-w-[16rem] flex-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void runAsk();
-              }}
-            >
+            {/* The field always searches titles, as you type. AI asks the
+                meetings what is typed there, as the existing app does: faded
+                while the field is empty, highlighted while its answer shows. */}
+            <form className="relative min-w-[16rem] flex-1" onSubmit={(e) => e.preventDefault()}>
               <Search size={15} className="pointer-events-none absolute inset-y-0 start-3.5 my-auto text-[var(--faint)]" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={aiMode ? t("mtg.list.askPlaceholder") : t("mtg.list.searchPlaceholder")}
-                aria-label={aiMode ? t("mtg.list.askLabel") : t("mtg.list.searchLabel")}
+                placeholder={t("mtg.list.searchPlaceholder")}
+                aria-label={t("mtg.list.searchLabel")}
                 className="field h-[2.375rem] py-0 ps-10 text-[0.8125rem]"
               />
             </form>
 
             <button
               type="button"
-              onClick={() => {
-                setAiMode((v) => !v);
-                setAiResult(null);
-                setAiError(null);
-              }}
-              aria-pressed={aiMode}
+              onClick={() => void runAsk()}
+              disabled={!query.trim()}
               aria-label={t("mtg.list.askLabel")}
-              className={toggleClass(aiMode)}
+              aria-busy={aiBusy || undefined}
+              className={`${toggleClass(aiBusy || !!aiResult || !!aiError)} disabled:pointer-events-none disabled:opacity-50`}
             >
               <Sparkles size={14} className="text-[var(--accent-brand)]" />
               {t("mtg.list.askToggle")}
@@ -618,7 +672,7 @@ export default function MeetingsPage() {
             </div>
           ) : null}
 
-          {aiMode && (from || to || participant.trim()) ? (
+          {(aiBusy || aiResult) && (from || to || participant.trim()) ? (
             <p className="mt-2 text-[0.75rem] text-[var(--muted)]">{t("mtg.list.askScope")}</p>
           ) : null}
 
@@ -651,7 +705,10 @@ export default function MeetingsPage() {
         </section>
 
         <section className="surface mt-6 overflow-hidden" aria-busy={phase === "loading" || undefined}>
-          {phase === "loading" ? (
+          {/* The list waits for the calendar too, so its meetings never pop in
+              among the sessions, and an archive whose only past meetings are on
+              it never flashes "no meetings". */}
+          {phase === "loading" || (phase === "ready" && pastMeetings === null) ? (
             <MeetingListSkeleton rows={6} />
           ) : phase === "error" ? (
             <EmptyState
@@ -664,7 +721,7 @@ export default function MeetingsPage() {
                 </Button>
               }
             />
-          ) : rows.length === 0 ? (
+          ) : items.length === 0 ? (
             narrowed ? (
               view.kind === "favorites" && activeFilters === 0 && !queryActive ? (
                 <ArchiveEmpty title={t("mtg.list.noFavTitle")} body={t("mtg.list.noFavBody")} />
@@ -712,43 +769,67 @@ export default function MeetingsPage() {
                 </label>
               ) : null}
               <p className="sr-only" aria-live="polite">
-                {`${t("mtg.list.shown", { count: rows.length })}${cursor ? t("mtg.list.more") : ""}`}
+                {`${t("mtg.list.shown", { count: items.length })}${cursor ? t("mtg.list.more") : ""}`}
               </p>
-              <WindowedList
-                items={rows}
-                rowHeight={ROW_HEIGHT}
-                label={t("mtg.list.listLabel")}
-                onNearEnd={() => void loadMore()}
-                render={(s) => (
-                  <MeetingRow
-                    key={s.id}
-                    session={s}
-                    fixedHeight
-                    participantCount={s.participantCount}
-                    participantNames={s.participantNames}
-                    selectable={selecting}
-                    selected={selected.has(s.id)}
-                    onSelect={(on) =>
-                      setSelected((prev) => {
-                        const next = new Set(prev);
-                        if (on) next.add(s.id);
-                        else next.delete(s.id);
-                        return next;
-                      })
+              {/* The window needs every item one height (NFR-021): a heading takes
+                  a row's, and the calendar rows are held to it here. */}
+              <div className="[&>ul>li]:h-[76px] [&>ul>li]:overflow-hidden">
+                <WindowedList
+                  items={listItems}
+                  rowHeight={ROW_HEIGHT}
+                  label={t("mtg.list.listLabel")}
+                  onNearEnd={() => void loadMore()}
+                  render={(item) => {
+                    if (item.kind === "heading") {
+                      // No divider between a heading and its first row.
+                      return (
+                        <li key={item.key} className="flex items-end border-b-0 px-5 pb-1.5">
+                          <h3 className="text-[0.75rem] font-medium text-[var(--muted)]">{t(GROUP_LABEL[item.group])}</h3>
+                        </li>
+                      );
                     }
-                    onFavorite={(favorite) => setRows((r) => r.map((x) => (x.id === s.id ? { ...x, favorite } : x)))}
-                    onDeleted={() => {
-                      setRows((r) => r.filter((x) => x.id !== s.id));
-                      setSelected((prev) => {
-                        if (!prev.has(s.id)) return prev;
-                        const next = new Set(prev);
-                        next.delete(s.id);
-                        return next;
-                      });
-                    }}
-                  />
-                )}
-              />
+                    if (item.kind === "calendar") {
+                      return (
+                        <CalendarMeetingRow
+                          key={item.key}
+                          meeting={item.meeting}
+                          onDeleted={(id) => setPastMeetings((prev) => prev?.filter((m) => m.id !== id) ?? null)}
+                        />
+                      );
+                    }
+                    const s = item.session;
+                    return (
+                      <MeetingRow
+                        key={item.key}
+                        session={s}
+                        fixedHeight
+                        participantCount={s.participantCount}
+                        participantNames={s.participantNames}
+                        selectable={selecting}
+                        selected={selected.has(s.id)}
+                        onSelect={(on) =>
+                          setSelected((prev) => {
+                            const next = new Set(prev);
+                            if (on) next.add(s.id);
+                            else next.delete(s.id);
+                            return next;
+                          })
+                        }
+                        onFavorite={(favorite) => setRows((r) => r.map((x) => (x.id === s.id ? { ...x, favorite } : x)))}
+                        onDeleted={() => {
+                          setRows((r) => r.filter((x) => x.id !== s.id));
+                          setSelected((prev) => {
+                            if (!prev.has(s.id)) return prev;
+                            const next = new Set(prev);
+                            next.delete(s.id);
+                            return next;
+                          });
+                        }}
+                      />
+                    );
+                  }}
+                />
+              </div>
               {cursor || loadingMore || moreFailed ? (
                 <div className="border-t border-[var(--line)] px-5 py-3 text-center">
                   {moreFailed ? (

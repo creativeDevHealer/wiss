@@ -1,0 +1,72 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { isQuestion, meetingInsights, type InsightLine } from "../../src/components/meetings/insights";
+
+let n = 0;
+const line = (speaker: string, startMs: number, endMs: number, text = "שלום"): InsightLine => ({
+  id: `u${++n}`,
+  speaker,
+  startMs,
+  endMs,
+  text,
+});
+
+test("an empty transcript has no insights", () => {
+  assert.deepEqual(meetingInsights([]), { spanMs: 0, speakers: [], questions: 0, longestMonologue: null });
+});
+
+test("talk time is shared per speaker, most first", () => {
+  const out = meetingInsights([line("a", 0, 10_000), line("b", 10_000, 40_000), line("a", 40_000, 50_000)]);
+  assert.deepEqual(
+    out.speakers.map((s) => [s.speaker, s.talkMs, s.share]),
+    [
+      ["b", 30_000, 0.6],
+      ["a", 20_000, 0.4],
+    ],
+  );
+  assert.equal(out.spanMs, 50_000);
+});
+
+test("a line with its end before its start counts no time", () => {
+  const out = meetingInsights([line("a", 5_000, 4_000), line("b", 5_000, 6_000)]);
+  assert.deepEqual(
+    out.speakers.map((s) => [s.speaker, s.talkMs, s.share]),
+    [
+      ["b", 1_000, 1],
+      ["a", 0, 0],
+    ],
+  );
+});
+
+test("questions are the lines that end in a question mark, in either language", () => {
+  assert.equal(isQuestion("מה ההחלטות שהתקבלו?"), true);
+  assert.equal(isQuestion("What was decided? "), true);
+  assert.equal(isQuestion('He asked "why?"'), true);
+  assert.equal(isQuestion("Is it? I think so."), false);
+  assert.equal(isQuestion(""), false);
+  const out = meetingInsights([line("a", 0, 1, "למה?"), line("b", 1, 2, "כי."), line("a", 2, 3, "באמת?")]);
+  assert.equal(out.questions, 2);
+});
+
+test("the longest monologue joins one speaker's consecutive lines", () => {
+  const lines = [
+    line("a", 0, 5_000),
+    line("b", 5_000, 8_000),
+    line("b", 9_000, 20_000),
+    line("b", 20_000, 24_000),
+    line("a", 24_000, 40_000),
+  ];
+  const out = meetingInsights(lines);
+  // b from 5 s to 24 s beats a's single 16-second line.
+  assert.deepEqual(out.longestMonologue, { speaker: "b", startId: lines[1].id, startMs: 5_000, durationMs: 19_000 });
+});
+
+test("a monologue that is later overtaken is not the longest", () => {
+  const lines = [line("a", 0, 30_000), line("b", 30_000, 31_000), line("b", 31_000, 70_000)];
+  assert.deepEqual(meetingInsights(lines).longestMonologue, {
+    speaker: "b",
+    startId: lines[1].id,
+    startMs: 30_000,
+    durationMs: 40_000,
+  });
+});

@@ -63,9 +63,11 @@ export const MediaPlayer = forwardRef<
     /** The signed URL stopped working (it expires, §6.3). */
     onMediaError?: () => void;
     className?: string;
+    /** The meeting page's transcript panel: the same controls, tighter. */
+    compact?: boolean;
   }
 >(function MediaPlayer(
-  { sessionId, src, kind, durationMs, canDownload, onTime, onPlayingChange, onMediaError, className = "" },
+  { sessionId, src, kind, durationMs, canDownload, onTime, onPlayingChange, onMediaError, className = "", compact = false },
   ref,
 ) {
   const t = useT();
@@ -219,14 +221,14 @@ export const MediaPlayer = forwardRef<
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      <div className={`flex flex-wrap items-center ${compact ? "gap-x-2 gap-y-1.5 pt-2" : "gap-x-3 gap-y-2 px-4 py-3"}`}>
         <button
           type="button"
           onClick={toggle}
           disabled={disabled}
           aria-label={playing ? t("mtg.player.pause") : t("mtg.player.play")}
           title={disabled ? t("mtg.player.noRecording") : undefined}
-          className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--color-brand-600)] text-white transition hover:bg-[var(--color-brand-700)] disabled:opacity-40"
+          className={`grid shrink-0 place-items-center rounded-full bg-[var(--color-brand-600)] text-white transition hover:bg-[var(--color-brand-700)] disabled:opacity-40 ${compact ? "size-8" : "size-9"}`}
         >
           {playing ? <Pause size={16} /> : <Play size={16} className="rtl:-scale-x-100" />}
         </button>
@@ -258,7 +260,7 @@ export const MediaPlayer = forwardRef<
           disabled={disabled}
           aria-label={t("mtg.player.position")}
           aria-valuetext={t("mtg.player.positionValue", { now: formatClock(now), total: formatClock(length) })}
-          className="h-1.5 min-w-[8rem] flex-1 accent-[var(--color-brand-600)]"
+          className={`h-1.5 flex-1 accent-[var(--color-brand-600)] ${compact ? "min-w-[6rem]" : "min-w-[8rem]"}`}
         />
         <span className="shrink-0 text-[0.75rem] tabular-nums text-[var(--muted)]" dir="ltr">
           {formatClock(now)} / {formatClock(length)}

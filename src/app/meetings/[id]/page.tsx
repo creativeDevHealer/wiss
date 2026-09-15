@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { use, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { MeetingDetailRouteLoading } from "@/components/skeletons/routes";
 import {
   ConfirmDeleteDialog,
@@ -11,15 +11,7 @@ import {
   RenameSpeakerDialog,
   ShareDialog,
 } from "@/components/meetings/MeetingActions";
-import {
-  CommentsPanel,
-  FavoriteButton,
-  FolderSelect,
-  TagEditor,
-  useFolders,
-  useTags,
-} from "@/components/meetings/Organise";
-import { StatusBadge } from "@/components/meetings/MeetingRow";
+import { CommentsPanel, FolderSelect, TagEditor, useFolders, useTags } from "@/components/meetings/Organise";
 import { useMeetingDetail } from "@/components/meetings/useMeetingDetail";
 import { StageProgress } from "@/components/meetings/StageProgress";
 import { MediaPlayer, type PlayerHandle } from "@/components/meetings/MediaPlayer";
@@ -27,28 +19,41 @@ import { TranscriptPane } from "@/components/meetings/TranscriptPane";
 import { SummaryPanel } from "@/components/meetings/SummaryPanel";
 import { ActionItemsPanel } from "@/components/meetings/ActionItems";
 import { ChatPanel } from "@/components/meetings/ChatPanel";
+import { InsightsPanel } from "@/components/meetings/InsightsPanel";
+import { MeetingMenu, type MeetingMenuItem } from "@/components/meetings/MeetingMenu";
 import { PRE_TRANSCRIPT, type Workspace as WorkspaceData, type WsParticipant } from "@/components/meetings/detail";
 import { RecipientsPanel } from "@/components/delivery/RecipientsPanel";
 import {
+  ArrowLeft,
+  BarChart,
+  CheckSquare,
   CircleX,
   Clip,
+  ClipboardText,
   Download,
-  ListChecks,
-  MessageSquare,
+  FileText,
+  Folder,
+  Globe,
+  Heart,
+  Mail,
   MessageSquareQuote,
+  Moon,
   Pencil,
   RotateCw,
   Share2,
   Sparkles,
+  Sun,
   Trash2,
   TriangleAlert,
   Users,
 } from "@/components/icons";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
-import { failureMessage, formatDateTime, formatDuration, sourceLabel } from "@/lib/format";
+import { brand } from "@/lib/brand";
+import { failureMessage, formatDuration, formatLongDate, sourceLabel } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { ApiError, api, useStore } from "@/lib/store";
@@ -56,21 +61,30 @@ import { ApiError, api, useStore } from "@/lib/store";
 /**
  * The meeting workspace. /meetings/:id — §7 of the requirements.
  *
- * States, each its own screen: loading; not found; not shared with you;
- * deleted; could not load (with retry); processing by stage (capture or upload
- * → transcribing → summarising, C13 progress over SSE); partial (the
- * transcript is ready while the summary is written); failed with its reason
- * and a retry; cancelled; ready.
+ * Laid out as the existing app, on the page's grey ground with no cards: a
+ * header — back arrow, the title over the date and the meeting's language, and
+ * a quiet "⋯" menu at the inline end — then two columns. The main panel, at
+ * the inline start, has four tabs: summary, tasks, "Ask Wiss" and insights.
+ * The transcript panel, at the inline end, has the player (when there is a
+ * recording), a search field and the lines. Below lg the columns stack.
+ *
+ * Everything the reference does not show is kept, and kept quiet: the page's
+ * actions (rename, share, clip, export, favourite, folder and tags, comments,
+ * recipients, regenerate, retry) are items in the "⋯" menu beside dark mode
+ * and delete; a failure's reason and every notice (delayed, summarising, no
+ * diarization, bot transcript, a failed refresh) are single muted lines under
+ * the header; processing shows its stages as a slim strip above the tabs.
+ *
+ * States: loading; not found; not shared with you; deleted; could not load
+ * (with retry) — each its own screen. Processing, partial, failed, cancelled
+ * and ready all share the layout above, with the empty states where there is
+ * nothing yet.
  */
 
-type Tab = "summary" | "tasks" | "chat" | "comments";
-const TABS: { v: Tab; label: TKey; icon: React.ReactNode }[] = [
-  { v: "summary", label: "mtg.common.summary", icon: <Sparkles size={14} /> },
-  { v: "tasks", label: "mtg.common.tasks", icon: <ListChecks size={14} /> },
-  { v: "chat", label: "mtg.workspace.tabChat", icon: <MessageSquare size={14} /> },
-  // FR-MTG-008: comments anchored to a moment in the recording.
-  { v: "comments", label: "mtg.common.comments", icon: <MessageSquareQuote size={14} /> },
-];
+type Tab = "summary" | "tasks" | "ask" | "insights";
+
+/** The product's short name ("Wiss"), as the "Ask Wiss" tab reads in the existing app. */
+const SHORT_BRAND = brand.name.replace(/\s+AI$/i, "");
 
 export default function MeetingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -126,10 +140,26 @@ function Unavailable({ kind, onRetry }: { kind: string; onRetry: () => void }) {
   );
 }
 
+/** Whether the system asks for dark, for the menu's label while the theme follows it. */
+function usePrefersDark(): boolean {
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setDark(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return dark;
+}
+
+type Dialog = "share" | "clip" | "export" | "delete" | "regenerate" | "organise" | "comments" | "recipients";
+
 function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>; ws: WorkspaceData }) {
   const t = useT();
   const router = useRouter();
-  const { refreshSessions } = useStore();
+  const { refreshSessions, theme, set } = useStore();
+  const prefersDark = usePrefersDark();
   const { folders } = useFolders();
   const { tags: tagRows } = useTags();
   const player = useRef<PlayerHandle>(null);
@@ -138,7 +168,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   const [currentMs, setCurrentMs] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
-  const [dialog, setDialog] = useState<null | "share" | "clip" | "export" | "delete" | "regenerate">(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const [renaming, setRenaming] = useState<WsParticipant | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -237,6 +267,18 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
     }
   }
 
+  // FR-MTG-006, from the menu: optimistic, put back if the server refuses.
+  async function toggleFavorite() {
+    const next = !ws.favorite;
+    mutate((w) => ({ ...w, favorite: next }));
+    try {
+      await api(`/sessions/${ws.id}/favorite`, next ? { method: "PUT", json: {} } : { method: "DELETE" });
+    } catch {
+      mutate((w) => ({ ...w, favorite: !next }));
+      setError(t("mtg.common.actionFailed"));
+    }
+  }
+
   async function renameSpeaker(p: { id: string; displayName: string }, name: string) {
     const displayName = name.trim();
     setRenaming(null);
@@ -279,116 +321,206 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   const summarising = status === "transcribed" || status === "summarising";
   const failed = status === "failed";
   const cancelled = status === "cancelled";
-  const showWorkspace = hasTranscript && !cancelled;
+  // Never recorded: nothing to resume from, and no bot goes back to a meeting that is over.
+  const canRetry = failed && ws.canWrite && ws.failureCode !== "not_recorded";
+  const dark = theme === "dark" || (theme === "system" && prefersDark);
+  const title = ws.title || t("mtg.common.untitled");
 
-  const panels = (
-    <div className="surface overflow-hidden">
-      <div
-        role="tablist"
-        aria-label={t("mtg.workspace.panelLabel")}
-        className="flex border-b border-[var(--line)]"
-        onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
-          // Arrow keys move between tabs; in RTL, the left arrow is "next".
-          const i = TABS.findIndex((x) => x.v === tab);
-          const rtl = t.dir === "rtl";
-          const forward = e.key === (rtl ? "ArrowLeft" : "ArrowRight");
-          const back = e.key === (rtl ? "ArrowRight" : "ArrowLeft");
-          if (!forward && !back) return;
-          const next = TABS[(i + (forward ? 1 : -1) + TABS.length) % TABS.length];
-          setTab(next.v);
-          document.getElementById(`tab-${next.v}`)?.focus();
-        }}
-      >
-        {TABS.map((x) => (
+  // ---- quiet lines under the header -------------------------------------
+  const note = "flex items-start gap-1.5 text-[0.75rem] leading-5 text-[var(--muted)]";
+  const noteIcon = "mt-[0.1875rem] shrink-0";
+  const notes: ReactNode[] = [];
+  if (failed) {
+    notes.push(
+      <p key="failed" className={note}>
+        <span>
+          {failureMessage(ws.failureCode, t.locale)}
+          {canRetry ? (
+            <>
+              <span aria-hidden> · </span>
+              <button
+                type="button"
+                onClick={() => void retry()}
+                disabled={busy}
+                title={hasTranscript ? t("mtg.workspace.failedWithTranscript") : t("mtg.workspace.failedNoTranscript")}
+                className="font-medium text-[var(--accent-brand)] hover:underline disabled:opacity-60"
+              >
+                {busy ? t("mtg.workspace.retrying") : t("mtg.common.retry")}
+              </button>
+            </>
+          ) : null}
+        </span>
+      </p>,
+    );
+  }
+  if (cancelled) {
+    notes.push(
+      <p key="cancelled" className={note}>
+        {t("mtg.workspace.cancelledTitle")} — {t("mtg.workspace.cancelledBody")}
+      </p>,
+    );
+  }
+  // NFR-010: a stage past its hard ceiling says so, instead of looking hung.
+  if (ws.delayedAt && !failed && !cancelled && status !== "ready") {
+    notes.push(
+      <p key="delayed" role="status" className={note}>
+        <TriangleAlert size={13} className={`${noteIcon} text-[var(--color-warn)]`} />
+        {t("mtg.workspace.delayed")}
+      </p>,
+    );
+  }
+  if (summarising && hasTranscript) {
+    notes.push(
+      <p key="summarising" role="status" className={note}>
+        <span className={noteIcon}>
+          <Spinner size={12} />
+        </span>
+        {t("mtg.workspace.summarising")}
+      </p>,
+    );
+  }
+  // FR-ASR-011: an honest gap over a confident wrong attribution.
+  if (hasTranscript && ws.diarized === false) {
+    notes.push(
+      <p key="diarized" role="note" className={note}>
+        {t("mtg.workspace.notDiarized")}
+      </p>,
+    );
+  }
+  // §8.2: no recording arrived from the meeting bot, so the bot's own live transcript is the record.
+  if (hasTranscript && ws.transcriptSource === "bot") {
+    notes.push(
+      <p key="bot" role="note" className={note}>
+        {t("mtg.workspace.botTranscript")}
+      </p>,
+    );
+  }
+  if (detail.refreshFailed) {
+    notes.push(
+      <p key="refresh" role="status" className={note}>
+        <TriangleAlert size={13} className={`${noteIcon} text-[var(--color-warn)]`} />
+        <span>
+          {t("mtg.workspace.refreshFailed")}{" "}
           <button
-            key={x.v}
-            id={`tab-${x.v}`}
-            role="tab"
-            aria-selected={tab === x.v}
-            aria-controls={`panel-${x.v}`}
-            tabIndex={tab === x.v ? 0 : -1}
-            onClick={() => setTab(x.v)}
-            className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 py-3 text-[0.8125rem] font-bold transition ${
-              tab === x.v
-                ? "border-[var(--color-brand-600)] text-[var(--accent-brand-strong)]"
-                : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
-            }`}
+            type="button"
+            onClick={() => void detail.reload()}
+            className="font-medium text-[var(--accent-brand)] hover:underline"
           >
-            {x.icon}
-            {t(x.label)}
-            {x.v === "tasks" && ws.actions.some((a) => a.status === "open") ? (
-              <span className="rounded-full bg-[var(--tint-brand)] px-1.5 text-[0.6875rem]">
-                <bdi>{ws.actions.filter((a) => a.status === "open").length}</bdi>
-              </span>
-            ) : null}
+            {t("mtg.workspace.refresh")}
           </button>
-        ))}
-      </div>
-      <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`} className="max-h-[40rem] overflow-y-auto scroll-thin p-4">
-        {tab === "summary" && (
-          <SummaryPanel
-            ws={ws}
-            onCite={cite}
-            onRegenerate={() => setDialog("regenerate")}
-            onReload={() => void detail.reload()}
-            onSaved={(summary) => mutate((w) => ({ ...w, summary }))}
-            onError={setError}
-          />
-        )}
-        {tab === "tasks" && (
-          <ActionItemsPanel
-            ws={ws}
-            onCite={cite}
-            onChange={(actions) => mutate((w) => ({ ...w, actions }))}
-            onError={setError}
-          />
-        )}
-        {tab === "chat" && <ChatPanel sessionId={ws.id} enabled={hasTranscript} onCite={cite} />}
-        {tab === "comments" && <CommentsPanel sessionId={ws.id} cursorMs={currentMs} onSeek={seek} />}
-      </div>
-    </div>
+        </span>
+      </p>,
+    );
+  }
+
+  // ---- the "⋯" menu ------------------------------------------------------
+  // Dark mode first and delete last, as in the existing app; the page's other
+  // actions between them.
+  const items: MeetingMenuItem[] = [];
+  const add = (item: MeetingMenuItem, when = true) => {
+    if (when) items.push(item);
+  };
+  add({
+    key: "theme",
+    label: dark ? t("mtg.workspace.lightMode") : t("mtg.workspace.darkMode"),
+    icon: dark ? <Sun size={16} /> : <Moon size={16} />,
+    onSelect: () => set("theme", dark ? "light" : "dark"),
+  });
+  const firstAction = items.length;
+  add({ key: "rename", label: t("mtg.workspace.editTitle"), icon: <Pencil size={16} />, onSelect: () => setTitleDraft(ws.title) }, ws.canWrite);
+  add({ key: "share", label: t("mtg.common.share"), icon: <Share2 size={16} />, onSelect: () => setDialog("share") }, ws.canWrite);
+  add(
+    { key: "clip", label: t("mtg.share.titleClip"), icon: <Clip size={16} />, onSelect: () => setDialog("clip") },
+    ws.canWrite && hasTranscript,
+  );
+  add({ key: "export", label: t("mtg.common.export"), icon: <Download size={16} />, onSelect: () => setDialog("export") }, hasTranscript);
+  add({
+    key: "favorite",
+    label: ws.favorite ? t("mtg.favorite.remove") : t("mtg.favorite.add"),
+    icon: <Heart size={16} variant={ws.favorite ? "Bold" : "Linear"} />,
+    onSelect: () => void toggleFavorite(),
+  });
+  add(
+    { key: "organise", label: t("mtg.workspace.organise"), icon: <Folder size={16} />, onSelect: () => setDialog("organise") },
+    ws.canWrite,
+  );
+  // FR-MTG-008: comments anchored to a moment in the recording.
+  add({
+    key: "comments",
+    label: t("mtg.common.comments"),
+    icon: <MessageSquareQuote size={16} />,
+    onSelect: () => setDialog("comments"),
+  });
+  // C20: who receives this meeting's summary.
+  add(
+    { key: "recipients", label: t("mtg.workspace.recipients"), icon: <Mail size={16} />, onSelect: () => setDialog("recipients") },
+    ws.canWrite && !cancelled,
+  );
+  add(
+    { key: "regenerate", label: t("mtg.regenerate.title"), icon: <Sparkles size={16} />, onSelect: () => setDialog("regenerate") },
+    ws.canWrite && hasTranscript,
+  );
+  add({ key: "retry", label: t("mtg.common.retry"), icon: <RotateCw size={16} />, onSelect: () => void retry() }, canRetry);
+  if (items.length > firstAction) items[firstAction] = { ...items[firstAction], separatorBefore: true };
+  add(
+    {
+      key: "delete",
+      label: t("mtg.row.delete"),
+      icon: <Trash2 size={16} />,
+      danger: true,
+      separatorBefore: true,
+      onSelect: () => setDialog("delete"),
+    },
+    ws.canWrite,
   );
 
-  const transcript = (
-    <TranscriptPane
-      utterances={ws.utterances}
-      participants={ws.participants}
-      currentMs={currentMs}
-      playing={playing}
-      canWrite={ws.canWrite}
-      onSeek={seek}
-      onEdit={editUtterance}
-      onRename={setRenaming}
-      focus={focus}
-      heightClass={ws.mediaKind === "video" ? "max-h-[36rem]" : "max-h-[32rem]"}
-    />
-  );
+  // ---- the tabs ----------------------------------------------------------
+  const tabs: { v: Tab; label: string; icon: ReactNode }[] = [
+    { v: "summary", label: t("mtg.common.summary"), icon: <ClipboardText size={16} /> },
+    { v: "tasks", label: t("mtg.common.tasks"), icon: <CheckSquare size={16} /> },
+    { v: "ask", label: t("mtg.workspace.tabAsk", { brand: SHORT_BRAND }), icon: <Sparkles size={16} /> },
+    { v: "insights", label: t("mtg.workspace.tabInsights"), icon: <BarChart size={16} /> },
+  ];
+  const openTasks = ws.actions.filter((a) => a.status === "open").length;
 
-  const playerEl = (
-    <MediaPlayer
-      ref={player}
-      sessionId={ws.id}
-      src={detail.mediaUrl}
-      kind={ws.mediaKind}
-      durationMs={ws.durationSeconds * 1000}
-      canDownload={ws.canDownload}
-      onTime={setCurrentMs}
-      onPlayingChange={setPlaying}
-      onMediaError={detail.refreshMedia}
-      className={ws.mediaKind === "video" ? "" : "border-t border-[var(--line)]"}
-    />
-  );
+  /** Arrow keys move between tabs — in RTL the left arrow is "next" — and Home/End jump to the ends. */
+  function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
+    const i = tabs.findIndex((x) => x.v === tab);
+    const rtl = t.dir === "rtl";
+    const next =
+      e.key === (rtl ? "ArrowLeft" : "ArrowRight")
+        ? (i + 1) % tabs.length
+        : e.key === (rtl ? "ArrowRight" : "ArrowLeft")
+          ? (i - 1 + tabs.length) % tabs.length
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? tabs.length - 1
+              : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    setTab(tabs[next].v);
+    document.getElementById(`tab-${tabs[next].v}`)?.focus();
+  }
 
   return (
-    <>
-      <PageHeader title={ws.title || t("mtg.common.untitled")} backHref="/meetings" />
+    <div className="flex flex-col lg:h-dvh">
+      {/* Header: back, the title over its date and language, and "⋯". */}
+      <div className="flex h-16 shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 lg:px-6">
+        <Link
+          href="/meetings"
+          aria-label={t("mtg.workspace.backToList")}
+          title={t("mtg.workspace.backToList")}
+          className="grid size-9 shrink-0 place-items-center rounded-lg text-[var(--ink-2)] transition hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
+        >
+          {/* ArrowLeft is "back" in English and, mirrored, "→" — back — in Hebrew. */}
+          <ArrowLeft size={22} className="rtl:rotate-180" />
+        </Link>
 
-      <main id="main" className="mx-auto max-w-6xl px-6 py-6">
-        {/* Header strip */}
-        <div className="surface mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-4 text-[0.8125rem] text-[var(--muted)]">
+        <div className="min-w-0 flex-1">
           {titleDraft !== null ? (
             <form
-              className="flex basis-full items-center gap-2"
+              className="flex items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 void saveTitle();
@@ -402,180 +534,161 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                 onKeyDown={(e) => e.key === "Escape" && setTitleDraft(null)}
                 maxLength={300}
                 aria-label={t("mtg.workspace.titleLabel")}
-                className="field h-9 flex-1 text-[0.9375rem]"
+                className="field h-8 min-w-0 flex-1 text-[0.9375rem]"
               />
               <Button size="sm" type="submit">
                 {t("common.save")}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setTitleDraft(null)}>
+              <Button size="sm" type="button" variant="ghost" onClick={() => setTitleDraft(null)}>
                 {t("common.cancel")}
               </Button>
             </form>
-          ) : ws.canWrite ? (
-            <button
-              type="button"
-              onClick={() => setTitleDraft(ws.title)}
-              className="inline-flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)] hover:text-[var(--ink)]"
-            >
-              <Pencil size={12} /> {t("mtg.workspace.editTitle")}
-            </button>
-          ) : null}
-          <StatusBadge session={{ status, failureCode: ws.failureCode }} />
-          <span>{formatDateTime(ws.startedAt, t.locale)}</span>
-          {ws.durationSeconds > 0 ? <span>{formatDuration(ws.durationSeconds, t.locale)}</span> : null}
-          <span>{sourceLabel(ws.source, t.locale)}</span>
-          {/* The meeting's language; "English" reads the same in both interfaces. */}
-          <span>{ws.language === "he" ? t("mtg.workspace.languageHe") : "English"}</span>
-          {ws.participants.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5">
-              <Users size={13} />
-              <bdi>{ws.participants.map((p) => p.displayName).join(", ")}</bdi>
+          ) : (
+            <h1 className="truncate text-[1rem] font-bold leading-6 text-[var(--ink)]">
+              <bdi>{title}</bdi>
+            </h1>
+          )}
+          <p className="flex flex-wrap items-center gap-x-3 text-[0.75rem] leading-5 text-[var(--muted)]">
+            <span title={sourceLabel(ws.source, t.locale)}>{formatLongDate(ws.startedAt, t.locale)}</span>
+            {ws.durationSeconds > 0 ? <span>{formatDuration(ws.durationSeconds, t.locale)}</span> : null}
+            {ws.participants.length > 0 ? (
+              <span className="inline-flex items-center gap-1" title={ws.participants.map((p) => p.displayName).join(", ")}>
+                <Users size={12} />
+                <bdi>{ws.participants.length}</bdi>
+                <span className="sr-only">{t("mtg.row.participants")}</span>
+              </span>
+            ) : null}
+            {/* The meeting's language; "English" reads the same in both interfaces. */}
+            <span className="inline-flex items-center gap-1">
+              <Globe size={12} />
+              {ws.language === "he" ? t("mtg.workspace.languageHe") : "English"}
             </span>
-          ) : null}
-
-          <div className="ms-auto flex items-center gap-1.5">
-            {ws.canWrite ? (
-              <FolderSelect value={ws.folderId} folders={folders} onChange={(id) => void moveToFolder(id)} />
-            ) : null}
-            <FavoriteButton
-              sessionId={ws.id}
-              favorite={ws.favorite}
-              onChange={(favorite) => mutate((w) => ({ ...w, favorite }))}
-            />
-            {ws.canWrite ? (
-              <IconAction icon={<Share2 size={15} />} label={t("mtg.common.share")} onClick={() => setDialog("share")} />
-            ) : null}
-            <IconAction
-              icon={<Download size={15} />}
-              label={t("mtg.common.export")}
-              onClick={() => setDialog("export")}
-              disabled={!hasTranscript}
-            />
-            {ws.canWrite ? (
-              <IconAction
-                icon={<Clip size={15} />}
-                label={t("mtg.share.titleClip")}
-                onClick={() => setDialog("clip")}
-                disabled={!hasTranscript}
-              />
-            ) : null}
-            {ws.canWrite ? (
-              <IconAction icon={<Trash2 size={15} />} label={t("mtg.common.delete")} danger onClick={() => setDialog("delete")} />
-            ) : null}
-          </div>
-          {ws.canWrite ? (
-            <div className="basis-full border-t border-[var(--line)] pt-2.5">
-              <TagEditor
-                sessionId={ws.id}
-                tags={ws.tags}
-                suggestions={tagRows.map((row) => row.tag)}
-                onChange={(tags) => mutate((w) => ({ ...w, tags }))}
-              />
-            </div>
-          ) : null}
+          </p>
         </div>
 
-        {detail.refreshFailed ? (
-          <div role="status" className="mb-4 flex items-center gap-3 rounded-xl bg-[var(--color-warn-soft)] px-4 py-2.5 text-[0.8125rem] text-[var(--ink-2)]">
-            {t("mtg.workspace.refreshFailed")}
-            <Button size="sm" variant="secondary" onClick={() => void detail.reload()}>
-              {t("mtg.workspace.refresh")}
-            </Button>
-          </div>
-        ) : null}
+        <MeetingMenu label={t("mtg.row.menu", { title })} items={items} />
+      </div>
 
-        {failed ? (
-          <div className="surface mb-5">
-            <EmptyState
-              icon={<CircleX size={22} />}
-              title={failureMessage(ws.failureCode, t.locale)}
-              description={hasTranscript ? t("mtg.workspace.failedWithTranscript") : t("mtg.workspace.failedNoTranscript")}
-              action={
-                ws.canWrite ? (
-                  <Button icon={<RotateCw size={15} />} variant="secondary" onClick={() => void retry()} disabled={busy}>
-                    {busy ? t("mtg.workspace.retrying") : t("mtg.common.retry")}
-                  </Button>
-                ) : null
-              }
-            />
-          </div>
-        ) : null}
+      <main id="main" className="flex min-h-0 flex-1 flex-col">
+        {notes.length ? <div className="shrink-0 space-y-0.5 px-4 py-2 lg:px-6">{notes}</div> : null}
 
-        {cancelled ? (
-          <div className="surface">
-            <EmptyState
-              icon={<CircleX size={22} />}
-              title={t("mtg.workspace.cancelledTitle")}
-              description={t("mtg.workspace.cancelledBody")}
-            />
-          </div>
-        ) : preTranscript && !failed ? (
-          <StageProgress sessionId={ws.id} status={status} source={ws.source} scheduledAt={ws.scheduledAt} />
-        ) : null}
-
-        {/* NFR-010: a stage past its hard ceiling says so, instead of looking hung. */}
-        {ws.delayedAt && !failed && !cancelled && status !== "ready" ? (
-          <div role="status" className="mb-4 flex items-center gap-2 rounded-xl bg-[var(--color-warn-soft)] px-4 py-2.5 text-[0.8125rem] text-[var(--ink-2)]">
-            <TriangleAlert size={14} className="shrink-0 text-[var(--color-warn)]" />
-            {t("mtg.workspace.delayed")}
-          </div>
-        ) : null}
-
-        {/* FR-ASR-011: an honest gap over a confident wrong attribution. */}
-        {showWorkspace && ws.diarized === false ? (
-          <div role="note" className="mb-4 rounded-xl bg-[var(--sunken)] px-4 py-2.5 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-            {t("mtg.workspace.notDiarized")}
-          </div>
-        ) : null}
-
-        {/* §8.2: no recording arrived from the meeting bot, so the bot's own live transcript is the record. */}
-        {showWorkspace && ws.transcriptSource === "bot" ? (
-          <div role="note" className="mb-4 rounded-xl bg-[var(--sunken)] px-4 py-2.5 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
-            {t("mtg.workspace.botTranscript")}
-          </div>
-        ) : null}
-
-        {summarising && showWorkspace ? (
-          <div role="status" className="mb-4 flex items-center gap-2 rounded-xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] px-4 py-2.5 text-[0.8125rem] text-[var(--ink-2)]">
-            <Spinner size={13} />
-            {t("mtg.workspace.summarising")}
-          </div>
-        ) : null}
-
-        {showWorkspace ? (
-          ws.mediaKind === "video" ? (
-            // FR-MTG-010: the video, with the transcript rail beside it.
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
-              <div className="min-w-0 space-y-5">
-                <section className="surface overflow-hidden p-3" aria-label={t("mtg.workspace.video")}>
-                  {playerEl}
-                </section>
-                {panels}
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          {/* Main panel — inline start. */}
+          <section aria-label={t("mtg.workspace.panelLabel")} className="flex min-h-[28rem] min-w-0 flex-1 flex-col lg:min-h-0">
+            {preTranscript && !cancelled ? (
+              <div className="shrink-0 px-4 pt-4 lg:px-6">
+                <StageProgress sessionId={ws.id} status={status} source={ws.source} scheduledAt={ws.scheduledAt} compact />
               </div>
-              <section className="surface flex min-w-0 flex-col overflow-hidden lg:sticky lg:top-4 lg:self-start" aria-label={t("mtg.common.transcript")}>
-                <h2 className="border-b border-[var(--line)] px-4 py-3 text-[0.875rem] font-bold text-[var(--ink)]">{t("mtg.common.transcript")}</h2>
-                {transcript}
-              </section>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-5 lg:flex-row">
-              <section className="surface flex min-w-0 flex-1 flex-col overflow-hidden" aria-label={t("mtg.common.transcript")}>
-                <h2 className="border-b border-[var(--line)] px-4 py-3 text-[0.875rem] font-bold text-[var(--ink)]">{t("mtg.common.transcript")}</h2>
-                {transcript}
-                {playerEl}
-              </section>
-              <aside className="lg:w-[24rem] lg:shrink-0">{panels}</aside>
-            </div>
-          )
-        ) : null}
+            ) : null}
 
-        {/* C20: who receives this meeting's summary — the per-meeting
-            override, the exact addresses, and the one-time confirmation. */}
-        {ws.canWrite && !cancelled ? (
-          <div className="mt-5">
-            <RecipientsPanel sessionId={ws.id} />
-          </div>
-        ) : null}
+            <div
+              role="tablist"
+              aria-label={t("mtg.workspace.panelLabel")}
+              onKeyDown={onTabKey}
+              // The divider is drawn inside the row (an inset shadow), so the active
+              // tab's underline covers it without reaching outside — a tab pushed
+              // past the edge made this sideways-scrolling row scroll vertically too.
+              className="flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden px-4 shadow-[inset_0_-1px_0_var(--line)] lg:px-6"
+            >
+              {tabs.map((x) => (
+                <button
+                  key={x.v}
+                  id={`tab-${x.v}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === x.v}
+                  aria-controls={`panel-${x.v}`}
+                  tabIndex={tab === x.v ? 0 : -1}
+                  onClick={() => setTab(x.v)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-3 text-[0.875rem] font-medium transition ${
+                    tab === x.v
+                      ? "border-[var(--color-brand-600)] text-[var(--ink)]"
+                      : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {x.icon}
+                  {x.label}
+                  {x.v === "tasks" && openTasks ? (
+                    <span className="rounded-full bg-[var(--tint-brand)] px-1.5 text-[0.6875rem] text-[var(--accent-brand-strong)]">
+                      <bdi>{openTasks}</bdi>
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+
+            <div
+              id={`panel-${tab}`}
+              role="tabpanel"
+              aria-labelledby={`tab-${tab}`}
+              tabIndex={tab === "ask" ? undefined : 0}
+              className={
+                tab === "ask" ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1 overflow-y-auto scroll-thin px-4 py-5 lg:px-6"
+              }
+            >
+              {tab === "summary" && (
+                <SummaryPanel
+                  ws={ws}
+                  onCite={cite}
+                  onRegenerate={() => setDialog("regenerate")}
+                  onReload={() => void detail.reload()}
+                  onSaved={(summary) => mutate((w) => ({ ...w, summary }))}
+                  onError={setError}
+                />
+              )}
+              {tab === "tasks" && (
+                <ActionItemsPanel
+                  ws={ws}
+                  onCite={cite}
+                  onChange={(actions) => mutate((w) => ({ ...w, actions }))}
+                  onError={setError}
+                />
+              )}
+              {tab === "ask" && <ChatPanel sessionId={ws.id} enabled={hasTranscript} onCite={cite} />}
+              {tab === "insights" && <InsightsPanel ws={ws} onCite={cite} />}
+            </div>
+          </section>
+
+          {/* Transcript panel — inline end, about 520 px wide on a large screen. */}
+          <section
+            aria-label={t("mtg.common.transcript")}
+            className="flex min-w-0 flex-col border-t border-[var(--line)] lg:w-[26rem] lg:shrink-0 lg:border-s lg:border-t-0 xl:w-[32.5rem]"
+          >
+            {/* FR-MTG-001/002/010: the recording — audio, or video — with speed and skip-silence. */}
+            {detail.mediaUrl ? (
+              <div className="shrink-0 px-4 pt-4">
+                <MediaPlayer
+                  ref={player}
+                  sessionId={ws.id}
+                  src={detail.mediaUrl}
+                  kind={ws.mediaKind}
+                  durationMs={ws.durationSeconds * 1000}
+                  canDownload={ws.canDownload}
+                  onTime={setCurrentMs}
+                  onPlayingChange={setPlaying}
+                  onMediaError={detail.refreshMedia}
+                  compact
+                />
+              </div>
+            ) : null}
+            <h2 className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-4 text-[0.9375rem] font-bold text-[var(--ink)]">
+              <FileText size={18} className="text-[var(--accent-brand)]" />
+              {t("mtg.common.transcript")}
+            </h2>
+            <TranscriptPane
+              utterances={ws.utterances}
+              participants={ws.participants}
+              currentMs={currentMs}
+              playing={playing}
+              canWrite={ws.canWrite}
+              onSeek={seek}
+              onEdit={editUtterance}
+              onRename={setRenaming}
+              focus={focus}
+              heightClass="max-h-[32rem] lg:max-h-none"
+            />
+          </section>
+        </div>
       </main>
 
       <ShareDialog
@@ -601,6 +714,36 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
         edited={!!(ws.summary?.editedAt || ws.summary?.adoptedAt)}
       />
       <RenameSpeakerDialog participant={renaming} onClose={() => setRenaming(null)} onSave={renameSpeaker} />
+      {/* FR-MTG-006: the folder and the tags, from the menu. */}
+      <Modal open={dialog === "organise"} onClose={() => setDialog(null)} title={t("mtg.workspace.organise")} subtitle={ws.title || undefined}>
+        <div className="space-y-4">
+          <FolderSelect value={ws.folderId} folders={folders} onChange={(id) => void moveToFolder(id)} />
+          <TagEditor
+            sessionId={ws.id}
+            tags={ws.tags}
+            suggestions={tagRows.map((row) => row.tag)}
+            onChange={(tags) => mutate((w) => ({ ...w, tags }))}
+          />
+        </div>
+      </Modal>
+      <Modal
+        open={dialog === "comments"}
+        onClose={() => setDialog(null)}
+        title={t("mtg.common.comments")}
+        subtitle={ws.title || undefined}
+        width="lg"
+      >
+        <CommentsPanel sessionId={ws.id} cursorMs={currentMs} onSeek={seek} />
+      </Modal>
+      <Modal
+        open={dialog === "recipients"}
+        onClose={() => setDialog(null)}
+        title={t("mtg.workspace.recipients")}
+        subtitle={ws.title || undefined}
+        width="lg"
+      >
+        <RecipientsPanel sessionId={ws.id} />
+      </Modal>
 
       {error ? (
         <button
@@ -612,37 +755,6 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
           {error}
         </button>
       ) : null}
-    </>
-  );
-}
-
-function IconAction({
-  icon,
-  label,
-  danger,
-  onClick,
-  disabled,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  danger?: boolean;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      onClick={onClick}
-      disabled={disabled}
-      className={`grid size-8 place-items-center rounded-lg transition disabled:opacity-40 ${
-        danger
-          ? "text-[var(--muted)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
-          : "text-[var(--muted)] hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
-      }`}
-    >
-      {icon}
-    </button>
+    </div>
   );
 }

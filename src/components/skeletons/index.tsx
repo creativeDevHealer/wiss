@@ -87,6 +87,31 @@ export function MeetingsPageSkeleton() {
 
 /* --------------------------------------------------------------- dashboard */
 
+/** Recent meetings below their card's heading: a recency heading over its rows. */
+function RecentRowsSkeleton({ rows }: { rows: number }) {
+  return (
+    <div className="px-1 pb-2">
+      <div className="px-3 pb-2 pt-4">
+        <Skeleton w={64} h={10} />
+      </div>
+      <ul>
+        {Array.from({ length: rows }, (_, i) => (
+          <MeetingRowSkeleton key={i} index={i} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** The dashboard's recent meetings while the sessions and the calendar load. */
+export function RecentMeetingsSkeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <LoadingRegion labelKey="plat.skeletons.meetings">
+      <RecentRowsSkeleton rows={rows} />
+    </LoadingRegion>
+  );
+}
+
 /** DashboardBody: greeting, the ask box and its suggestions, recent meetings. */
 export function DashboardSkeleton() {
   return (
@@ -113,18 +138,13 @@ export function DashboardSkeleton() {
           </div>
         </div>
 
+        {/* As the card: an inset rule under the heading, then the rows. */}
         <div className="surface mt-6 overflow-hidden">
-          <div className="flex items-center gap-3 px-5 py-4">
+          <div className="mx-3 flex items-center gap-3 border-b border-[var(--line)] py-2.5">
             <Skeleton w={40} h={40} r={12} />
             <Skeleton h={14} w="32%" />
           </div>
-          <div className="border-t border-[var(--line)]">
-            <ul className="divide-y divide-[var(--line)]">
-              {Array.from({ length: 4 }, (_, i) => (
-                <MeetingRowSkeleton key={i} index={i} />
-              ))}
-            </ul>
-          </div>
+          <RecentRowsSkeleton rows={4} />
         </div>
       </div>
     </LoadingRegion>
@@ -133,74 +153,56 @@ export function DashboardSkeleton() {
 
 /* ---------------------------------------------------------- meeting detail */
 
-/** The meeting workspace: meta strip, transcript, and the summary/tasks/chat panel. */
+/**
+ * The meeting page below its header: the main panel's tab row and summary at
+ * the inline start, the transcript panel — heading, search field, lines — at
+ * the inline end. No cards, as on the page itself.
+ */
 export function MeetingDetailSkeleton() {
   return (
-    <LoadingRegion labelKey="plat.skeletons.meeting">
-      <div className="surface mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-4">
-        <Skeleton w={72} h={22} circle />
-        <Skeleton w={92} h={11} />
-        <Skeleton w={54} h={11} />
-        <Skeleton w={64} h={11} />
-        <div className="ms-auto flex items-center gap-1.5">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} w={32} h={32} r={8} />
+    <LoadingRegion labelKey="plat.skeletons.meeting" className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      {/* Main panel — inline start (right in RTL) */}
+      <div className="flex min-h-[28rem] min-w-0 flex-1 flex-col lg:min-h-0">
+        <div className="flex gap-6 border-b border-[var(--line)] px-4 py-3.5 lg:px-6">
+          {[52, 56, 76, 52].map((w, i) => (
+            <Skeleton key={i} w={w} h={13} />
           ))}
         </div>
-      </div>
-
-      <div className="flex flex-col gap-5 lg:flex-row">
-        {/* Transcript — inline-start (right in RTL) */}
-        <div className="surface flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-[var(--line)] px-4 py-3">
-            <Skeleton w={52} h={13} />
-            <Skeleton w={224} h={32} r={8} className="ms-auto" />
+        <div className="space-y-5 px-4 py-5 lg:px-6">
+          <div>
+            <Skeleton w="28%" h={13} />
+            <SkeletonText lines={4} className="mt-3" />
           </div>
-          <div className="space-y-5 p-4">
-            {Array.from({ length: 6 }, (_, i) => (
-              <div key={i} className="flex gap-3">
-                <Skeleton w={28} h={28} circle />
-                <div className="min-w-0 flex-1">
-                  <Skeleton w={i % 2 ? 72 : 96} h={10} />
-                  <SkeletonText
-                    lines={i % 3 === 1 ? 1 : 2}
-                    last={i % 2 ? "48%" : "70%"}
-                    className="mt-2.5"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Summary / tasks / chat — inline-end (left in RTL) */}
-        <div className="lg:w-[24rem] lg:shrink-0">
-          <div className="surface overflow-hidden">
-            <div className="flex border-b border-[var(--line)]">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="flex flex-1 justify-center py-3.5">
-                  <Skeleton w={52} h={12} />
+          <div>
+            <Skeleton w="22%" h={13} />
+            <div className="mt-3 space-y-2.5">
+              {["82%", "68%", "74%"].map((w) => (
+                <div key={w} className="flex items-center gap-2">
+                  <Skeleton w={8} h={8} circle />
+                  <Skeleton w={w} h={10} />
                 </div>
               ))}
             </div>
-            <div className="space-y-5 p-5">
-              <div>
-                <Skeleton w="36%" h={13} />
-                <SkeletonText lines={4} className="mt-3" />
-              </div>
-              <div>
-                <Skeleton w="30%" h={13} />
-                <div className="mt-3 space-y-2.5">
-                  {["82%", "68%", "74%"].map((w) => (
-                    <div key={w} className="flex items-center gap-2">
-                      <Skeleton w={8} h={8} circle />
-                      <Skeleton w={w} h={10} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
           </div>
+        </div>
+      </div>
+
+      {/* Transcript — inline end (left in RTL) */}
+      <div className="flex min-w-0 flex-col border-t border-[var(--line)] lg:w-[26rem] lg:shrink-0 lg:border-s lg:border-t-0 xl:w-[32.5rem]">
+        <div className="flex items-center gap-2 px-4 pb-3 pt-4">
+          <Skeleton w={18} h={18} r={4} />
+          <Skeleton w={52} h={13} />
+        </div>
+        <div className="px-4 pb-3">
+          <Skeleton w="100%" h={40} r={12} />
+        </div>
+        <div className="space-y-5 px-4 pb-4">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i}>
+              <Skeleton w={i % 2 ? 72 : 96} h={10} />
+              <SkeletonText lines={i % 3 === 1 ? 1 : 2} last={i % 2 ? "48%" : "70%"} className="mt-2.5" />
+            </div>
+          ))}
         </div>
       </div>
     </LoadingRegion>

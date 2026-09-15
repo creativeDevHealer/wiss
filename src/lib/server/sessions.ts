@@ -321,6 +321,9 @@ export async function retrySession(sessionId: string): Promise<SessionStatus | n
       [sessionId],
     );
     if (!row) return null;
+    // A calendar meeting opened after the fact was never recorded. Its link
+    // belongs to a meeting that is over, so no bot may be sent back to it.
+    if (row.failure_code === "not_recorded") return null;
     const job = { session_id: sessionId, workspace_id: row.workspace_id };
     const attempt = `retry-${Date.now()}`;
 

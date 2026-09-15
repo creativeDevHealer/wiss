@@ -305,7 +305,17 @@ export function ActionItemRow({
   );
 }
 
-/** The meeting's own tab. */
+/**
+ * The meeting's own tab, as the existing app lays it out: "no action items"
+ * centred and, under it at the inline start, "+ Add task", which opens an
+ * inline card — what needs doing, then optionally who owns it, then add or
+ * cancel. The list, its export and the "show completed" switch sit above it
+ * once there are items.
+ *
+ * The owner is typed freely. A name that matches one of the meeting's
+ * participants becomes the task's owner (FR-SUM-011); any other name is kept
+ * with the task's text, because only a participant can own a task.
+ */
 export function ActionItemsPanel({
   ws,
   onCite,
@@ -319,9 +329,12 @@ export function ActionItemsPanel({
 }) {
   const t = useT();
   const [showAll, setShowAll] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [owner, setOwner] = useState("");
   const [adding, setAdding] = useState(false);
   const [undo, setUndo] = useState<WsAction | null>(null);
+  const addLink = useRef<HTMLButtonElement>(null);
   const participants = ws.participants.map((p) => ({ id: p.id, displayName: p.displayName }));
   const nameOf = (id: string | null) => ws.participants.find((p) => p.id === id)?.displayName ?? null;
 
@@ -376,10 +389,22 @@ export function ActionItemsPanel({
     }
   }
 
+  function closeComposer() {
+    setComposing(false);
+    setDraft("");
+    setOwner("");
+    // Back to the link that opened the card, once it is on screen again.
+    window.setTimeout(() => addLink.current?.focus(), 0);
+  }
+
   async function add(e: React.FormEvent) {
     e.preventDefault();
     const text = draft.trim();
     if (!text) return;
+    const name = owner.trim();
+    const match = name
+      ? ws.participants.find((p) => p.displayName.trim().toLocaleLowerCase() === name.toLocaleLowerCase())
+      : undefined;
     setAdding(true);
     try {
       const row = await api<{
@@ -389,7 +414,13 @@ export function ActionItemsPanel({
         due_date: string | null;
         status: WsAction["status"];
         source_utterance_id: string | null;
-      }>(`/sessions/${ws.id}/action-items`, { method: "POST", json: { text } });
+      }>(`/sessions/${ws.id}/action-items`, {
+        method: "POST",
+        json: {
+          text: match || !name ? text : `${text} (${name})`,
+          ...(match ? { owner_participant_id: match.id } : {}),
+        },
+      });
       onChange([
         ...ws.actions,
         {
@@ -402,7 +433,7 @@ export function ActionItemsPanel({
           manual: true,
         },
       ]);
-      setDraft("");
+      closeComposer();
     } catch (err) {
       onError(t(patchErrorKey(err)));
     } finally {
@@ -412,16 +443,18 @@ export function ActionItemsPanel({
 
   const visible = ws.actions.filter((a) => showAll || a.status === "open");
   const hidden = ws.actions.length - visible.length;
+  const ownersId = `task-owners-${ws.id}`;
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <ExportMenu
-          csvHref={`/api/v1/sessions/${ws.id}/action-items/export?format=csv`}
-          icsHref={`/api/v1/sessions/${ws.id}/action-items/export?format=ics`}
-          items={ws.actions.map(toTask)}
-        />
-        {ws.actions.length ? (
+      {/* Export and the completed switch: secondary, and only once there is a list. */}
+      {ws.actions.length ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <ExportMenu
+            csvHref={`/api/v1/sessions/${ws.id}/action-items/export?format=csv`}
+            icsHref={`/api/v1/sessions/${ws.id}/action-items/export?format=ics`}
+            items={ws.actions.map(toTask)}
+          />
           <label className="inline-flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)]">
             <input
               type="checkbox"
@@ -432,12 +465,12 @@ export function ActionItemsPanel({
             {t("mtg.actions.showDone")}
             {hidden && !showAll ? ` (${hidden})` : ""}
           </label>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {visible.length === 0 ? (
-        <p className="py-6 text-center text-[0.875rem] text-[var(--muted)]">
-          {ws.actions.length ? t("mtg.actions.allHandled") : t("mtg.actions.none")}
+        <p className="py-10 text-center text-[0.875rem] text-[var(--muted)]">
+          {ws.actions.length ? t("mtg.actions.allHandled") : t("mtg.actions.emptyNeeded")}
         </p>
       ) : (
         <ul className="space-y-2.5">
@@ -456,19 +489,60 @@ export function ActionItemsPanel({
       )}
 
       {ws.canWrite ? (
-        <form onSubmit={add} className="mt-4 flex items-center gap-2">
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={t("mtg.actions.newPlaceholder")}
-            aria-label={t("mtg.actions.newLabel")}
-            dir="auto"
-            className="field h-9 flex-1 text-[0.875rem]"
-          />
-          <Button size="sm" type="submit" icon={<Plus size={13} />} disabled={adding || !draft.trim()}>
-            {t("mtg.common.add")}
-          </Button>
-        </form>
+        composing ? (
+          <form
+            onSubmit={add}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") closeComposer();
+            }}
+            className="mt-4 rounded-xl border border-[var(--color-brand-200)] bg-[var(--surface)] p-3.5 transition focus-within:border-[var(--color-brand-400)]"
+          >
+            <input
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={t("mtg.actions.whatPlaceholder")}
+              aria-label={t("mtg.actions.newLabel")}
+              dir="auto"
+              maxLength={1000}
+              className="w-full bg-transparent text-[0.9375rem] text-[var(--ink)] outline-none placeholder:text-[var(--faint)]"
+            />
+            <input
+              value={owner}
+              onChange={(e) => setOwner(e.target.value)}
+              list={ownersId}
+              placeholder={t("mtg.actions.ownerPlaceholder")}
+              aria-label={t("mtg.actions.owner")}
+              dir="auto"
+              maxLength={200}
+              className="mt-2 w-full bg-transparent text-[0.8125rem] text-[var(--muted)] outline-none placeholder:text-[var(--faint)]"
+            />
+            <datalist id={ownersId}>
+              {ws.participants.map((p) => (
+                <option key={p.id} value={p.displayName} />
+              ))}
+            </datalist>
+            <div className="mt-3 flex items-center gap-2">
+              <Button size="sm" type="submit" disabled={adding || !draft.trim()}>
+                <span aria-hidden>✓</span>
+                {t("mtg.actions.addConfirm")}
+              </Button>
+              <Button size="sm" type="button" variant="ghost" onClick={closeComposer}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <button
+            ref={addLink}
+            type="button"
+            onClick={() => setComposing(true)}
+            className="mt-2 inline-flex items-center gap-1 text-[0.875rem] font-medium text-[var(--accent-brand)] hover:underline"
+          >
+            <Plus size={14} />
+            {t("mtg.actions.addTask")}
+          </button>
+        )
       ) : null}
 
       {undo ? (

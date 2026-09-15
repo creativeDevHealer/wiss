@@ -1,6 +1,6 @@
 "use client";
 
-import { Skeleton } from "@/components/ui/Skeleton";
+import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -369,7 +369,10 @@ function UpcomingMeetings({ upcoming, connected }: { upcoming: Upcoming; connect
  */
 function useMonthEvents(year: number, month: number) {
   const key = `${year}-${month}`;
-  const [state, setState] = useState<{ key: string; events: RailEvent[] | null }>({ key: "", events: null });
+  const [state, setState] = useState<{ key: string; events: RailEvent[] | null; failed?: boolean }>({
+    key: "",
+    events: null,
+  });
   const current = useRef(key);
   current.current = key;
 
@@ -382,7 +385,9 @@ function useMonthEvents(year: number, month: number) {
       if (current.current === key) setState({ key, events: res.data });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      // The dots stay as they were; the next minute tries again.
+      // The dots stay as they were; the next minute tries again. A month never
+      // read shows its days without dots, not a skeleton that never ends.
+      if (current.current === key) setState((s) => (s.key === key && s.events ? s : { key, events: null, failed: true }));
     }
   }, [year, month, key]);
 
@@ -392,7 +397,8 @@ function useMonthEvents(year: number, month: number) {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  return { events: state.key === key ? state.events : null, reload: load };
+  const mine = state.key === key;
+  return { events: mine ? state.events : null, loading: !mine || (state.events === null && !state.failed), reload: load };
 }
 
 /**
@@ -443,6 +449,11 @@ function useCalendarSync(onDone: () => Promise<void>) {
   return { state, run };
 }
 
+/** A month still loading is announced once, and its placeholders fade in late (components/ui/Skeleton). */
+function DaysRegion({ loading, children }: { loading: boolean; children: React.ReactNode }) {
+  return loading ? <LoadingRegion labelKey="plat.skeletons.meetings">{children}</LoadingRegion> : <>{children}</>;
+}
+
 /**
  * The rail's month: a dot on each day with a meeting — on today's blue square
  * too, in white — and a press on a day opens that day's panel. The heading
@@ -457,7 +468,7 @@ export function MonthCalendar() {
   const todayKey = useMemo(() => dayKey(today), [today]);
   const [cursor, setCursor] = useState(() => monthOf(today));
   const { year, month } = cursor;
-  const { events, reload } = useMonthEvents(year, month);
+  const { events, loading, reload } = useMonthEvents(year, month);
   const sync = useCalendarSync(reload);
   const [monthOpen, setMonthOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -540,6 +551,8 @@ export function MonthCalendar() {
               <bdi aria-hidden>{monthCount}</bdi>
               <span className="sr-only">{t("cap.rail.monthBadge", { n: monthCount })}</span>
             </span>
+          ) : loading ? (
+            <Skeleton w={20} h={18} circle />
           ) : null}
         </span>
       </RailHeading>
@@ -565,6 +578,7 @@ export function MonthCalendar() {
             {monthName(month, t.locale)} <bdi>{year}</bdi>
           </div>
 
+          <DaysRegion loading={loading}>
           <div className="grid grid-cols-7 gap-y-1 text-center">
             {weekdays.map((d) => (
               <div key={d} className="pb-1 text-[0.6875rem] font-medium text-[var(--faint)]">
@@ -580,6 +594,15 @@ export function MonthCalendar() {
                 );
               }
               const key = dayKeyOf(year, month, d);
+              // Until the month's meetings are in, each day is a placeholder of
+              // the same size, so the dots never pop in on a bare grid.
+              if (loading) {
+                return (
+                  <div key={key} className="grid place-items-center">
+                    <Skeleton w={24} h={24} r={8} />
+                  </div>
+                );
+              }
               const count = byDay.get(key)?.length ?? 0;
               const isToday = key === todayKey;
               const open = selected === key;
@@ -619,6 +642,7 @@ export function MonthCalendar() {
               );
             })}
           </div>
+          </DaysRegion>
 
           <div className="mt-2 flex items-center justify-center gap-1.5 border-t border-[var(--line)] pt-2 text-[0.6875rem] text-[var(--muted)]">
             <span className="size-1.5 rounded-full bg-[var(--color-brand-500)]" aria-hidden />
@@ -633,7 +657,7 @@ export function MonthCalendar() {
             key={selected}
             day={selected}
             events={byDay.get(selected) ?? []}
-            loading={events === null}
+            loading={loading}
             suspended={editing !== null}
             onClose={closeDay}
             onAdd={() => setEditing({ day: selected, event: null })}

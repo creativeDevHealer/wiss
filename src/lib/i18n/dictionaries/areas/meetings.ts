@@ -99,6 +99,7 @@ export const meetingsHe = {
     host_absent: "המארח לא פתח את הפגישה, ולכן לא היה למי לאשר את הבוט",
     llm_timeout: "יצירת הסיכום נמשכה זמן רב מדי",
     media_too_large: "הקובץ חורג מהמגבלה של 500MB",
+    not_recorded: "הפגישה לא הוקלטה",
   },
   /** Notification codes → the words a person reads (§16.1). */
   notification: {
@@ -222,6 +223,7 @@ export const meetingsHe = {
     confirmDelete: "מחק",
     deleting: "מוחק…",
     deleteFailed: "המחיקה נכשלה. נסו שוב.",
+    openFailed: "לא הצלחנו לפתוח את הפגישה. נסו שוב.",
   },
 
   // MediaPlayer
@@ -245,7 +247,7 @@ export const meetingsHe = {
 
   // TranscriptPane
   transcript: {
-    searchPlaceholder: "חיפוש בתמלול",
+    searchPlaceholder: "חיפוש בתמלול...",
     searchLabel: "חיפוש בתמלול (Enter לתוצאה הבאה, Shift+Enter לקודמת)",
     clearSearch: "ניקוי החיפוש",
     matchOf: "{n} מתוך {total}",
@@ -255,7 +257,7 @@ export const meetingsHe = {
     markLowConfidence: "סימון קטעים בביטחון תמלול נמוך",
     hideFillers: "הסתרת מילות מילוי (אממ, אה)",
     backToCurrent: "חזרה למיקום הנוכחי",
-    empty: "אין עדיין תמלול לפגישה הזו.",
+    empty: "אין תמלול זמין.",
     renameSpeaker: "שינוי שם הדובר",
     lowConfidence: "ביטחון נמוך",
     editLine: "עריכת השורה",
@@ -298,6 +300,7 @@ export const meetingsHe = {
     version: "גרסה",
     versionEdited: " · נערכה",
     versionPrimary: " · ראשית",
+    empty: "אין סיכום זמין.",
   },
 
   // ActionItems
@@ -331,6 +334,12 @@ export const meetingsHe = {
     newPlaceholder: "משימה חדשה…",
     newLabel: "משימה חדשה",
     deleted: "המשימה נמחקה.",
+    // The meeting page's tasks tab, as the existing app words it.
+    emptyNeeded: "אין פעולות נדרשות.",
+    addTask: "הוסף משימה",
+    whatPlaceholder: "מה צריך לעשות?",
+    ownerPlaceholder: "אחראי (לא חובה)",
+    addConfirm: "הוסף",
   },
 
   // ChatPanel
@@ -354,6 +363,13 @@ export const meetingsHe = {
     placeholder: "שאלה על הפגישה…",
     waiting: "ממתין לתמלול…",
     inputLabel: "שאלה על הפגישה",
+    // The "Ask Wiss" tab, as the existing app words it.
+    askTitle: "שאל שאלה על הפגישה",
+    askPlaceholder: "שאל שאלה על הפגישה...",
+    chipPoints: "מה הנקודות העיקריות?",
+    chipDecisions: "מה ההחלטות שהתקבלו?",
+    chipActions: "מה הפעולות הנדרשות?",
+    suggestionsLabel: "שאלות מוצעות",
   },
 
   // MeetingActions — share and clip
@@ -646,6 +662,23 @@ export const meetingsHe = {
       "לפגישה הזו לא התקבלה הקלטה מהבוט, ולכן התמלול הוא זה שנכתב בזמן אמת במהלך הפגישה. הוא עשוי להיות פחות מדויק, ואין הקלטה להשמעה.",
     summarising: "התמלול מוכן. הסיכום והמשימות נכתבים עכשיו — אפשר כבר לקרוא, לחפש ולשאול.",
     video: "וידאו",
+    // {brand} is the short name ("Wiss"), as the tab reads in the existing app.
+    tabAsk: "שאל את {brand}",
+    tabInsights: "תובנות",
+    darkMode: "מצב כהה",
+    lightMode: "מצב בהיר",
+    organise: "תיקייה ותגיות",
+    recipients: "נמעני הסיכום",
+  },
+
+  // The meeting page's insights tab, read off the transcript in the browser.
+  insights: {
+    empty: "תובנות יופיעו לאחר שיהיה תמלול לפגישה.",
+    length: "משך הפגישה",
+    speakers: "דוברים",
+    questions: "שאלות שנשאלו",
+    monologue: "המונולוג הארוך ביותר",
+    talkTime: "זמן דיבור לפי דובר",
   },
 
   // /meetings/:id/print
@@ -832,6 +865,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     host_absent: "The host never opened the meeting, so nobody could let the bot in",
     llm_timeout: "Creating the summary took too long",
     media_too_large: "The file is over the 500 MB limit",
+    not_recorded: "This meeting wasn't recorded",
   },
   notification: {
     "session.ready": "Your summary is ready",
@@ -954,6 +988,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     confirmDelete: "Delete",
     deleting: "Deleting…",
     deleteFailed: "Couldn't delete the meeting. Try again.",
+    openFailed: "Couldn't open the meeting. Try again.",
   },
 
   player: {
@@ -975,7 +1010,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
   },
 
   transcript: {
-    searchPlaceholder: "Search the transcript",
+    searchPlaceholder: "Search the transcript...",
     searchLabel: "Search the transcript (Enter for the next match, Shift+Enter for the previous one)",
     clearSearch: "Clear search",
     matchOf: "{n} of {total}",
@@ -985,7 +1020,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     markLowConfidence: "Highlight low-confidence passages",
     hideFillers: "Hide filler words (um, uh)",
     backToCurrent: "Back to the current position",
-    empty: "There's no transcript for this meeting yet.",
+    empty: "No transcript available.",
     renameSpeaker: "Rename speaker",
     lowConfidence: "Low confidence",
     editLine: "Edit line",
@@ -1027,6 +1062,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     version: "Version",
     versionEdited: " · edited",
     versionPrimary: " · primary",
+    empty: "No summary available.",
   },
 
   actions: {
@@ -1059,6 +1095,11 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     newPlaceholder: "New task…",
     newLabel: "New task",
     deleted: "Task deleted.",
+    emptyNeeded: "No action items.",
+    addTask: "Add task",
+    whatPlaceholder: "What needs to be done?",
+    ownerPlaceholder: "Owner (optional)",
+    addConfirm: "Add",
   },
 
   chat: {
@@ -1081,6 +1122,12 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     placeholder: "Ask about the meeting…",
     waiting: "Waiting for the transcript…",
     inputLabel: "Question about the meeting",
+    askTitle: "Ask a question about the meeting",
+    askPlaceholder: "Ask a question about the meeting...",
+    chipPoints: "What were the main points?",
+    chipDecisions: "What decisions were made?",
+    chipActions: "What are the action items?",
+    suggestionsLabel: "Suggested questions",
   },
 
   share: {
@@ -1368,6 +1415,21 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
       "No recording arrived from the bot for this meeting, so the transcript is the one written live during the meeting. It may be less accurate, and there's no recording to play.",
     summarising: "The transcript is ready. The summary and tasks are being written now — you can already read, search and ask.",
     video: "Video",
+    tabAsk: "Ask {brand}",
+    tabInsights: "Insights",
+    darkMode: "Dark mode",
+    lightMode: "Light mode",
+    organise: "Folder and tags",
+    recipients: "Summary recipients",
+  },
+
+  insights: {
+    empty: "Insights will appear once the meeting has a transcript.",
+    length: "Meeting length",
+    speakers: "Speakers",
+    questions: "Questions asked",
+    monologue: "Longest monologue",
+    talkTime: "Talk time by speaker",
   },
 
   print: {

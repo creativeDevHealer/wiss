@@ -166,6 +166,8 @@ const ROUTES = {
   "calendar/events":                   ["api/integrations", { GET: "GET_calendarEvents", POST: "POST_calendarEvent" }],
   "calendar/events/[id]":              ["api/integrations", { PATCH: "PATCH_calendarEvent", DELETE: "DELETE_calendarEvent" }],
   "calendar/sync":                     ["api/integrations", { POST: "POST_calendarSync" }],
+  // A past calendar meeting nobody recorded, opened as a failed session (not_recorded).
+  "calendar/events/[id]/session":      ["api/integrations", { POST: "POST_calendarSession" }],
   // --- [meetings] workspace, transcript, ask, exports, sharing -------------
   // C13: status and stage changes as server-sent events.
   "sessions/[id]/events":              ["api/sessions", { GET: "GET_events" }],

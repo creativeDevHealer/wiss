@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { ArrowLeft } from "@/components/icons";
 import { OnboardingLayout } from "@/components/onboarding/OnboardingChrome";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -43,25 +45,33 @@ export function MeetingsRouteLoading() {
   );
 }
 
+/** The meeting page's own header and columns (app/meetings/[id]/page.tsx) — change them together. */
 export function MeetingDetailRouteLoading() {
   const t = useT();
   return (
-    <>
+    <div className="flex flex-col lg:h-dvh">
       {/* The title is a skeleton, but the back link stays live: nobody should
           have to wait for a load to finish in order to leave it. */}
-      <PageHeader
-        title={
-          <>
-            <span className="sr-only">{t("plat.skeletons.meetingTitle")}</span>
-            <Skeleton w={220} h={22} r={6} />
-          </>
-        }
-        backHref="/meetings"
-      />
-      <main id="main" className="mx-auto max-w-6xl px-6 py-6">
+      <div className="flex h-16 shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 lg:px-6">
+        <Link
+          href="/meetings"
+          aria-label={t("mtg.workspace.backToList")}
+          title={t("mtg.workspace.backToList")}
+          className="grid size-9 shrink-0 place-items-center rounded-lg text-[var(--ink-2)] transition hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
+        >
+          <ArrowLeft size={22} className="rtl:rotate-180" />
+        </Link>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <span className="sr-only">{t("plat.skeletons.meetingTitle")}</span>
+          <Skeleton w={220} h={15} r={6} />
+          <Skeleton w={140} h={10} />
+        </div>
+        <Skeleton w={32} h={32} r={8} />
+      </div>
+      <main id="main" className="flex min-h-0 flex-1 flex-col">
         <MeetingDetailSkeleton />
       </main>
-    </>
+    </div>
   );
 }
 

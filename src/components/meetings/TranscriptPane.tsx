@@ -1,12 +1,13 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Close, Pencil, Search } from "@/components/icons";
+import { ChevronDown, Close, FileText, Pencil, Search } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { canStore } from "@/lib/consent";
 import { formatClock } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { speakerLookup, type WsParticipant, type WsUtterance } from "./detail";
+import { PanelEmpty } from "./PanelEmpty";
 import { LOW_CONFIDENCE, findMatches, queryKey, removeFillers } from "./transcriptText";
 
 /**
@@ -18,6 +19,11 @@ import { LOW_CONFIDENCE, findMatches, queryKey, removeFillers } from "./transcri
  * them, and steps through them with Enter / Shift+Enter, folding Hebrew the way
  * the server's search key does (§9.4). Two reading toggles change nothing
  * stored: marking low-confidence lines, and hiding filler words.
+ *
+ * Laid out as the existing app's transcript panel: a full-width grey search
+ * field, then the lines filling the column — or, with no transcript, a grey
+ * document icon and "no transcript available" centred. The count, the
+ * previous/next steps and the two toggles are small, under the field.
  */
 
 const CONFIDENCE_KEY = "wiss.transcript.confidence";
@@ -80,7 +86,7 @@ export function TranscriptPane({
   onEdit,
   onRename,
   focus,
-  heightClass = "max-h-[32rem]",
+  heightClass = "",
 }: {
   utterances: WsUtterance[];
   participants: WsParticipant[];
@@ -207,10 +213,10 @@ export function TranscriptPane({
   const active = matches[activeMatch] ?? null;
 
   return (
-    <div className="flex min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-4 py-2.5">
-        <div className="relative min-w-[12rem] flex-1">
-          <Search size={14} className="pointer-events-none absolute inset-y-0 start-2.5 my-auto text-[var(--faint)]" />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="px-4 pb-3">
+        <div className="relative">
+          <Search size={16} className="pointer-events-none absolute inset-y-0 start-3 my-auto text-[var(--faint)]" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -222,21 +228,21 @@ export function TranscriptPane({
             }}
             placeholder={t("mtg.transcript.searchPlaceholder")}
             aria-label={t("mtg.transcript.searchLabel")}
-            className="field h-8 ps-8 pe-8 text-[0.8125rem]"
+            className="h-10 w-full rounded-xl bg-[var(--sunken)] ps-9 pe-9 text-[0.875rem] text-[var(--ink)] outline-none transition placeholder:text-[var(--faint)] focus:ring-2 focus:ring-[var(--color-brand-300)]"
           />
           {query ? (
             <button
               type="button"
               onClick={() => setQuery("")}
               aria-label={t("mtg.transcript.clearSearch")}
-              className="absolute inset-y-0 end-2 my-auto grid size-5 place-items-center rounded text-[var(--faint)] hover:text-[var(--ink)]"
+              className="absolute inset-y-0 end-2.5 my-auto grid size-5 place-items-center rounded text-[var(--faint)] hover:text-[var(--ink)]"
             >
               <Close size={12} />
             </button>
           ) : null}
         </div>
         {key ? (
-          <div className="flex items-center gap-1 text-[0.75rem] text-[var(--muted)]">
+          <div className="mt-1.5 flex items-center justify-end gap-1 text-[0.75rem] text-[var(--muted)]">
             <span aria-live="polite" className="tabular-nums">
               {matches.length
                 ? t.rich("mtg.transcript.matchOf", {
@@ -250,7 +256,7 @@ export function TranscriptPane({
               onClick={() => step(-1)}
               disabled={!matches.length}
               aria-label={t("mtg.transcript.prevMatch")}
-              className="grid size-7 place-items-center rounded-md hover:bg-[var(--sunken)] disabled:opacity-40"
+              className="grid size-6 place-items-center rounded-md hover:bg-[var(--sunken)] disabled:opacity-40"
             >
               <ChevronDown size={14} className="rotate-180" />
             </button>
@@ -259,7 +265,7 @@ export function TranscriptPane({
               onClick={() => step(1)}
               disabled={!matches.length}
               aria-label={t("mtg.transcript.nextMatch")}
-              className="grid size-7 place-items-center rounded-md hover:bg-[var(--sunken)] disabled:opacity-40"
+              className="grid size-6 place-items-center rounded-md hover:bg-[var(--sunken)] disabled:opacity-40"
             >
               <ChevronDown size={14} />
             </button>
@@ -267,56 +273,58 @@ export function TranscriptPane({
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] px-4 py-2 text-[0.75rem] text-[var(--muted)]">
-        <label className="inline-flex items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={markConfidence}
-            onChange={(e) => {
-              setMarkConfidence(e.target.checked);
-              writeFlag(CONFIDENCE_KEY, e.target.checked);
-            }}
-            className="size-3.5 accent-[var(--color-brand-600)]"
-          />
-          {t("mtg.transcript.markLowConfidence")}
-        </label>
-        <label className="inline-flex items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={hideFillers}
-            onChange={(e) => {
-              setHideFillers(e.target.checked);
-              writeFlag(FILLERS_KEY, e.target.checked);
-            }}
-            className="size-3.5 accent-[var(--color-brand-600)]"
-          />
-          {t("mtg.transcript.hideFillers")}
-        </label>
-        {!follow && playing && currentId ? (
-          <Button
-            size="sm"
-            variant="soft"
-            className="ms-auto"
-            onClick={() => {
-              setFollow(true);
-              scrollToLine(currentId);
-            }}
-          >
-            {t("mtg.transcript.backToCurrent")}
-          </Button>
-        ) : null}
-      </div>
+      {/* The reading toggles — secondary, and only where there is something to read. */}
+      {utterances.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 text-[0.6875rem] text-[var(--muted)]">
+          <label className="inline-flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={markConfidence}
+              onChange={(e) => {
+                setMarkConfidence(e.target.checked);
+                writeFlag(CONFIDENCE_KEY, e.target.checked);
+              }}
+              className="size-3 accent-[var(--color-brand-600)]"
+            />
+            {t("mtg.transcript.markLowConfidence")}
+          </label>
+          <label className="inline-flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={hideFillers}
+              onChange={(e) => {
+                setHideFillers(e.target.checked);
+                writeFlag(FILLERS_KEY, e.target.checked);
+              }}
+              className="size-3 accent-[var(--color-brand-600)]"
+            />
+            {t("mtg.transcript.hideFillers")}
+          </label>
+          {!follow && playing && currentId ? (
+            <button
+              type="button"
+              onClick={() => {
+                setFollow(true);
+                scrollToLine(currentId);
+              }}
+              className="ms-auto rounded-md bg-[var(--tint-brand)] px-2 py-0.5 font-medium text-[var(--accent-brand-strong)] transition hover:bg-[var(--tint-brand-strong)]"
+            >
+              {t("mtg.transcript.backToCurrent")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
-      <div
-        ref={container}
-        onWheel={userScrolled}
-        onTouchMove={userScrolled}
-        onScroll={userScrolled}
-        className={`relative overflow-y-auto scroll-thin p-4 ${heightClass}`}
-      >
-        {utterances.length === 0 ? (
-          <p className="py-8 text-center text-[0.875rem] text-[var(--muted)]">{t("mtg.transcript.empty")}</p>
-        ) : (
+      {utterances.length === 0 ? (
+        <PanelEmpty icon={<FileText size={40} />} text={t("mtg.transcript.empty")} className="flex-1" />
+      ) : (
+        <div
+          ref={container}
+          onWheel={userScrolled}
+          onTouchMove={userScrolled}
+          onScroll={userScrolled}
+          className={`relative min-h-0 flex-1 overflow-y-auto scroll-thin px-4 pb-4 ${heightClass}`}
+        >
           <ol className="space-y-2">
             {shown.map(({ u, text }) => {
               if (!text && editing?.id !== u.id) return null;
@@ -417,8 +425,8 @@ export function TranscriptPane({
               );
             })}
           </ol>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
