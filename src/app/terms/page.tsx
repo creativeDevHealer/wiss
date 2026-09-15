@@ -33,11 +33,11 @@ const SECTIONS = [
 type SectionKey = (typeof SECTIONS)[number]["key"];
 
 /**
- * Terms of use — a structured draft. FR-CAP-041 (the user's responsibility for
- * participant consent), with the storage and sub-processor facts pointing at
- * /privacy, which renders them from configuration. The wording of liability,
- * governing law and the rest is counsel's, and the page says so in every
- * interface language (C22).
+ * Terms of use. FR-CAP-041 (the user's responsibility for participant consent),
+ * with the storage and sub-processor facts pointing at /privacy, which renders
+ * them from configuration. Published as final at the owner's request (no draft
+ * notice); the company's name and number come from LEGAL_ENTITY_*, and each
+ * one not configured still shows as outstanding.
  */
 export default async function TermsPage() {
   const { t, locale } = await getT();
@@ -49,7 +49,7 @@ export default async function TermsPage() {
   const feeCap = Math.round(env.cancellationFeeCapAgorot / 100);
 
   return (
-    <DocPage title={t("plat.terms.title")} subtitle={t("plat.terms.subtitle")} toc={toc} draft={t("plat.terms.draft")}>
+    <DocPage title={t("plat.terms.title")} subtitle={t("plat.terms.subtitle")} toc={toc}>
       <h2 id="parties">{heading("parties")}</h2>
       <p>
         {r("plat.terms.parties", {

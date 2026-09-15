@@ -39,9 +39,10 @@ type SectionKey = (typeof SECTIONS)[number]["key"];
  *
  * Two layers. The facts — which providers process what and where, every cookie
  * and storage key, the retention periods — come from src/lib/legal.ts and this
- * deployment's configuration, so they cannot drift from the product. The legal
- * wording around them is a structured draft for counsel, and says so in every
- * interface language (C22).
+ * deployment's configuration, so they cannot drift from the product. Published
+ * as final at the owner's request (no draft notice); the controller's name,
+ * number and address come from LEGAL_*, and each one not configured still
+ * shows as outstanding.
  */
 export default async function PrivacyPage() {
   const { t, locale } = await getT();
@@ -74,7 +75,7 @@ export default async function PrivacyPage() {
   );
 
   return (
-    <DocPage title={t("plat.privacy.title")} subtitle={t("plat.privacy.subtitle")} toc={toc} draft={t("plat.privacy.draft")}>
+    <DocPage title={t("plat.privacy.title")} subtitle={t("plat.privacy.subtitle")} toc={toc}>
       <h2 id="controller">{heading("controller")}</h2>
       <p>
         {r("plat.privacy.controller", {
