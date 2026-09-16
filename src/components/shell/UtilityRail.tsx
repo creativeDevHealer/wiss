@@ -24,6 +24,7 @@ import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { api, ApiError, useStore } from "@/lib/store";
 import { usePlans } from "@/lib/usePlans";
+import { useViewerZone } from "@/lib/useViewerZone";
 import type { IntegrationKind } from "@/lib/types";
 
 function RailHeading({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
@@ -252,6 +253,9 @@ function describe(e: RailEvent): { label: TKey; tone: string; action: "toggle" |
 
 function UpcomingMeetings({ upcoming, connected }: { upcoming: Upcoming; connected: boolean }) {
   const t = useT();
+  // Display only: the times are read on the viewer's clock, while the bot is
+  // still dispatched on the server's Jerusalem schedule (§18.3).
+  const zone = useViewerZone();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const now = Date.now();
@@ -315,7 +319,7 @@ function UpcomingMeetings({ upcoming, connected }: { upcoming: Upcoming; connect
                 {title}
               </div>
               <div className="mt-0.5 flex items-center gap-2">
-                <span className="text-[0.6875rem] text-[var(--muted)]">{fmtEventWhen(e.starts_at, t.locale)}</span>
+                <span className="text-[0.6875rem] text-[var(--muted)]">{fmtEventWhen(e.starts_at, t.locale, zone)}</span>
                 {state.action === "toggle" ? (
                   <button
                     type="button"
@@ -362,10 +366,21 @@ function UpcomingMeetings({ upcoming, connected }: { upcoming: Upcoming; connect
 // The month view, its day panel, and "sync now". FR-CAP-001, FR-INT-002
 // ---------------------------------------------------------------------------
 
+/** A day either side of the window asked for — see the range below. */
+const EDGE_MS = 86_400_000;
+
 /**
  * Every meeting of one Jerusalem month — past and upcoming, synced and added
  * in Wiss — read every minute and after every change. A reply for a month the
  * view has since left is dropped.
+ *
+ * The window is the server's own (monthRange, Jerusalem), never rebuilt in the
+ * viewer's zone, with one day of margin at each end: the grid draws the
+ * viewer's days, and a zone west or east of Jerusalem can move a meeting near
+ * a month's edge onto the day before or after. Without that margin such a
+ * meeting would be in neither month's window — a meeting on no day at all —
+ * and the day panel reads the very same grouping as the dots, so whatever the
+ * grid shows a dot for, its panel lists.
  */
 function useMonthEvents(year: number, month: number) {
   const key = `${year}-${month}`;
@@ -377,7 +392,9 @@ function useMonthEvents(year: number, month: number) {
   current.current = key;
 
   const load = useCallback(async () => {
-    const { from, to } = monthRange(year, month);
+    const range = monthRange(year, month);
+    const from = new Date(Date.parse(range.from) - EDGE_MS).toISOString();
+    const to = new Date(Date.parse(range.to) + EDGE_MS).toISOString();
     try {
       const res = await api<{ data: RailEvent[] }>(
         `/calendar/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
@@ -458,15 +475,26 @@ function DaysRegion({ loading, children }: { loading: boolean; children: React.R
  * The rail's month: a dot on each day with a meeting — on today's blue square
  * too, in white — and a press on a day opens that day's panel. The heading
  * counts the month's meetings, and with Google Calendar or Zoom connected it
- * syncs them now. Days are Asia/Jerusalem whatever the browser's zone
- * (lib/calendar.ts).
+ * syncs them now.
+ *
+ * The days drawn are the viewer's own, once this is their machine: the window
+ * the server is asked for stays Jerusalem's (useMonthEvents), and the dots, the
+ * day panel and the editor all read one grouping, so a meeting is never on a
+ * day whose panel cannot show it.
  */
 export function MonthCalendar() {
   const t = useT();
   const { integrations } = useStore();
   const [today] = useState(() => new Date());
-  const todayKey = useMemo(() => dayKey(today), [today]);
+  const zone = useViewerZone();
+  const todayKey = useMemo(() => dayKey(today, zone), [today, zone]);
   const [cursor, setCursor] = useState(() => monthOf(today));
+  // The month that holds the viewer's today, once their zone is known — which
+  // is on mount, before anyone can have paged away from it.
+  useEffect(() => {
+    const m = monthOf(today, zone);
+    setCursor((c) => (c.year === m.year && c.month === m.month ? c : m));
+  }, [today, zone]);
   const { year, month } = cursor;
   const { events, loading, reload } = useMonthEvents(year, month);
   const sync = useCalendarSync(reload);
@@ -478,17 +506,18 @@ export function MonthCalendar() {
   const cells = useMemo(() => monthCells(year, month), [year, month]);
   const canSync = integrations.google_calendar.connected || integrations.zoom.connected;
 
-  // The month's meetings by Jerusalem day. The range asked for ends on the
-  // next month's first midnight, so its own day is dropped here.
+  // The month's meetings by the viewer's day. The window reaches a day past
+  // each end of the month, so those days are dropped here — the grid has no
+  // cell for them, and the next month over draws them.
   const byDay = useMemo(() => {
     const prefix = dayKeyOf(year, month, 1).slice(0, 8);
     const map = new Map<string, RailEvent[]>();
     for (const e of events ?? []) {
-      const key = dayKey(e.starts_at);
+      const key = dayKey(e.starts_at, zone);
       if (key.startsWith(prefix)) map.set(key, [...(map.get(key) ?? []), e]);
     }
     return map;
-  }, [events, year, month]);
+  }, [events, year, month, zone]);
   const monthCount = useMemo(() => [...byDay.values()].reduce((n, list) => n + list.length, 0), [byDay]);
   const eventDates = useMemo(() => (events ?? []).map((e) => e.starts_at), [events]);
 
@@ -606,7 +635,9 @@ export function MonthCalendar() {
               const count = byDay.get(key)?.length ?? 0;
               const isToday = key === todayKey;
               const open = selected === key;
-              const date = formatDayHeading(dayDate(key), t.locale);
+              // The key is already the viewer's day: named in UTC from its own
+              // noon, so no zone can move the date the label reads.
+              const date = formatDayHeading(dayDate(key), t.locale, "UTC");
               return (
                 <div key={key} className="grid place-items-center">
                   <button

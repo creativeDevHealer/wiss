@@ -71,7 +71,7 @@ function ratio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const TEXT = ["ink", "ink-2", "muted", "faint", "link-quiet", "accent-brand", "accent-brand-strong", "color-ok", "color-warn", "color-danger"];
+const TEXT = ["ink", "ink-2", "muted", "faint", "link-quiet", "landing-ink", "landing-quiet", "landing-panel-ink", "accent-brand", "accent-brand-strong", "color-ok", "color-warn", "color-danger"];
 const GROUNDS = ["surface", "page", "sunken", "field-bg"];
 const STATUS: [string, string][] = [
   ["color-ok", "color-ok-soft"],

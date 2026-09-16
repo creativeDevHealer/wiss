@@ -226,3 +226,50 @@ test("a past calendar meeting opens as a meeting page only once it is over", () 
   assert.equal(meetingEnded(base, now), true);
   assert.equal(meetingEnded({ ...base, startsAt: "2026-09-15T10:00:00Z" }, now), false);
 });
+
+test("the headings follow the viewer's own days, Jerusalem by default", () => {
+  // Tuesday 15 September 2026, noon in Jerusalem — 10:00 in London, 05:00 in New York.
+  const now = new Date("2026-09-15T09:00:00Z");
+  // The Jerusalem-vs-UTC boundary: 00:30 on the 15th in Jerusalem is the 14th
+  // in UTC, and the 14th at 22:30 in London — today there, yesterday here.
+  const midnight = "2026-09-14T21:30:00Z";
+  assert.equal(recentGroup(midnight, now), "today");
+  assert.equal(recentGroup(midnight, now, "Asia/Jerusalem"), "today");
+  assert.equal(recentGroup(midnight, now, "Europe/London"), "yesterday");
+  assert.equal(recentGroup(midnight, now, "America/New_York"), "yesterday");
+  // And the other way. Read just after midnight in Jerusalem, 21:00 on the
+  // 15th is yesterday there and still today in London.
+  const afterMidnight = new Date("2026-09-15T21:30:00Z");
+  assert.equal(recentGroup("2026-09-15T18:00:00Z", afterMidnight), "yesterday");
+  assert.equal(recentGroup("2026-09-15T18:00:00Z", afterMidnight, "Europe/London"), "today");
+  // A week's edge moves with the days as well: Sunday the 13th at 00:30
+  // Jerusalem is Saturday the 12th in New York — last week, not this one.
+  assert.equal(recentGroup("2026-09-12T21:30:00Z", now), "week");
+  assert.equal(recentGroup("2026-09-12T21:30:00Z", now, "America/New_York"), "month");
+  // And a month's: 1 September at 00:30 Jerusalem is 31 August in London.
+  const october = new Date("2026-10-20T09:00:00Z");
+  assert.equal(recentGroup("2026-09-30T21:30:00Z", october), "month");
+  assert.equal(recentGroup("2026-09-30T21:30:00Z", october, "Europe/London"), "earlier");
+});
+
+test("a zone can split one list of meetings under different headings", () => {
+  const now = new Date("2026-09-15T09:00:00Z");
+  const items = [
+    { key: "midnight", at: "2026-09-14T21:30:00Z" },
+    { key: "evening", at: "2026-09-14T19:58:00Z" },
+  ];
+  // In Jerusalem the first is already the 15th; in London both are the 14th.
+  assert.deepEqual(
+    groupRecent(items, now).map((g) => [g.group, g.items.map((i) => i.key)]),
+    [
+      ["today", ["midnight"]],
+      ["yesterday", ["evening"]],
+    ],
+  );
+  assert.deepEqual(
+    groupRecent(items, now, "Europe/London").map((g) => [g.group, g.items.map((i) => i.key)]),
+    [["yesterday", ["midnight", "evening"]]],
+  );
+  // The window a listing is read from is the server's own, whoever is reading.
+  assert.equal(pastMeetingsRange(now).from, "2026-07-31T21:00:00.000Z");
+});

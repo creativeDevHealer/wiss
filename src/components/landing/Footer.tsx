@@ -1,0 +1,119 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { openConsentSettings } from "@/lib/consent";
+import { BrandLockup, brand } from "@/lib/brand";
+import { useT } from "@/lib/i18n/client";
+import type { TKey } from "@/lib/i18n/translate";
+
+/**
+ * The signed-out footer, built to the reference: a hairline, then the lockup at
+ * the reading edge, the copyright in the middle and the legal links at the far
+ * edge — with the wordmark set enormous and almost invisible underneath.
+ *
+ * The links are the ones NFR-013 requires everywhere plus the reference's own
+ * three; the application's legal footer (AppChrome) still renders on every
+ * other page, so nothing is lost by this page having its own.
+ */
+
+const LINKS = [
+  ["/privacy", "privacy"],
+  ["/terms", "terms"],
+  ["/accessibility", "accessibility"],
+  ["/data-deletion", "dataDeletion"],
+  ["/support", "support"],
+] as const;
+
+export function LandingFooter() {
+  const t = useT();
+  const year = new Date().getFullYear();
+  const mark = useRef<HTMLImageElement>(null);
+  const [shown, setShown] = useState(false);
+
+  /**
+   * The wordmark is revealed when the end of the page is actually reached. An
+   * observer rather than a scroll handler, so nothing runs on the main thread
+   * while the rest of the page is being read, and it disconnects once it has
+   * fired. Where there is no observer the wordmark is simply there.
+   */
+  useEffect(() => {
+    const el = mark.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setShown(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        setShown(true);
+        io.disconnect();
+      },
+      { threshold: 0.15 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  return (
+    <footer className="relative isolate overflow-hidden bg-[var(--page)] px-4 sm:px-10">
+      <div className="mx-auto max-w-[1280px] border-t border-[var(--line)] py-8">
+        <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-between">
+          <Link
+            href="/"
+            className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+          >
+            <BrandLockup size={34} />
+          </Link>
+
+          <p className="text-center text-[0.875rem] text-[var(--landing-quiet)]">
+            © {year} <bdi>{brand.name}</bdi>. {t("landing.footer.rights")}
+          </p>
+
+          <nav
+            aria-label={t("landing.footer.nav")}
+            className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2"
+          >
+            {LINKS.map(([href, key]) => (
+              <Link
+                key={href}
+                href={href}
+                className="rounded text-[0.875rem] text-[var(--landing-quiet)] transition-colors hover:text-[var(--landing-ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+              >
+                {t(`landing.footer.${key}` as TKey)}
+              </Link>
+            ))}
+            {/* NFR-044: the storage choice is reachable from every page. */}
+            <button
+              type="button"
+              onClick={openConsentSettings}
+              className="rounded text-[0.875rem] text-[var(--landing-quiet)] transition-colors hover:text-[var(--landing-ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+            >
+              {t("plat.shell.storageSettings")}
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      {/* The wordmark closes the page. The artwork is already a watermark —
+          rgba(27,71,86,0.07) — so it is drawn at full strength; fading it again
+          is what made it a smudge. 424px tall and cropped to the column, as the
+          reference sets it, and it rises into place as the footer is scrolled
+          to. */}
+      <div className="relative mx-auto h-[210px] max-w-[1280px] overflow-hidden sm:h-[320px] lg:h-[424px]">
+        <Image
+          ref={mark}
+          src="/landing/footer-wordmark.webp"
+          alt=""
+          fill
+          sizes="100vw"
+          className={`object-cover object-center transition-[opacity,transform] duration-700 ease-out motion-reduce:transition-none ${
+            shown ? "translate-y-0 opacity-100" : "translate-y-10 opacity-0"
+          }`}
+        />
+      </div>
+    </footer>
+  );
+}

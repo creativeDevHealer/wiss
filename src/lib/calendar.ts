@@ -5,8 +5,15 @@
  * Pure and client-safe, like meetingLinks.ts: the rail's month view and day
  * panel, the edit dialog, the calendar API and the sync worker all read these
  * definitions, so the day a meeting is drawn on, the time the dialog shows and
- * the time the server stores cannot disagree. Days and times are always
- * Asia/Jerusalem, whatever the browser's own zone.
+ * the time the server stores cannot disagree.
+ *
+ * A day or a time is named in a zone, and the zone is Asia/Jerusalem unless a
+ * caller says otherwise: everything the server decides — the sync window, the
+ * ranges a listing is asked for, a dispatch — is Jerusalem (§18.3), and so is
+ * every render on the server. A client that has mounted passes the viewer's own
+ * zone (lib/useViewerZone.ts) for the days it draws and the times it shows, and
+ * then keeps the pair — the day a panel is opened on and the time typed in it —
+ * in that same zone, so a saved meeting stays on the instant the user read.
  */
 import { parseMeetingUrl, type MeetingPlatform } from "./server/meetingLinks";
 
@@ -15,11 +22,10 @@ export const CALENDAR_TZ = "Asia/Jerusalem";
 const HOUR_MS = 3_600_000;
 
 // ---------------------------------------------------------------------------
-// Days and times in Asia/Jerusalem
+// Days and times in a zone — Asia/Jerusalem unless the caller names another
 // ---------------------------------------------------------------------------
 
-const PARTS = new Intl.DateTimeFormat("en-GB", {
-  timeZone: CALENDAR_TZ,
+const PARTS_OPTIONS: Intl.DateTimeFormatOptions = {
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
@@ -27,7 +33,23 @@ const PARTS = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
   second: "2-digit",
   hourCycle: "h23",
-});
+};
+
+// One formatter per zone: a month view reads hundreds of instants.
+const PARTS = new Map<string, Intl.DateTimeFormat>();
+function partsIn(tz: string): Intl.DateTimeFormat {
+  let f = PARTS.get(tz);
+  if (!f) {
+    try {
+      f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, ...PARTS_OPTIONS });
+    } catch {
+      // A zone name this engine does not know: Jerusalem, as before zones were passed.
+      f = new Intl.DateTimeFormat("en-GB", { timeZone: CALENDAR_TZ, ...PARTS_OPTIONS });
+    }
+    PARTS.set(tz, f);
+  }
+  return f;
+}
 
 interface WallClock {
   year: number;
@@ -39,9 +61,9 @@ interface WallClock {
   second: number;
 }
 
-function wallClock(date: Date): WallClock {
+function wallClock(date: Date, tz: string): WallClock {
   const out: Record<string, number> = {};
-  for (const part of PARTS.formatToParts(date)) {
+  for (const part of partsIn(tz).formatToParts(date)) {
     if (part.type !== "literal") out[part.type] = Number(part.value);
   }
   // `% 24`: an engine that still says "24" for midnight.
@@ -54,15 +76,15 @@ function asDate(value: string | Date): Date {
   return typeof value === "string" ? new Date(value) : value;
 }
 
-/** "2026-09-07": the Jerusalem calendar day a moment falls on. */
-export function dayKey(value: string | Date): string {
-  const w = wallClock(asDate(value));
+/** "2026-09-07": the calendar day a moment falls on, in `tz` (Jerusalem by default). */
+export function dayKey(value: string | Date, tz: string = CALENDAR_TZ): string {
+  const w = wallClock(asDate(value), tz);
   return `${w.year}-${pad(w.month)}-${pad(w.day)}`;
 }
 
-/** "23:00": the Jerusalem wall-clock time, always 24-hour. */
-export function timeOfDay(value: string | Date): string {
-  const w = wallClock(asDate(value));
+/** "23:00": the wall-clock time in `tz` (Jerusalem by default), always 24-hour. */
+export function timeOfDay(value: string | Date, tz: string = CALENDAR_TZ): string {
+  const w = wallClock(asDate(value), tz);
   return `${pad(w.hour)}:${pad(w.minute)}`;
 }
 
@@ -71,27 +93,28 @@ export function dayKeyOf(year: number, month: number, day: number): string {
   return `${year}-${pad(month + 1)}-${pad(day)}`;
 }
 
-/** The Jerusalem year and 0-based month a moment falls in. */
-export function monthOf(value: string | Date): { year: number; month: number } {
-  const w = wallClock(asDate(value));
+/** The year and 0-based month a moment falls in, in `tz` (Jerusalem by default). */
+export function monthOf(value: string | Date, tz: string = CALENDAR_TZ): { year: number; month: number } {
+  const w = wallClock(asDate(value), tz);
   return { year: w.year, month: w.month - 1 };
 }
 
 const DAY_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-/** Jerusalem's offset from UTC at a moment, in milliseconds: two hours or three. */
-function offsetAt(ms: number): number {
-  const w = wallClock(new Date(ms));
+/** A zone's offset from UTC at a moment, in milliseconds (Jerusalem's: two hours or three). */
+function offsetAt(ms: number, tz: string): number {
+  const w = wallClock(new Date(ms), tz);
   return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second) - Math.floor(ms / 1000) * 1000;
 }
 
 /**
- * The moment a Jerusalem day and wall-clock time name, as an ISO string — or
- * null when either is malformed. The second pass settles the offset across a
- * daylight-saving change; a time the spring change skips lands an hour later.
+ * The moment a day and wall-clock time name in `tz` (Jerusalem by default), as
+ * an ISO string — or null when either is malformed. The second pass settles the
+ * offset across a daylight-saving change; a time the spring change skips lands
+ * an hour later.
  */
-export function zonedToUtc(day: string, time: string): string | null {
+export function zonedToUtc(day: string, time: string, tz: string = CALENDAR_TZ): string | null {
   const d = DAY_KEY.exec(day);
   const t = TIME.exec(time);
   if (!d || !t) return null;
@@ -99,13 +122,18 @@ export function zonedToUtc(day: string, time: string): string | null {
   const probe = new Date(Date.UTC(year, month - 1, date));
   if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== date) return null;
   const wall = Date.UTC(year, month - 1, date, Number(t[1]), Number(t[2]));
-  let at = wall - offsetAt(wall);
-  const settled = wall - offsetAt(at);
+  let at = wall - offsetAt(wall, tz);
+  const settled = wall - offsetAt(at, tz);
   if (settled !== at) at = settled;
   return new Date(at).toISOString();
 }
 
-/** A day as a Date at noon UTC — the same calendar day in Jerusalem — for Intl formatting. */
+/**
+ * A day as a Date at noon UTC, for Intl formatting. Noon so the date itself
+ * survives any zone within eleven hours of UTC — Jerusalem among them — but a
+ * day key is already a local day, so name it with `formatDayHeading(…, "UTC")`
+ * rather than re-reading it in a zone that could move it.
+ */
 export function dayDate(day: string): Date {
   const d = DAY_KEY.exec(day);
   return d ? new Date(Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]), 12)) : new Date(Number.NaN);
@@ -120,7 +148,11 @@ export function monthCells(year: number, month: number): (number | null)[] {
   return cells;
 }
 
-/** The instants bounding a Jerusalem month, for GET /calendar/events?from&to. */
+/**
+ * The instants bounding a Jerusalem month, for GET /calendar/events?from&to.
+ * The window the server is asked for is Jerusalem's whoever is reading: the
+ * rail draws the viewer's own days inside what this returns (UtilityRail.tsx).
+ */
 export function monthRange(year: number, month: number): { from: string; to: string } {
   const next = month === 11 ? { year: year + 1, month: 0 } : { year, month: month + 1 };
   return {

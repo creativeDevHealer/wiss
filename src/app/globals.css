@@ -115,6 +115,18 @@
      dimmed rather than swapped. Absent here; see the dark blocks for the value
      and how it was chosen. Chips sitting on the clouds follow the same split. */
   --clouds-scrim: linear-gradient(0deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0) 100%);
+  /* The signed-out landing's quiet ink. The reference's body grey is bluer and
+     a shade lighter than --muted, and it carries most of the page's prose, so
+     it gets a role of its own rather than being written out at each call site.
+     Defined per theme like every other surface role. */
+  --landing-quiet: #67687f;
+  /* …and its headings. The reference's heading ink is a navy (#30325b), not the
+     application's near-black --ink; on the landing's bright grounds the bluer
+     cast is what reads as the brand. */
+  --landing-ink: #30325b;
+  /* Headings that sit on a cloud photograph go a full step deeper and bluer
+     than --landing-ink — the reference uses #0d4290 on all three panels. */
+  --landing-panel-ink: #0d4290;
   --on-clouds-chip: rgba(255, 255, 255, 0.85);
   --on-clouds-chip-line: rgba(255, 255, 255, 0.7);
   --on-clouds-chip-hover: #ffffff;
@@ -197,6 +209,9 @@
        (0.06) still sits above --surface (0.01) and the cloud texture survives.
        Going lighter fails contrast in the bright corner; darker flattens it. */
     --clouds-scrim: linear-gradient(0deg, rgba(4, 8, 16, 0.72) 0%, rgba(4, 8, 16, 0.72) 100%);
+    --landing-quiet: #9ea4b0;
+    --landing-ink: #e7ecf8;
+  --landing-panel-ink: #bfd6f7;
     --on-clouds-chip: rgba(30, 37, 51, 0.82);
     --on-clouds-chip-line: rgba(70, 82, 102, 0.8);
     --on-clouds-chip-hover: rgba(42, 51, 68, 0.95);
@@ -245,6 +260,9 @@
   --skeleton-strong: #283141;
   --skeleton-shine: rgba(255, 255, 255, 0.055);
   --clouds-scrim: linear-gradient(0deg, rgba(4, 8, 16, 0.72) 0%, rgba(4, 8, 16, 0.72) 100%);
+  --landing-quiet: #9ea4b0;
+  --landing-ink: #e7ecf8;
+  --landing-panel-ink: #bfd6f7;
   --on-clouds-chip: rgba(30, 37, 51, 0.82);
   --on-clouds-chip-line: rgba(70, 82, 102, 0.8);
   --on-clouds-chip-hover: rgba(42, 51, 68, 0.95);

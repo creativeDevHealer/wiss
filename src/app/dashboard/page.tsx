@@ -35,6 +35,7 @@ import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { api, useStore } from "@/lib/store";
 import { normalisePlanCode, usePlans } from "@/lib/usePlans";
+import { useViewerZone } from "@/lib/useViewerZone";
 import { AskAnswer } from "@/components/ask/AskAnswer";
 import { Spinner } from "@/components/ui/Spinner";
 import { askErrorKey, askMeetings, type AskResult } from "@/lib/ask";
@@ -159,7 +160,11 @@ function DashboardBody() {
   }, [ready, sessions]);
 
   const today = useMemo(() => new Date(), []);
-  const dateLabel = formatDayHeading(today, t.locale);
+  // The heading and the recency headings below follow the viewer's own clock
+  // once this is their machine; Jerusalem on the server, so the first client
+  // render is the markup the server sent (lib/useViewerZone.ts).
+  const zone = useViewerZone();
+  const dateLabel = formatDayHeading(today, t.locale, zone);
   // "Forward" points to the inline-end in either direction.
   const Forward = t.dir === "rtl" ? ChevronLeft : ChevronRight;
 
@@ -453,9 +458,9 @@ function DashboardBody() {
             </div>
           ) : (
             // Under recency headings, as the existing app lists them: today,
-            // yesterday, this week, this month, earlier (Jerusalem days).
+            // yesterday, this week, this month, earlier — in the viewer's days.
             <div className="px-1 pb-2">
-              {groupRecent(rows).map(({ group, items }) => (
+              {groupRecent(rows, today, zone).map(({ group, items }) => (
                 <section key={group} aria-labelledby={`recent-${group}`}>
                   <h3 id={`recent-${group}`} className="px-3 pb-1 pt-3 text-[0.75rem] font-medium text-[var(--muted)]">
                     {t(

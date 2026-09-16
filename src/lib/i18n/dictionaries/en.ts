@@ -753,35 +753,160 @@ export const en: Mirror<typeof he> = {
     },
   },
   landing: {
-    signIn: "Sign in",
-    register: "Sign up",
+    tryFree: "Try it free",
     languageSwitch: "עברית",
-    heroTitle: "Every meeting — transcribed, summarised and ready for questions",
+    heroBadge: "98.5% accurate in Hebrew",
+    heroLine1: "Your secret partner",
+    heroLine2: "in every Zoom call.",
     heroSub:
-      "{brand} joins your Zoom and Meet calls or records from the browser, transcribes in Hebrew, and returns a summary with tasks — every sentence linked to the moment it was said.",
-    ctaPrimary: "Create a free account",
-    ctaSecondary: "I have an account",
+      "{brand} takes care of the transcript, the WhatsApp summary and real-time guidance, so you can simply be present in the conversation.",
+    ctaPrimary: "Connect {brand} to your calendar, free",
     noCard: "No credit card needed.",
-    featuresTitle: "What you get",
-    features: {
-      transcript: { title: "Hebrew transcription", body: "Speaker identification, manual editing, and search across every word." },
-      summary: { title: "Summaries with references", body: "Decisions, tasks and open questions — each linked to its moment in the transcript." },
-      ask: { title: "Questions across meetings", body: "“What did we promise the customer?” — answered from what was actually said, with a reference." },
-      assistant: { title: "A real-time assistant", body: "Wording suggestions during the meeting, guided by the goal you set." },
-      privacy: {
-        title: "Private by default",
-        body: "A meeting stays yours until you share it. Recordings are served only through short-lived signed links.",
+    mock: {
+      label: "How it looks in a meeting: {brand} listens, summarises and suggests what to say",
+      assistant: "The {brand} assistant",
+      question: "What should I answer?",
+      answer:
+        "He is stuck on price because he cannot see the time he would save. Remind him the system saves his team at least 5 hours of summary writing a week. That pays the subscription back in the first month.",
+      placeholder: "Ask anything about this conversation…",
+      whatsapp: "Summary to WhatsApp",
+    },
+    metrics: {
+      label: "What changes when you stop taking notes",
+      sales: { value: "49%", label: "better close rate on deals and sales" },
+      process: { value: "3x", label: "faster decisions and follow-through" },
+      hours: { value: "+7 hours", label: "saved in an average week" },
+      productivity: { value: "25%", label: "lift in productivity" },
+    },
+    steps: {
+      titleA: "Be the sharpest version",
+      titleB: "of yourself in every meeting",
+      sub: "{brand} connects to your calendar and makes sure every meeting ends in an accurate summary — and runs with full confidence while it happens.",
+      one: {
+        title: "Connect your calendar",
+        body: "A one-time sync with Google Meet or Zoom. {brand} works out on its own when to join your next meeting.",
+        alt: "Connecting a calendar to {brand} in one click",
       },
-      team: { title: "Built for teams", body: "Shared folders, roles, and email invitations." },
+      two: {
+        title: "Smart help in real time",
+        body: "{brand} joins the call, transcribes everything, and offers answers and prompts on your screen as you speak. You simply stay present.",
+        alt: "The assistant suggesting what to say during a meeting",
+      },
+      three: {
+        title: "The summary is already in WhatsApp or email",
+        body: "A minute after the meeting ends, the full summary and its action points are waiting for you in WhatsApp or your inbox.",
+        alt: "The summary waiting in an inbox and in WhatsApp",
+      },
     },
-    howTitle: "How it works",
-    how: {
-      one: { title: "Connect or record", body: "A calendar, a meeting link, a browser recording or an existing file." },
-      two: { title: "{brand} transcribes and summarises", body: "The summary arrives by email or WhatsApp — only to you, unless you choose otherwise." },
-      three: { title: "Ask and move on", body: "Return to any meeting, share excerpts, and ask about anything that was said." },
+    blocks: {
+      assistant: {
+        titleA: "A personal assistant",
+        titleB: "guiding you live.",
+        body: "Never be caught without an answer in a job interview or a sales call again. {brand} reads the conversation and offers prompts and sharp answers on screen exactly when you need them.",
+        one: "Suggested answers in real time.",
+        two: "Prompts for steering the call (sales or interviews).",
+        three: "A floating panel only you can see.",
+        cta: "Start free",
+        alt: "The {brand} assistant suggesting wording during a video call",
+      },
+      summary: {
+        titleA: "It summarises meetings",
+        titleB: "in flawless Hebrew",
+        body: "Accurate recording and Hebrew transcription for every meeting. When the call ends you get an executive summary and action points straight to email or WhatsApp — ready to forward to the team or the client.",
+        one: "Accurate transcription in Hebrew and English.",
+        two: "Action points summarised automatically.",
+        three: "Sent straight to WhatsApp or email.",
+        cta: "Start free",
+      },
+      chat: {
+        titleA: "Chat",
+        titleB: "and smart search",
+        body: "Chat against the recording and the meeting itself, and get answers grounded in what was actually said.",
+        one: "Fast keyword search across every conversation.",
+        two: "A chat that reads the meeting's content.",
+        three: "Figures and findings at the press of a button.",
+        cta: "Start summarising free",
+        alt: "Searching and chatting over the transcript of a recorded meeting",
+      },
     },
-    bottomTitle: "Start with your next meeting",
-    bottomCta: "Create an account",
+    summaryCard: {
+      title: "Meeting summary — CRM interface review",
+      date: "Date: 24 March 2026",
+      people: "Participants: Tamar Golan, Lior Cohen",
+      topics: "Topics raised in the meeting",
+      badge: "Grounded in the call",
+      alt: "A meeting summary sent to email and WhatsApp the moment the call ends",
+    },
+    testimonials: {
+      titleA: "Users",
+      titleB: "tell it",
+      sub: "Better sales, hours saved every week, and meetings simpler than ever. We asked our users to sum up how {brand} changed their day.",
+      rating: "Five stars out of five",
+      prev: "Previous testimonial",
+      next: "Next testimonial",
+      one: {
+        name: "Dana Levi",
+        role: "Sales manager",
+        quote:
+          "Before {brand} I would finish every meeting with a page of notes and very little certainty. Now the summary lands in WhatsApp with decisions and tasks, and I can move to the next call with a clear head.",
+      },
+      two: {
+        name: "Roi Ben David",
+        role: "Business consultant",
+        quote:
+          "The live prompts changed my sales calls. When a client raises an objection, {brand} reminds me of the right point to answer it with — without stopping the call or breaking eye contact.",
+      },
+      three: {
+        name: "Eitan Cohen",
+        role: "Project manager",
+        quote:
+          "Search and chat over past meetings save me hours. Instead of opening recordings or asking the team, I just ask {brand} and get an answer grounded in what was said in the meeting.",
+      },
+      four: {
+        name: "Shira Abramov",
+        role: "Recruitment manager",
+        quote:
+          "In interviews I have to listen to the candidate, not fight with a keyboard. {brand} transcribes Hebrew beautifully, summarises what matters, and sends me tidy follow-up points right after the call.",
+      },
+      five: {
+        name: "Noa Friedman",
+        role: "Marketing manager",
+        quote:
+          "I sit in seven meetings a day and not one of them ends without a summary now. {brand} sends me the tasks already sorted, and I pass them to the team without writing a word.",
+      },
+      six: {
+        name: "Omer Shapira",
+        role: "Co-founder",
+        quote:
+          "Investor calls are where every word counts. With {brand} I know exactly what I promised and to whom, and I can go back to any call to check before I answer.",
+      },
+    },
+    pricing: {
+      title: "Choose your plan",
+      sub: "Start on us — no commitment and no card. Once you see how your meetings change, the professional plan is waiting.",
+      cta: "Start free",
+    },
+    faq: {
+      titleA: "Answers",
+      titleB: "to your questions",
+      one: {
+        q: "Is my data secure?",
+        a: "Yes. Meetings are encrypted at rest and in transit, and a meeting stays yours until you choose to share it. Recordings are served only through short-lived signed links, and summaries go to you alone by default. The privacy policy sets out exactly what is kept and for how long.",
+      },
+      two: {
+        q: "What happens when my free meetings run out?",
+        a: "Everything already transcribed and summarised stays with you, open to read, search and share. To keep recording new meetings you pick a plan — the full list and the prices are on the plans page.",
+      },
+      three: {
+        q: "Does it really understand Hebrew, or is it a clumsy Google translation?",
+        a: "The transcription is Hebrew from the start, not a translation. {brand} handles a sentence that switches into English mid-way, identifies speakers, and lets you correct names and domain terms by hand so the next meeting comes out sharper still.",
+      },
+      four: {
+        q: "Do the other participants know {brand} is recording?",
+        a: "Yes. The bot joins under its own name and appears in the participant list like any other guest. Before the first recording the account holder confirms they are responsible for obtaining everyone's consent, and capture is refused until they do.",
+      },
+    },
+    finalCta: { lineA: "Your next meeting", lineB: "will be nothing like the last", cta: "Start free" },
     footer: {
       docs: "Guide",
       support: "Support",
@@ -791,6 +916,7 @@ export const en: Mirror<typeof he> = {
       accessibility: "Accessibility statement",
       dataDeletion: "Data deletion",
       nav: "Links",
+      rights: "All rights reserved.",
     },
   },
 };

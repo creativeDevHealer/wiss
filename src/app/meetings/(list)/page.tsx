@@ -39,6 +39,7 @@ import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { api, useStore } from "@/lib/store";
 import type { MeetingSession } from "@/lib/types";
+import { useViewerZone } from "@/lib/useViewerZone";
 
 /**
  * The archive. FR-MTG-020–023, NFR-021.
@@ -74,6 +75,8 @@ type PlatformFilter = "all" | "meet" | "zoom" | "system" | "teams";
 
 const PAGE = 100;
 const ROW_HEIGHT = 76;
+/** A recency heading's row, as compact as the dashboard's: pt-3 + a 0.75rem line + pb-1. Keep with `h-8` below. */
+const HEADING_HEIGHT = 32;
 
 /** A filter choice: translated, or a product name shown as it is. `extra` ones sit on the quiet line. */
 interface FilterOption {
@@ -228,6 +231,9 @@ function dayEnd(value: string): string | null {
 
 export default function MeetingsPage() {
   const t = useT();
+  // The recency headings follow the viewer's own days, once this is their
+  // machine; Jerusalem on the server, so hydration matches (lib/useViewerZone.ts).
+  const zone = useViewerZone();
   const { refreshSessions, sessions } = useStore();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -398,12 +404,15 @@ export default function MeetingsPage() {
   }, [impossible, pastMeetings, params, rows, cursor]);
   const listItems = useMemo<ListItem[]>(
     () =>
-      groupRecent(items).flatMap(({ group, items: grouped }) => [
+      groupRecent(items, undefined, zone).flatMap(({ group, items: grouped }) => [
         { kind: "heading" as const, key: `heading:${grouped[0].key}`, group },
         ...grouped,
       ]),
-    [items],
+    [items, zone],
   );
+
+  // What each item takes in the window: a row its 76px, a heading its 32.
+  const itemHeight = useCallback((item: ListItem) => (item.kind === "heading" ? HEADING_HEIGHT : ROW_HEIGHT), []);
 
   function changeView(v: ArchiveView) {
     setView(v);
@@ -771,65 +780,71 @@ export default function MeetingsPage() {
               <p className="sr-only" aria-live="polite">
                 {`${t("mtg.list.shown", { count: items.length })}${cursor ? t("mtg.list.more") : ""}`}
               </p>
-              {/* The window needs every item one height (NFR-021): a heading takes
-                  a row's, and the calendar rows are held to it here. */}
-              <div className="[&>ul>li]:h-[76px] [&>ul>li]:overflow-hidden">
-                <WindowedList
-                  items={listItems}
-                  rowHeight={ROW_HEIGHT}
-                  label={t("mtg.list.listLabel")}
-                  onNearEnd={() => void loadMore()}
-                  render={(item) => {
-                    if (item.kind === "heading") {
-                      // No divider between a heading and its first row.
-                      return (
-                        <li key={item.key} className="flex items-end border-b-0 px-5 pb-1.5">
-                          <h3 className="text-[0.75rem] font-medium text-[var(--muted)]">{t(GROUP_LABEL[item.group])}</h3>
-                        </li>
-                      );
-                    }
-                    if (item.kind === "calendar") {
-                      return (
-                        <CalendarMeetingRow
-                          key={item.key}
-                          meeting={item.meeting}
-                          onDeleted={(id) => setPastMeetings((prev) => prev?.filter((m) => m.id !== id) ?? null)}
-                        />
-                      );
-                    }
-                    const s = item.session;
+              {/* The window still knows every item's height (NFR-021) — it is
+                  told each one: a row's 76px, a heading's 32. Each row carries
+                  its own height rather than the list forcing one on all of
+                  them, which is what used to leave a 76px gap above a heading. */}
+              <WindowedList
+                items={listItems}
+                rowHeight={ROW_HEIGHT}
+                itemHeight={itemHeight}
+                label={t("mtg.list.listLabel")}
+                onNearEnd={() => void loadMore()}
+                render={(item) => {
+                  if (item.kind === "heading") {
+                    // The dashboard's heading exactly, and `h-8` is HEADING_HEIGHT:
+                    // the list measures rows, so the height must be known, not natural.
+                    // No divider between a heading and its first row.
                     return (
-                      <MeetingRow
+                      <li key={item.key} className="flex h-8 items-end border-b-0 px-3 pb-1 pt-3">
+                        <h3 className="text-[0.75rem] font-medium leading-4 text-[var(--muted)]">
+                          {t(GROUP_LABEL[item.group])}
+                        </h3>
+                      </li>
+                    );
+                  }
+                  if (item.kind === "calendar") {
+                    return (
+                      <CalendarMeetingRow
                         key={item.key}
-                        session={s}
+                        meeting={item.meeting}
                         fixedHeight
-                        participantCount={s.participantCount}
-                        participantNames={s.participantNames}
-                        selectable={selecting}
-                        selected={selected.has(s.id)}
-                        onSelect={(on) =>
-                          setSelected((prev) => {
-                            const next = new Set(prev);
-                            if (on) next.add(s.id);
-                            else next.delete(s.id);
-                            return next;
-                          })
-                        }
-                        onFavorite={(favorite) => setRows((r) => r.map((x) => (x.id === s.id ? { ...x, favorite } : x)))}
-                        onDeleted={() => {
-                          setRows((r) => r.filter((x) => x.id !== s.id));
-                          setSelected((prev) => {
-                            if (!prev.has(s.id)) return prev;
-                            const next = new Set(prev);
-                            next.delete(s.id);
-                            return next;
-                          });
-                        }}
+                        onDeleted={(id) => setPastMeetings((prev) => prev?.filter((m) => m.id !== id) ?? null)}
                       />
                     );
-                  }}
-                />
-              </div>
+                  }
+                  const s = item.session;
+                  return (
+                    <MeetingRow
+                      key={item.key}
+                      session={s}
+                      fixedHeight
+                      participantCount={s.participantCount}
+                      participantNames={s.participantNames}
+                      selectable={selecting}
+                      selected={selected.has(s.id)}
+                      onSelect={(on) =>
+                        setSelected((prev) => {
+                          const next = new Set(prev);
+                          if (on) next.add(s.id);
+                          else next.delete(s.id);
+                          return next;
+                        })
+                      }
+                      onFavorite={(favorite) => setRows((r) => r.map((x) => (x.id === s.id ? { ...x, favorite } : x)))}
+                      onDeleted={() => {
+                        setRows((r) => r.filter((x) => x.id !== s.id));
+                        setSelected((prev) => {
+                          if (!prev.has(s.id)) return prev;
+                          const next = new Set(prev);
+                          next.delete(s.id);
+                          return next;
+                        });
+                      }}
+                    />
+                  );
+                }}
+              />
               {cursor || loadingMore || moreFailed ? (
                 <div className="border-t border-[var(--line)] px-5 py-3 text-center">
                   {moreFailed ? (

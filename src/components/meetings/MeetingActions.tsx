@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { formatClock, formatDateTime } from "@/lib/format";
+import { formatClock, formatLongDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { ApiError, api } from "@/lib/store";
@@ -214,7 +214,9 @@ export function ShareDialog({
           <p className="text-[0.875rem] text-[var(--ink-2)]">
             {result.mode === "link"
               ? t("mtg.share.linkReady", {
-                  until: result.expires_at ? formatDateTime(result.expires_at, t.locale) : t("mtg.share.untilRevoked"),
+                  // A deadline keeps its full date and its clock: "today" would
+                  // go stale on a page left open, and the hour matters.
+                  until: result.expires_at ? formatLongDateTime(result.expires_at, t.locale) : t("mtg.share.untilRevoked"),
                 })
               : t("mtg.share.sharedWith", { email: email.trim() })}
           </p>
@@ -376,7 +378,7 @@ export function ShareDialog({
                             s.clip_status && CLIP_STATUS[s.clip_status] ? ` (${t(CLIP_STATUS[s.clip_status])})` : ""
                           }`
                         : ""}
-                      {s.expires_at ? t("mtg.share.untilRow", { date: formatDateTime(s.expires_at, t.locale) }) : ""}
+                      {s.expires_at ? t("mtg.share.untilRow", { date: formatLongDateTime(s.expires_at, t.locale) }) : ""}
                     </span>
                     <button
                       type="button"

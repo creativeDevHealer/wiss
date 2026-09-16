@@ -55,6 +55,9 @@ export const meetingsHe = {
     durationHours: "{h}:{mm} שעות",
     durationMinutes: "{m} דק׳",
     unknownStatus: "מצב לא מוכר",
+    // A row's date says today and yesterday by name, as the existing app writes them.
+    today: "היום",
+    yesterday: "אתמול",
   },
   source: {
     bot: "בוט",
@@ -823,6 +826,8 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     durationHours: "{h} hr {m} min",
     durationMinutes: "{m} min",
     unknownStatus: "Unknown status",
+    today: "Today",
+    yesterday: "Yesterday",
   },
   source: {
     bot: "Meeting bot",

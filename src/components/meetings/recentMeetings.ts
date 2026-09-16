@@ -7,7 +7,7 @@
  * window they are read from, the filters they answer and where they sit among
  * the sessions — are tested without a browser.
  */
-import { dayKey, syncWindowStart } from "@/lib/calendar";
+import { CALENDAR_TZ, dayKey, syncWindowStart } from "@/lib/calendar";
 import { searchKey } from "@/lib/server/hebrew";
 
 /** GET /calendar/events refuses a window wider than this. */
@@ -153,19 +153,23 @@ export type RecentGroup = "today" | "yesterday" | "week" | "month" | "earlier";
 
 const DAY_MS = 86_400_000;
 
-/** A Jerusalem day key ("2026-09-14") as a whole number of days, for differences. */
+/** A day key ("2026-09-14") as a whole number of days, for differences. */
 function dayNumber(key: string): number {
   const [y, m, d] = key.split("-").map(Number);
   return Date.UTC(y, m - 1, d) / DAY_MS;
 }
 
 /**
- * The heading a meeting goes under, in Jerusalem days: today, yesterday, the
- * rest of this Sunday-to-Saturday week, the rest of this month, or earlier.
+ * The heading a meeting goes under: today, yesterday, the rest of this
+ * Sunday-to-Saturday week, the rest of this month, or earlier.
+ *
+ * The days are counted in the zone given — Asia/Jerusalem by default, which
+ * is what the server renders; a mounted client passes the viewer's own zone,
+ * so a meeting at half past midnight is under "today" for whoever was in it.
  */
-export function recentGroup(at: string, now: Date = new Date()): RecentGroup {
-  const today = dayKey(now);
-  const day = dayKey(at);
+export function recentGroup(at: string, now: Date = new Date(), tz: string = CALENDAR_TZ): RecentGroup {
+  const today = dayKey(now, tz);
+  const day = dayKey(at, tz);
   const diff = dayNumber(today) - dayNumber(day);
   if (diff <= 0) return "today";
   if (diff === 1) return "yesterday";
@@ -183,10 +187,11 @@ export function recentGroup(at: string, now: Date = new Date()): RecentGroup {
 export function groupRecent<T extends { at: string }>(
   items: readonly T[],
   now: Date = new Date(),
+  tz: string = CALENDAR_TZ,
 ): { group: RecentGroup; items: T[] }[] {
   const groups: { group: RecentGroup; items: T[] }[] = [];
   for (const item of items) {
-    const group = recentGroup(item.at, now);
+    const group = recentGroup(item.at, now, tz);
     const last = groups[groups.length - 1];
     if (last && last.group === group) last.items.push(item);
     else groups.push({ group, items: [item] });

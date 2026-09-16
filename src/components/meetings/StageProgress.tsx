@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Spinner } from "@/components/ui/Spinner";
 import { IconBadge } from "@/components/ui/primitives";
-import { formatDateTime, statusLabel } from "@/lib/format";
+import { formatLongDateTime, statusLabel } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { captureStageLabel, stageLabel, stageOf, statusDetail } from "./detail";
 
@@ -77,7 +77,7 @@ export function StageProgress({
           <p className="text-[0.875rem] font-bold text-[var(--ink)]">{statusLabel(status, t.locale)}</p>
           <p className="text-[0.75rem] text-[var(--muted)]">
             {statusDetail(status, t.locale) ?? t("mtg.progress.processing")}
-            {status === "scheduled" && scheduledAt ? <> {formatDateTime(scheduledAt, t.locale)}</> : null}
+            {status === "scheduled" && scheduledAt ? <> {formatLongDateTime(scheduledAt, t.locale)}</> : null}
           </p>
         </div>
         {status === "capturing" ? (
@@ -106,7 +106,7 @@ export function StageProgress({
           {status === "scheduled" && scheduledAt ? (
             <>
               {" "}
-              <span>{formatDateTime(scheduledAt, t.locale)}</span>
+              <span>{formatLongDateTime(scheduledAt, t.locale)}</span>
             </>
           ) : null}
         </p>

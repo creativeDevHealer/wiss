@@ -137,6 +137,11 @@ export function planName(
   locale: Locale = "he",
 ): string | null {
   if (code === "trial") return translate(locale, "plat.plans.trialName");
+  // app.plans.display_name is the operator's label — one string for every
+  // language. A plan the dictionary carries copy for is named there instead, so
+  // the card follows the interface language (C22); anything else falls back to
+  // the row, which is better than rendering a key.
+  if (isPlanCode(code)) return translate(locale, `plat.plans.copy.${code}.name`);
   return displayName ?? null;
 }
 

@@ -28,9 +28,11 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
   const { signedIn } = useStore();
   const mode = chromeFor(pathname, signedIn);
-  // The home screen matches the existing app, which has no footer there; every
+  // The home screen matches the existing app, which has no footer there, and
+  // the signed-out landing carries its own (components/landing/Footer); every
   // other page keeps the legal links.
-  const footer = mode === "print" || pathname === "/dashboard" ? null : <LegalFooter />;
+  const footer =
+    mode === "print" || pathname === "/dashboard" || pathname === "/" ? null : <LegalFooter />;
 
   return (
     <AppChromeContext.Provider value={mode}>

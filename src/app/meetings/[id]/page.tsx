@@ -54,6 +54,7 @@ import { EmptyState } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
 import { brand } from "@/lib/brand";
 import { failureMessage, formatDuration, formatLongDate, sourceLabel } from "@/lib/format";
+import { useViewerZone } from "@/lib/useViewerZone";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { ApiError, api, useStore } from "@/lib/store";
@@ -157,6 +158,8 @@ type Dialog = "share" | "clip" | "export" | "delete" | "regenerate" | "organise"
 
 function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>; ws: WorkspaceData }) {
   const t = useT();
+  // The header's date on the viewer's own clock, once this is their machine.
+  const zone = useViewerZone();
   const router = useRouter();
   const { refreshSessions, theme, set } = useStore();
   const prefersDark = usePrefersDark();
@@ -549,7 +552,8 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
             </h1>
           )}
           <p className="flex flex-wrap items-center gap-x-3 text-[0.75rem] leading-5 text-[var(--muted)]">
-            <span title={sourceLabel(ws.source, t.locale)}>{formatLongDate(ws.startedAt, t.locale)}</span>
+            {/* The long month, as the meeting page of the app we match writes it, on the viewer's clock. */}
+            <span title={sourceLabel(ws.source, t.locale)}>{formatLongDate(ws.startedAt, t.locale, zone)}</span>
             {ws.durationSeconds > 0 ? <span>{formatDuration(ws.durationSeconds, t.locale)}</span> : null}
             {ws.participants.length > 0 ? (
               <span className="inline-flex items-center gap-1" title={ws.participants.map((p) => p.displayName).join(", ")}>

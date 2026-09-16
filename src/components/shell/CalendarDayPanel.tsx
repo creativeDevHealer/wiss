@@ -17,6 +17,7 @@ import { formatDayHeading } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { api, ApiError } from "@/lib/store";
+import { viewerTimeZone } from "@/lib/useViewerZone";
 
 /**
  * The rail calendar's day: its meetings, and adding, editing or deleting one.
@@ -26,7 +27,12 @@ import { api, ApiError } from "@/lib/store";
  * with "+" is a manual calendar event the bot joins like any other (with a
  * link, on a plan with auto-join); an edit to a synced meeting is kept over the
  * provider's copy by every later sync; deleting a synced meeting hides it here
- * and calls its bot off. Times are Asia/Jerusalem, 24-hour (lib/calendar.ts).
+ * and calls its bot off.
+ *
+ * Times are 24-hour, on the viewer's own clock — the day the panel was opened
+ * on is one of the viewer's days (UtilityRail.tsx), so the day and the time
+ * typed in the editor are read back in that same zone and a meeting saved
+ * untouched keeps the instant it already had (lib/calendar.ts).
  */
 
 /** A meeting as GET /calendar/events lists it — the fields the panel reads. */
@@ -88,6 +94,9 @@ export function DayPanel({
   onChanged: () => void;
 }) {
   const t = useT();
+  // The panel exists only once a day has been pressed, so the zone can be read
+  // straight from the browser: there is no server render for it to agree with.
+  const zone = viewerTimeZone();
   const panel = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -95,7 +104,9 @@ export function DayPanel({
   const [error, setError] = useState<string | null>(null);
   // Deleted here, and gone from the list before the month is read again.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const heading = formatDayHeading(dayDate(day), t.locale);
+  // The day is already one of the viewer's: named in UTC from its own noon, so
+  // no zone can move the date this heading reads.
+  const heading = formatDayHeading(dayDate(day), t.locale, "UTC");
   const visible = events
     .filter((e) => !gone.has(e.id))
     .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
@@ -238,7 +249,7 @@ export function DayPanel({
                       </div>
                       <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[0.6875rem] text-[var(--muted)]">
                         <bdi dir="ltr" className="shrink-0">
-                          {timeOfDay(e.starts_at)}
+                          {timeOfDay(e.starts_at, zone)}
                         </bdi>
                         <PlatformTag platform={e.platform} />
                       </div>
@@ -301,9 +312,12 @@ export function MeetingDialog({
   onSaved: () => void;
 }) {
   const t = useT();
+  // As in the panel that opens it: a dialog is never rendered on the server.
+  const zone = viewerTimeZone();
   const ids = useId();
   const [title, setTitle] = useState(event?.title ?? "");
-  const [time, setTime] = useState(event ? timeOfDay(event.starts_at) : "");
+  // The clock the panel showed. Mounted per opening, so the zone is settled by now.
+  const [time, setTime] = useState(event ? timeOfDay(event.starts_at, zone) : "");
   const [link, setLink] = useState(event?.conference_url ?? "");
   const [errors, setErrors] = useState<MeetingFormErrors>({});
   const [busy, setBusy] = useState(false);
@@ -315,7 +329,9 @@ export function MeetingDialog({
       setErrors(form.errors);
       return;
     }
-    const startsAt = zonedToUtc(day, form.time);
+    // The day and the time are both the viewer's, so they name the instant the
+    // user read: an untouched time comes back as the meeting's own start below.
+    const startsAt = zonedToUtc(day, form.time, zone);
     if (!startsAt) {
       setErrors({ time: "invalid" });
       return;
@@ -361,7 +377,7 @@ export function MeetingDialog({
       open
       onClose={onClose}
       title={event ? t("cap.rail.editor.titleEdit") : t("cap.rail.editor.titleNew")}
-      subtitle={formatDayHeading(dayDate(day), t.locale)}
+      subtitle={formatDayHeading(dayDate(day), t.locale, "UTC")}
       icon={<CalendarEdit size={18} />}
       width="sm"
       footer={

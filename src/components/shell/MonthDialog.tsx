@@ -6,11 +6,13 @@ import { useDialogBehaviour } from "@/components/ui/Modal";
 import { monthName, weekdayHeaders } from "@/components/capture/intlFormat";
 import { dayKey, dayKeyOf } from "@/lib/calendar";
 import { useT } from "@/lib/i18n/client";
+import { useViewerZone } from "@/lib/useViewerZone";
 
 /**
  * The full-month view behind the calendar header's expand control: one bordered
  * cell per day, sized to hold the day's meetings rather than just its number.
- * Month and weekday names come from Intl in the interface language.
+ * Month and weekday names come from Intl in the interface language, and the
+ * days are the viewer's own, as the rail's own grid draws them.
  */
 export function MonthDialog({
   open,
@@ -28,6 +30,7 @@ export function MonthDialog({
   eventDates?: string[];
 }) {
   const t = useT();
+  const zone = useViewerZone();
   const panelRef = useRef<HTMLDivElement>(null);
   useDialogBehaviour(open, onClose, panelRef);
 
@@ -45,20 +48,20 @@ export function MonthDialog({
     ];
     while (list.length % 7 !== 0) list.push(null);
 
-    // Jerusalem days, as the rail draws them (lib/calendar.ts).
+    // The viewer's days, as the rail draws them (lib/calendar.ts).
     const prefix = dayKeyOf(year, month, 1).slice(0, 8);
-    const inMonth = eventDates.map((iso) => dayKey(iso)).filter((key) => key.startsWith(prefix));
+    const inMonth = eventDates.map((iso) => dayKey(iso, zone)).filter((key) => key.startsWith(prefix));
 
     return {
       cells: list,
       marked: new Set(inMonth.map((key) => Number(key.slice(8)))),
       monthCount: inMonth.length,
     };
-  }, [year, month, eventDates]);
+  }, [year, month, eventDates, zone]);
 
   if (!open) return null;
 
-  const todayKey = dayKey(today);
+  const todayKey = dayKey(today, zone);
   const isToday = (d: number) => dayKeyOf(year, month, d) === todayKey;
 
   return (

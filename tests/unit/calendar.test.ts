@@ -7,6 +7,7 @@ import {
   eventJoinIntent,
   mergeSyncedEvent,
   monthCells,
+  monthOf,
   monthRange,
   planEventEdit,
   platformName,
@@ -207,4 +208,27 @@ test("an edit counts only what changed, and a new start keeps the length", () =>
   const endless = planEventEdit({ ...current, endsAt: null }, { startsAt: "2026-09-08T06:00:00.000Z" });
   assert.equal(endless.endsAt, "2026-09-08T07:00:00.000Z");
   assert.equal(defaultEnd("2026-09-07T20:00:00.000Z"), "2026-09-07T21:00:00.000Z");
+});
+
+test("a day and a time can be read and written in a viewer's own zone", () => {
+  // 00:30 on the 15th in Jerusalem is 22:30 on the 14th in London. The rail
+  // draws that meeting on the 14th for a London viewer, so the day panel's
+  // editor must read and write that same pair — otherwise saving the dialog
+  // untouched would move the meeting a day.
+  const at = "2026-09-14T21:30:00Z";
+  assert.equal(dayKey(at), "2026-09-15");
+  assert.equal(dayKey(at, "Europe/London"), "2026-09-14");
+  assert.equal(timeOfDay(at, "Europe/London"), "22:30");
+  assert.equal(zonedToUtc("2026-09-14", "22:30", "Europe/London"), "2026-09-14T21:30:00.000Z");
+  for (const tz of ["Asia/Jerusalem", "Europe/London", "America/New_York", "Pacific/Auckland"]) {
+    const day = dayKey(at, tz);
+    const time = timeOfDay(at, tz);
+    assert.equal(zonedToUtc(day, time, tz), "2026-09-14T21:30:00.000Z", tz);
+  }
+  // An unknown zone name reads as Jerusalem rather than throwing.
+  assert.equal(dayKey(at, "Mars/Olympus"), "2026-09-15");
+  // The month a moment falls in moves with the zone; the window the server is
+  // asked for does not (monthRange, above).
+  assert.deepEqual(monthOf("2026-09-30T21:30:00Z"), { year: 2026, month: 9 });
+  assert.deepEqual(monthOf("2026-09-30T21:30:00Z", "Europe/London"), { year: 2026, month: 8 });
 });

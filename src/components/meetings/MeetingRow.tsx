@@ -29,6 +29,7 @@ import {
 import { useT } from "@/lib/i18n/client";
 import { api, useStore } from "@/lib/store";
 import type { MeetingSession } from "@/lib/types";
+import { useViewerZone } from "@/lib/useViewerZone";
 
 const sourceIcon = {
   bot: Video,
@@ -138,6 +139,8 @@ export function MeetingRow({
   fixedHeight?: boolean;
 }) {
   const t = useT();
+  // The row's date is read on the viewer's own clock, once this is their machine.
+  const zone = useViewerZone();
   const Icon = sourceIcon[session.source] ?? Mic;
   const tags = session.tags ?? [];
   const people = participantCount ?? session.participants.length;
@@ -174,7 +177,7 @@ export function MeetingRow({
             {session.title || t("mtg.common.untitled")}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[0.75rem] text-[var(--muted)]">
-            <span>{formatDateTime(session.startedAt, t.locale)}</span>
+            <span>{formatDateTime(session.startedAt, t.locale, zone)}</span>
             {session.durationSeconds > 0 ? (
               <>
                 <span aria-hidden>·</span>

@@ -10,6 +10,7 @@ import { meetingEnded, type PastCalendarMeeting } from "@/components/meetings/re
 import { formatDateTime, statusLabel } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { api, useStore } from "@/lib/store";
+import { useViewerZone } from "@/lib/useViewerZone";
 
 /**
  * A past calendar meeting the bot never joined, in the dashboard's recent list
@@ -29,11 +30,16 @@ import { api, useStore } from "@/lib/store";
 export function CalendarMeetingRow({
   meeting,
   onDeleted,
+  fixedHeight = false,
 }: {
   meeting: PastCalendarMeeting;
   onDeleted?: (id: string) => void;
+  /** The windowed archive needs every row a height it can count on (NFR-021), as MeetingRow does. */
+  fixedHeight?: boolean;
 }) {
   const t = useT();
+  // The row's date is read on the viewer's own clock, once this is their machine.
+  const zone = useViewerZone();
   const router = useRouter();
   const { refreshSessions } = useStore();
   const [opening, setOpening] = useState(false);
@@ -74,7 +80,7 @@ export function CalendarMeetingRow({
               {t("mtg.row.openFailed")}
             </span>
           ) : (
-            formatDateTime(meeting.startsAt, t.locale)
+            formatDateTime(meeting.startsAt, t.locale, zone)
           )}
         </span>
       </span>
@@ -91,7 +97,7 @@ export function CalendarMeetingRow({
   const layout = "flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pe-5 ps-5 text-start";
 
   return (
-    <li className="flex items-center pe-3 transition hover:bg-[var(--sunken)]">
+    <li className={`flex items-center pe-3 transition hover:bg-[var(--sunken)] ${fixedHeight ? "h-[76px] overflow-hidden" : ""}`}>
       {openable ? (
         <button
           type="button"

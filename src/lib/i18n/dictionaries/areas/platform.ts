@@ -71,6 +71,7 @@ export const platformHe = {
         cta: "להמשיך בהתנסות",
       },
       basic: {
+        name: "בייסיק",
         tagline: "תמלול, סיכום והקלטת אודיו",
         cta: "בחרו Basic",
         highlights: {
@@ -84,6 +85,7 @@ export const platformHe = {
         },
       },
       pro: {
+        name: "פרו",
         tagline: "למשתמש יחיד / פרילנסר",
         cta: "שדרגו ל־Pro",
         highlights: {
@@ -97,6 +99,7 @@ export const platformHe = {
         },
       },
       business: {
+        name: "ביזנס",
         tagline: "לצוותי מכירות / חברות",
         cta: "שדרגו ל־Business",
         highlights: {
@@ -951,6 +954,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         cta: "Continue on Trial",
       },
       basic: {
+        name: "Basic",
         tagline: "Transcription, summaries and audio recording",
         cta: "Choose Basic",
         highlights: {
@@ -964,6 +968,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         },
       },
       pro: {
+        name: "Pro",
         tagline: "For individuals / freelancers",
         cta: "Upgrade to Pro",
         highlights: {
@@ -977,6 +982,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         },
       },
       business: {
+        name: "Business",
         tagline: "For sales teams / companies",
         cta: "Upgrade to Business",
         highlights: {

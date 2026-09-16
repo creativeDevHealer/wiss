@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import { Spinner } from "@/components/ui/Spinner";
-import { formatClock, formatDate, formatDateTime } from "@/lib/format";
+import { formatClock, formatDate, formatLongDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { dirFor, type Locale } from "@/lib/i18n/config";
 import { translate, type TKey, type Vars } from "@/lib/i18n/translate";
@@ -120,7 +120,8 @@ export default function PrintPage({ params }: { params: Promise<{ id: string }> 
         {ws.title || d("mtg.common.meeting")}
       </h1>
       <p className="mt-1 text-[0.8125rem] text-[#475569]">
-        {formatDateTime(ws.startedAt, doc)}
+        {/* A printout is read away from the day it was made: the full date, never "today". */}
+        {formatLongDateTime(ws.startedAt, doc)}
         {ws.participants.length ? ` · ${ws.participants.map((p) => p.displayName).join(", ")}` : ""}
       </p>
 

@@ -3,7 +3,7 @@
 import { use, useEffect, useRef, useState } from "react";
 import { BrandLockup } from "@/lib/brand";
 import { Spinner } from "@/components/ui/Spinner";
-import { formatClock, formatDateTime } from "@/lib/format";
+import { formatClock, formatDateTime, formatLongDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { api } from "@/lib/store";
 import { SECTION_ORDER, sectionLabel } from "@/components/meetings/detail";
@@ -128,7 +128,8 @@ export default function PublicSharePage({ params }: { params: Promise<{ token: s
         <div className="mt-6 rounded-xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] px-4 py-2.5 text-[0.8125rem] text-[var(--ink-2)]">
           {clip ? t("mtg.shared.clipBanner") : t("mtg.shared.meetingBanner")}
           {t("mtg.shared.readOnly")}
-          {data.expires_at ? t("mtg.shared.validUntil", { date: formatDateTime(data.expires_at, t.locale) }) : ""}
+          {/* A deadline, so the full date and the hour — never "today". */}
+          {data.expires_at ? t("mtg.shared.validUntil", { date: formatLongDateTime(data.expires_at, t.locale) }) : ""}
         </div>
 
         <h1 className="mt-5 text-[1.5rem] font-extrabold text-[var(--ink)]" dir="auto">
