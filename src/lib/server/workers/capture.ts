@@ -381,7 +381,7 @@ async function scanSessions(statuses: readonly string[]) {
          join app.plans p on p.code = w.plan_code
         where s.external_bot_id is not null
           and s.deleted_at is null
-          and s.status = any($1::text[])
+          and s.status = any($1::app.session_status[])
         order by s.status_changed_at
         limit 50`,
       [statuses],
