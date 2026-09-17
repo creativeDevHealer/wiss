@@ -106,18 +106,36 @@ export const POST_dispatch = route(
     const title = field.optionalString(body, "title", { max: 300 }) ?? "";
     const override = readAssistantOverride(body);
 
-    const session = await withUser(principal.userId, async (db) => {
+    // What the caller is entitled to, read under RLS.
+    const { plan, language, assistantEnabled } = await withUser(principal.userId, async (db) => {
       await requireRecordingConsent(db, principal.userId);
-      const plan = await readPlan(db, principal.planCode);
-      const language = field.enum(body, "language", LANGS, await defaultLanguage(db, principal.userId));
-      // ADR-03: the live assistant is a cost control as much as a feature, so
-      // it is on only where the plan pays for it.
-      const assistantEnabled = !!plan.features?.assistant && field.bool(body, "assistant_enabled", true);
+      const planRow = await readPlan(db, principal.planCode);
+      return {
+        plan: planRow,
+        language: field.enum(body, "language", LANGS, await defaultLanguage(db, principal.userId)),
+        // ADR-03: the live assistant is a cost control as much as a feature, so
+        // it is on only where the plan pays for it.
+        assistantEnabled: !!planRow.features?.assistant && field.bool(body, "assistant_enabled", true),
+      };
+    });
 
+    // The session, its quota hold and the job that acts on it commit together
+    // or not at all (jobs.ts) — and only the service pool may write jobs.queue:
+    // 0007_rls.sql revokes the schema from wiss_api, because the API is not
+    // meant to reach the queue on a user's connection. Writing the three on the
+    // user pool is what made this endpoint 500 with "permission denied for
+    // schema jobs"; they belong here, together, like every other enqueue in
+    // this file.
+    //
+    // Tenant predicate: every row is written with the principal's own
+    // workspace_id and owner_user_id, and the de-duplicating read is scoped to
+    // owner_user_id = the caller.
+    const session = await withServiceTx(async (db) => {
       // The same link twice (a double click, a second tab): one bot, not two.
       const existing = await db.maybe<{ id: string; status: string }>(
         `select id, status from app.sessions
           where owner_user_id = $1 and join_url = $2 and source = 'bot'
+            and deleted_at is null
             and status in ('scheduled','dispatching','joining','waiting_room','capturing')
             and created_at > now() - interval '6 hours'
           order by created_at desc limit 1`,

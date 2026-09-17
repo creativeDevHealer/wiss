@@ -54,6 +54,7 @@ export function LandingHero() {
           <div aria-hidden className="absolute -inset-x-10 -inset-y-2 bg-white blur-[46px]" />
           <div
             aria-hidden
+            // lint-logical-ignore: the laurels are symmetric about a centred badge, so the two insets are equal in either script.
             className="absolute -inset-y-[8px] -left-[42px] -right-[42px] bg-[url(/landing/hero-wreath.svg)] bg-[length:100%_100%] bg-no-repeat sm:-inset-y-[10px] sm:-left-[54px] sm:-right-[54px]"
           />
           <p className="relative flex items-center gap-1 whitespace-nowrap rounded-full bg-white/30 px-3 py-2 text-[0.875rem] tracking-[-0.01em] text-[#30325b] shadow-[0_2.7px_10px_rgba(0,0,0,0.12)] sm:py-3 sm:text-[1.125rem]">
@@ -98,13 +99,16 @@ export function LandingHero() {
             src="/landing/hero-whatsapp.svg"
             alt=""
             aria-hidden
+            // lint-logical-ignore: inside the dir="ltr" still — the mark hangs off the picture's left, not the reader's start.
             className="absolute -top-[34px] left-[-8px] z-20 w-[112px] sm:-top-[37px] sm:left-[-51px] sm:w-[194px] lg:-top-[47px] lg:left-[-121px] lg:z-10 lg:w-[274px]"
           />
 
           {/* The assistant — above the frames on a phone, over them from lg up. */}
           <div className="relative z-10 w-full max-w-[582px] lg:absolute lg:inset-x-0 lg:top-0 lg:mx-auto lg:px-4">
             <div className="relative overflow-hidden rounded-[17px] bg-white/40 p-[6.6px] backdrop-blur-[10.6px]">
+              {/* lint-logical-ignore: two decorative blurs inside the dir="ltr" still; they have no reading order. */}
               <div aria-hidden className="absolute -top-[34px] right-6 size-[67px] bg-[#a7d9fa] blur-[20px]" />
+              {/* lint-logical-ignore: decorative blur in the dir="ltr" still; it has no reading order. */}
               <div aria-hidden className="absolute bottom-0 left-px size-[67px] bg-[#a8a1f2] blur-[33px]" />
 
               <div className="relative flex flex-col items-end gap-2 rounded-[13px] border border-[#efefef] bg-white/90 p-3 lg:p-5">
@@ -115,6 +119,7 @@ export function LandingHero() {
                   <img src="/landing/hero-assistant.webp" alt="" aria-hidden className="h-[19px] w-auto" />
                 </div>
 
+                {/* lint-logical-ignore: the bubble's tail is drawn in the dir="ltr" still, so its corner is physical. */}
                 <p className="rounded-[36px] rounded-br-none bg-[#476cff] px-4 py-2 text-[0.75rem] text-[#f0f3f7] lg:text-[0.9375rem]">
                   {t("landing.mock.question")}
                 </p>
@@ -177,6 +182,7 @@ export function LandingHero() {
               instead of floating in front of them. `relative` so it still
               paints over the frames it overlaps — they are positioned, and a
               static sibling would fall behind them. */}
+          {/* lint-logical-ignore: centring — left-1/2 with -translate-x-1/2 is the same in either script. */}
           <div className="relative z-10 -mt-6 flex items-center gap-3 rounded-full border-2 border-b-0 border-black/5 bg-white/30 px-4 py-2 lg:absolute lg:bottom-[70px] lg:left-1/2 lg:mt-0 lg:-translate-x-1/2 lg:gap-6 lg:px-8 lg:py-3.5">
             {CONTROLS.map((name) => (
               <img

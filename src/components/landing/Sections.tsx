@@ -240,6 +240,7 @@ function SummaryStill() {
         width={512}
         height={423}
         sizes="270px"
+        // lint-logical-ignore: placed inside the dir="ltr" still, where left is the picture's left in either language.
         className="absolute left-[40%] top-0 h-auto w-[54%] rounded-[7px] shadow-[0_20px_45px_-28px_rgba(15,23,42,0.65)]"
       />
       <Image
@@ -248,9 +249,11 @@ function SummaryStill() {
         width={480}
         height={409}
         sizes="185px"
+        // lint-logical-ignore: placed inside the dir="ltr" still, where left is the picture's left in either language.
         className="absolute left-[62%] top-[40%] h-auto w-[37%] rounded-[7px] shadow-[0_20px_45px_-28px_rgba(15,23,42,0.65)]"
       />
 
+      {/* lint-logical-ignore: placed inside the dir="ltr" still, where left is the picture's left in either language. */}
       <div className="absolute left-0 top-[29%] w-[66%] rounded-[12px] border border-dashed border-[#4d6df2] p-[4px]">
         <div className="overflow-hidden rounded-[9px] bg-[var(--surface)] shadow-[0_18px_40px_-28px_rgba(15,23,42,0.5)]">
           {/* What you can do with the sheet, before you have even opened it. */}
@@ -290,6 +293,7 @@ function SummaryStill() {
       </div>
 
       {/* Where the summary goes the moment it is written. */}
+      {/* lint-logical-ignore: placed inside the dir="ltr" still, where left is the picture's left in either language. */}
       <div className="absolute left-[62%] top-[22%] z-10 flex flex-col gap-[7px]">
         {chips.map((Mark, i) => (
           <span
@@ -301,12 +305,14 @@ function SummaryStill() {
         ))}
       </div>
 
+      {/* lint-logical-ignore: placed inside the dir="ltr" still, where left is the picture's left in either language. */}
       <span className="absolute left-[22%] top-[11%] flex items-center gap-2 rounded-[14px] border-[3px] border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[0.75rem] text-[var(--ink)] shadow-[0_10px_24px_-14px_rgba(15,23,42,0.6)] sm:px-4 sm:text-[1rem]">
         {t("landing.summaryCard.badge")}
         <Spinner />
       </span>
 
       {/* Back to the call the summary came from. */}
+      {/* lint-logical-ignore: placed inside the dir="ltr" still, where left is the picture's left in either language. */}
       <svg viewBox="0 0 90 46" aria-hidden className="absolute left-[60%] top-[87%] w-[20%] text-[#4d6df2]">
         <path
           d="M86 4c-6 26-30 38-58 38"
