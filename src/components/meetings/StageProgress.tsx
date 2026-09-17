@@ -6,6 +6,7 @@ import { IconBadge } from "@/components/ui/primitives";
 import { formatLongDateTime, statusLabel } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { captureStageLabel, stageLabel, stageOf, statusDetail } from "./detail";
+import { StopBotButton } from "./StopBotButton";
 
 /**
  * Processing progress by stage: capture or upload → transcribing →
@@ -15,6 +16,9 @@ import { captureStageLabel, stageLabel, stageOf, statusDetail } from "./detail";
  *
  * `compact` is the meeting page's form: one slim tinted strip above the tabs,
  * the same words and stages at a size that leaves the panels in view.
+ *
+ * `canStop` offers stopping the bot while it is on its way or recording — for
+ * whoever can write the meeting; the caller knows that, this component does not.
  */
 export function StageProgress({
   sessionId,
@@ -22,15 +26,20 @@ export function StageProgress({
   source,
   scheduledAt,
   compact = false,
+  canStop = false,
+  onStopped,
 }: {
   sessionId: string;
   status: string;
   source: string;
   scheduledAt: string | null;
   compact?: boolean;
+  canStop?: boolean;
+  onStopped?: () => void;
 }) {
   const t = useT();
   const stage = stageOf(status);
+  const stop = canStop && source === "bot" ? <StopBotButton sessionId={sessionId} status={status} onStopped={onStopped} /> : null;
   const stages = [
     captureStageLabel(source, t.locale),
     stageLabel("transcribe", t.locale),
@@ -88,6 +97,7 @@ export function StageProgress({
             {t("mtg.progress.goLive")}
           </Link>
         ) : null}
+        {stop}
         {steps("w-full sm:w-56", "text-[0.6875rem]")}
       </div>
     );
@@ -122,6 +132,7 @@ export function StageProgress({
       ) : (
         <p className="mt-2 text-[0.8125rem] text-[var(--muted)]">{t("mtg.progress.canClose")}</p>
       )}
+      {stop ? <div className="mt-3 flex justify-center">{stop}</div> : null}
 
       {steps("mx-auto mt-7 max-w-md", "text-[0.75rem]")}
     </div>

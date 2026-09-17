@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Expand, Sparkles } from "@/components/icons";
 import { LiveAssistant, LiveTranscriptPanel } from "@/components/record/LiveAssistant";
+import { StopBotButton } from "@/components/meetings/StopBotButton";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { useT } from "@/lib/i18n/client";
@@ -135,14 +136,18 @@ export default function LivePage() {
       <main id="main" className="mx-auto max-w-5xl px-6 py-6">
         <div aria-live="polite" className="mb-4">
           {status ? (
-            <p className="flex items-center gap-2 text-[0.875rem] text-[var(--ink-2)]">
+            // A div, not a p: the stop button brings its confirmation dialog with it.
+            <div className="flex flex-wrap items-center gap-2 text-[0.875rem] text-[var(--ink-2)]">
               <span
                 aria-hidden
                 className={`size-2 rounded-full ${info.status === "capturing" ? "animate-pulse bg-[var(--color-danger)]" : "bg-[var(--color-warn)]"}`}
               />
               <span className="font-bold text-[var(--ink)]">{status.label}</span>
-              <span>· {status.detail}</span>
-            </p>
+              <span className="min-w-0 flex-1">· {status.detail}</span>
+              {info.source === "bot" && info.can_write ? (
+                <StopBotButton sessionId={id} status={info.status} onStopped={() => void loadInfo()} />
+              ) : null}
+            </div>
           ) : (
             <div className="surface flex flex-wrap items-center gap-3 p-4 text-[0.875rem] text-[var(--ink-2)]">
               <p className="min-w-0 flex-1">{t("cap.live.ended")}</p>

@@ -581,7 +581,15 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
           <section aria-label={t("mtg.workspace.panelLabel")} className="flex min-h-[28rem] min-w-0 flex-1 flex-col lg:min-h-0">
             {preTranscript && !cancelled ? (
               <div className="shrink-0 px-4 pt-4 lg:px-6">
-                <StageProgress sessionId={ws.id} status={status} source={ws.source} scheduledAt={ws.scheduledAt} compact />
+                <StageProgress
+                  sessionId={ws.id}
+                  status={status}
+                  source={ws.source}
+                  scheduledAt={ws.scheduledAt}
+                  compact
+                  canStop={ws.canWrite}
+                  onStopped={() => void detail.reload()}
+                />
               </div>
             ) : null}
 

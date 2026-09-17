@@ -195,6 +195,7 @@ export const meetingsHe = {
     llm_invalid_output: "הסיכום שנוצר לא עבר את בדיקת ההתאמה לתמלול, ולכן לא נשמר.",
     llm_failed: "שירות הסיכום לא היה זמין.",
     media_empty: "אין בתמלול תוכן לסכם.",
+    too_short: "הפגישה קצרה מכדי לסכם — התמלול המלא נמצא כאן.",
   },
   /** The summary's four fixed parts. */
   parts: {
@@ -965,6 +966,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     llm_invalid_output: "The new summary didn't hold up against the transcript, so it wasn't saved.",
     llm_failed: "The summary service wasn't available.",
     media_empty: "The transcript has nothing to summarise.",
+    too_short: "This meeting is too short to summarise — the full transcript is here.",
   },
   parts: {
     overview: "Overview",

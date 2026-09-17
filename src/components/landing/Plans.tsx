@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
-import { featureLabel, planCopy, planHighlights, planName, type FeatureKey } from "@/lib/plans";
-import { formatAgorot, hasFeature, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
+import { ENTERPRISE_YEARLY_PER_MONTH, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
+import { formatAgorot, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import { CheckMark, CtaLink } from "./Shared";
 
@@ -16,26 +16,15 @@ import { CheckMark, CtaLink } from "./Shared";
  * same numbers enforcement reads, so the landing cannot drift from what is
  * charged (C6; lib/plans.ts explains why a price written here would be a second
  * list). Free is the trial row — the tier every workspace starts on. The one
- * figure written below is Enterprise's, and ENTERPRISE_YEARLY_PER_MONTH says
- * why that is not a second list.
+ * figure not read from a row is Enterprise's, and ENTERPRISE_YEARLY_PER_MONTH
+ * (lib/plans.ts) says why that is not a second list.
  *
  * A yearly price is never shown as though it were a monthly commitment: its
  * card names it "a month, billed yearly" and states the year's actual charge.
  *
  * The plans page keeps the application's own PlanCards — richer, and signed-in
- * aware. These are the same rows in the landing's clothes.
+ * aware. These are the same four plans in the landing's clothes.
  */
-
-/**
- * Enterprise is sold by conversation, not by checkout: it has no plan row and
- * nothing enforces or charges it. This is the owner's sales quote (17 September
- * 2026, annual only), shown so the ladder reads end to end. If Enterprise ever
- * becomes a plan a customer can buy, it belongs in app.plans and this goes.
- */
-const ENTERPRISE_YEARLY_PER_MONTH = 11_900;
-
-/** What the Free card lists, in reading order, wherever the row grants it. */
-const FREE_FEATURES: FeatureKey[] = ["transcript", "summary", "chat", "auto_join", "cross_meeting"];
 
 interface CardView {
   key: string;
@@ -151,14 +140,11 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
   if (free) {
     views.push({
       key: "free",
-      name: t("landing.pricing.free.name"),
+      name: planName(free.code, free.display_name, t.locale) ?? free.code,
       price: money(0),
       period: null,
       note: t("landing.pricing.free.noCard"),
-      lines: [
-        ...(free.quota_meetings ? [t("plat.plans.meetingsPerMonth", { n: free.quota_meetings })] : []),
-        ...FREE_FEATURES.filter((f) => hasFeature(free, f)).map((f) => featureLabel(f, t.locale)),
-      ],
+      lines: freePlanLines(free, t.locale),
       cta: { label: t("landing.pricing.cta"), href: "/register" },
       featured: false,
     });
@@ -171,9 +157,9 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
       key: plan.code,
       name: planName(plan.code, plan.display_name, t.locale) ?? plan.code,
       price: money(perMonth),
-      period: yearly ? t("landing.pricing.perMonthYearly") : t("plat.pricing.perMonth"),
+      period: yearly ? t("plat.pricing.perMonthYearly") : t("plat.pricing.perMonth"),
       // Billed yearly means charged once for the year: say what that charge is.
-      note: yearly ? t("landing.pricing.yearTotal", { total: money(perMonth * 12) ?? "" }) : null,
+      note: yearly ? t("plat.pricing.yearTotal", { total: money(perMonth * 12) ?? "" }) : null,
       lines: planHighlights(plan, t.locale),
       cta: { label: t("landing.pricing.cta"), href: "/register" },
       featured: planCopy(plan.code, t.locale)?.accent === "brand",
@@ -182,18 +168,18 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
 
   views.push({
     key: "enterprise",
-    name: t("landing.pricing.enterprise.name"),
+    name: t("plat.plans.enterprise.name"),
     price: money(ENTERPRISE_YEARLY_PER_MONTH),
     // Annual only, whichever cycle the toggle shows.
-    period: t("landing.pricing.perMonthYearly"),
-    note: `${t("landing.pricing.yearTotal", { total: money(ENTERPRISE_YEARLY_PER_MONTH * 12) ?? "" })} · ${t(
-      "landing.pricing.annualOnly",
+    period: t("plat.pricing.perMonthYearly"),
+    note: `${t("plat.pricing.yearTotal", { total: money(ENTERPRISE_YEARLY_PER_MONTH * 12) ?? "" })} · ${t(
+      "plat.pricing.annualOnly",
     )}`,
     lines: [
-      t("landing.pricing.enterprise.everythingIn", { plan: planName("business", null, t.locale) ?? "Business" }),
-      t("landing.pricing.enterprise.tailored"),
+      t("plat.plans.enterprise.everythingIn", { plan: planName("business", null, t.locale) ?? "Business" }),
+      t("plat.plans.enterprise.tailored"),
     ],
-    cta: { label: t("landing.pricing.enterprise.cta"), href: "/support" },
+    cta: { label: t("plat.plans.enterprise.cta"), href: "/support" },
     featured: false,
   });
 

@@ -78,6 +78,26 @@ async function finishRun(
   );
 }
 
+/**
+ * Fewer words than this and there is nothing to summarise: "can you hear me?",
+ * a test call, a meeting that never started. A model asked anyway paraphrases
+ * the greeting into a claim the transcript cannot support, citation validation
+ * rightly refuses it, and the meeting used to be marked failed for it.
+ */
+const MIN_SUMMARY_WORDS = 30;
+
+/**
+ * No summary, but the meeting is not lost: its recording and transcript are
+ * complete, so it becomes `ready` without one — the state a meeting reaches
+ * with auto-summarise off — and the summary panel shows the run's reason with
+ * "Try again". A meeting already `ready` keeps whatever summary it has.
+ */
+async function readyWithoutSummary(workspaceId: string, sessionId: string, runId: string, code: string): Promise<void> {
+  await finishRun(workspaceId, runId, "failed", code);
+  // Tenant predicate: the session's primary key from the job payload.
+  await withServiceTx((db) => transition(db, sessionId, ["summarising", "transcribed"], "ready"));
+}
+
 // ---------------------------------------------------------------------------
 // understand.summarise — §10
 // ---------------------------------------------------------------------------
@@ -103,6 +123,12 @@ const summariseSession: Handler = async (payload, job) => {
     return { failed: "media_empty" };
   }
 
+  const words = loaded.utterances.reduce((n, u) => n + u.text.split(/\s+/).filter(Boolean).length, 0);
+  if (words < MIN_SUMMARY_WORDS) {
+    await readyWithoutSummary(workspaceId, sessionId, runId, "too_short");
+    return { skipped: "too_short", words };
+  }
+
   let summary;
   let actions;
   try {
@@ -126,11 +152,11 @@ const summariseSession: Handler = async (payload, job) => {
     });
   } catch (err) {
     if (err instanceof LlmInvalidOutputError) {
-      // §10.2 step 5: nothing is stored, and the failure has its own code. A
-      // meeting already `ready` keeps its current summary (failSession leaves
-      // terminal states alone); the run row carries the reason to the screen.
-      await finishRun(workspaceId, runId, "failed", "llm_invalid_output");
-      await failSession(sessionId, "llm_invalid_output", err.detail.slice(0, 500));
+      // §10.2 step 5: nothing is stored, and the failure has its own code — on
+      // the run, which carries the reason to the screen. The meeting is not
+      // failed for it: a summary that did not hold up is not a lost meeting.
+      await readyWithoutSummary(workspaceId, sessionId, runId, "llm_invalid_output");
+      console.warn(`[summarise] ${sessionId}: ${err.detail.slice(0, 300)}`);
       return { failed: "llm_invalid_output" };
     }
     // Transport, rate limit, configuration: the queue's retry policy decides,

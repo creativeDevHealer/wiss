@@ -381,7 +381,7 @@ export const en: Mirror<typeof he> = {
     loading: "Loading plans…",
     plansError: "We couldn't load the plans. Try again, or decide later.",
     failed: "We couldn't save your choice. Please try again.",
-    chosenFree: "You're staying on the Trial. You can upgrade any time from billing settings.",
+    chosenFree: "You're staying on the Free plan. You can upgrade any time from billing settings.",
     compare: "Compare all plans",
   },
   tour: {
@@ -873,16 +873,7 @@ export const en: Mirror<typeof he> = {
       title: "Choose your plan",
       sub: "Start on us — no commitment and no card. Once you see how your meetings change, the professional plan is waiting.",
       cta: "Start free",
-      perMonthYearly: "a month, billed yearly",
-      yearTotal: "{total} a year",
-      annualOnly: "Yearly billing only",
-      free: { name: "Free", noCard: "No credit card needed" },
-      enterprise: {
-        name: "Enterprise",
-        cta: "Talk to us",
-        everythingIn: "Everything in {plan}",
-        tailored: "A plan shaped around your organisation",
-      },
+      free: { noCard: "No credit card needed" },
     },
     faq: {
       titleA: "Answers",

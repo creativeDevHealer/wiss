@@ -45,8 +45,8 @@ export const platformHe = {
     sessionUpTo: "פגישה עד {length}",
     oneUser: "משתמש אחד",
     upToUsers: "עד {n} חברי צוות",
-    /** The trial's name in the interface; its display_name ("Trial") is the billing label. */
-    trialName: "התנסות",
+    /** The trial row is the free tier: "Free" in the interface; its display_name ("Trial") is the billing label. */
+    trialName: "חינם",
     features: {
       transcript: "תמלול עם זיהוי דוברים",
       summary: "סיכום מובנה ומשימות",
@@ -67,8 +67,8 @@ export const platformHe = {
     // {seatPrice}.
     copy: {
       trial: {
-        tagline: "ניסיון חינם. מאפשר לטעום את כל הפיצ'רים",
-        cta: "להמשיך בהתנסות",
+        tagline: "להתחלה, בלי כרטיס אשראי",
+        cta: "התחילו בחינם",
       },
       basic: {
         name: "בייסיק",
@@ -90,7 +90,7 @@ export const platformHe = {
         cta: "שדרגו ל־Pro",
         highlights: {
           h1: "{hours} שעות תמלול בחודש",
-          h2: "כל מה שב־Basic",
+          h2: "כל מה שבמסלול החינמי, וסיכומים לוואטסאפ ולמייל",
           h3: "לוחש AI בזמן הפגישה",
           h4: "הקלטת וידאו ואודיו עד {length}",
           h5: "תובנות שיחה חכמות",
@@ -114,6 +114,13 @@ export const platformHe = {
         },
       },
     },
+    enterprise: {
+      name: "אנטרפרייז",
+      tagline: "לארגונים עם צרכים מותאמים",
+      cta: "דברו איתנו",
+      everythingIn: "כל מה שבמסלול {plan}",
+      tailored: "הצעה מותאמת לארגון",
+    },
   },
   pricing: {
     heading: "הפגישות מסכמות את עצמן. בחרו איך.",
@@ -131,6 +138,9 @@ export const platformHe = {
       "לא הצלחנו לטעון את המחיר של החבילה הזו, ולכן אי אפשר לרכוש אותה כרגע. לא נגבה תשלום עד שהמחיר יוצג.",
     perMonth: "/ חודש",
     perMonthTeam: "/ חודש לצוות",
+    perMonthYearly: "לחודש בחיוב שנתי",
+    yearTotal: "{total} לשנה",
+    annualOnly: "חיוב שנתי בלבד",
     struckMonthly: "{price}/חודש",
     savingYear: "חיסכון של {saving} בשנה",
     oneMonthFree: "חודש חינם",
@@ -143,7 +153,7 @@ export const platformHe = {
     title: "תשלום",
     blocked: {
       price_unavailable: "לא הצלחנו לטעון את מחיר התוכנית, ולכן לא נחייב דבר. חזרו לדף התוכניות ונסו שוב.",
-      free_plan: "חבילת ההתנסות אינה דורשת תשלום: סביבת עבודה בלי מנוי בתשלום נמצאת בה. כדי לחזור אליה, בטלו את המנוי בהגדרות החיוב.",
+      free_plan: "החבילה החינמית אינה דורשת תשלום: סביבת עבודה בלי מנוי בתשלום נמצאת בה. כדי לחזור אליה, בטלו את המנוי בהגדרות החיוב.",
       current_plan: "זו כבר התוכנית של סביבת העבודה, באותו מחזור חיוב.",
       not_configured: "התשלום עדיין לא מחובר בחשבון הזה, ולכן אי אפשר לרכוש כרגע.",
       psp_price_missing: "המחיר של התוכנית עוד לא הוגדר אצל ספק התשלום, ולכן לא נחייב דבר. נסו שוב מאוחר יותר.",
@@ -295,7 +305,7 @@ export const platformHe = {
       title: "שימוש במכסות",
       loadFailed: "לא הצלחנו לטעון את המכסה.",
       hoursLabel: "שעות תמלול החודש",
-      meetingsLabel: "פגישות בתקופת הניסיון",
+      meetingsLabel: "פגישות חינמיות",
       hoursFigures: "{usage} שעות · נשארו {n}",
       meetingsFigures: "{usage} · נשארו {n}",
       used: "נוצלו {used} מתוך {total} שעות",
@@ -306,7 +316,7 @@ export const platformHe = {
       exhausted:
         "המכסה נוצלה. הקלטות, העלאות והצטרפות אוטומטית לפגישות מושהות עד שיתווספו שעות או עד האיפוס.",
       exhaustedMeetings:
-        "כל פגישות הניסיון של החודש נוצלו. הקלטות, העלאות והצטרפות לפגישות מושהות עד השדרוג או עד האיפוס.",
+        "כל הפגישות החינמיות של החודש נוצלו. הקלטות, העלאות והצטרפות לפגישות מושהות עד השדרוג או עד האיפוס.",
       warning: "נוצלו 80% ממכסת החודש.",
       nextReset: "האיפוס הבא: {date}.",
     },
@@ -409,7 +419,7 @@ export const platformHe = {
         "{n} תשלומים ממתינים לחשבונית: פרטי העוסק עוד לא הוגדרו במערכת, והחשבוניות יופקו ברגע שיוגדרו.",
     },
     purchases: {
-      consequenceSubscription: "והמנוי יסתיים מיד (סביבת העבודה תעבור לחבילת ההתנסות)",
+      consequenceSubscription: "והמנוי יסתיים מיד (סביבת העבודה תעבור לחבילה החינמית)",
       consequenceHours: "ו־{hours} השעות שלא נוצלו יוסרו מהמכסה",
       confirm: "ביטול העסקה: יוחזרו {refund}, בניכוי דמי ביטול של {fee}, {consequence}. להמשיך?",
       refunded: "הוחזרו {refund} (דמי ביטול: {fee}).{ended} חשבונית זיכוי תופיע ברשימת החשבוניות.",
@@ -932,7 +942,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     sessionUpTo: "Meetings up to {length}",
     oneUser: "1 user",
     upToUsers: "Up to {n} team members",
-    trialName: "Trial",
+    trialName: "Free",
     features: {
       transcript: "Transcription with speaker identification",
       summary: "Structured summary and action items",
@@ -950,8 +960,8 @@ export const platformEn: Mirror<typeof platformHe> = {
     },
     copy: {
       trial: {
-        tagline: "A free trial. Try every feature",
-        cta: "Continue on Trial",
+        tagline: "To get started, no credit card needed",
+        cta: "Start free",
       },
       basic: {
         name: "Basic",
@@ -973,7 +983,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         cta: "Upgrade to Pro",
         highlights: {
           h1: "{hours} transcription hours a month",
-          h2: "Everything in Basic",
+          h2: "Everything in Free, plus summaries to WhatsApp and email",
           h3: "AI whisperer during the meeting",
           h4: "Video and audio recording up to {length}",
           h5: "Smart conversation insights",
@@ -997,6 +1007,13 @@ export const platformEn: Mirror<typeof platformHe> = {
         },
       },
     },
+    enterprise: {
+      name: "Enterprise",
+      tagline: "For organisations with their own needs",
+      cta: "Talk to us",
+      everythingIn: "Everything in {plan}",
+      tailored: "A plan shaped around your organisation",
+    },
   },
   pricing: {
     heading: "Meetings that summarise themselves. Choose how.",
@@ -1014,6 +1031,9 @@ export const platformEn: Mirror<typeof platformHe> = {
       "We couldn't load this plan's price, so it can't be bought right now. You won't be charged until the price is shown.",
     perMonth: "/ month",
     perMonthTeam: "/ month for the team",
+    perMonthYearly: "a month, billed yearly",
+    yearTotal: "{total} a year",
+    annualOnly: "Yearly billing only",
     struckMonthly: "{price}/month",
     savingYear: "Save {saving} a year",
     oneMonthFree: "1 month free",
@@ -1028,7 +1048,7 @@ export const platformEn: Mirror<typeof platformHe> = {
       price_unavailable:
         "We couldn't load the plan's price, so nothing will be charged. Go back to the plans page and try again.",
       free_plan:
-        "The Trial doesn't need a payment: a workspace without a paid subscription is on it. To return to it, cancel your subscription in billing settings.",
+        "The Free plan doesn't need a payment: a workspace without a paid subscription is on it. To return to it, cancel your subscription in billing settings.",
       current_plan: "This is already your workspace's plan, on the same billing cycle.",
       not_configured: "Payments aren't set up for this account yet, so nothing can be bought right now.",
       psp_price_missing:
@@ -1183,7 +1203,7 @@ export const platformEn: Mirror<typeof platformHe> = {
       title: "Quota usage",
       loadFailed: "We couldn't load your quota.",
       hoursLabel: "Transcription hours this month",
-      meetingsLabel: "Trial meetings",
+      meetingsLabel: "Free meetings",
       hoursFigures: "{usage} hours · {n} left",
       meetingsFigures: "{usage} · {n} left",
       used: "{used} of {total} hours used",
@@ -1194,7 +1214,7 @@ export const platformEn: Mirror<typeof platformHe> = {
       exhausted:
         "Your quota is used up. Recording, uploads and automatic meeting joins are paused until hours are added or the quota resets.",
       exhaustedMeetings:
-        "This month's trial meetings are used up. Recording, uploads and meeting joins are paused until you upgrade or the quota resets.",
+        "This month's free meetings are used up. Recording, uploads and meeting joins are paused until you upgrade or the quota resets.",
       warning: "80% of this month's quota is used.",
       nextReset: "Next reset: {date}.",
     },
@@ -1299,7 +1319,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         "{n} payments are waiting for an invoice: the business details haven't been set up yet, and invoices will be issued as soon as they are.",
     },
     purchases: {
-      consequenceSubscription: "and the subscription will end immediately (the workspace moves to the Trial)",
+      consequenceSubscription: "and the subscription will end immediately (the workspace moves to the Free plan)",
       consequenceHours: "and the {hours} unused hours will be removed from your quota",
       confirm: "Cancel this purchase: {refund} will be refunded, less a cancellation fee of {fee}, {consequence}. Continue?",
       refunded: "{refund} refunded (cancellation fee: {fee}).{ended} A credit note will appear in the invoice list.",

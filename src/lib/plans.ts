@@ -16,7 +16,7 @@
 
 import type { Locale } from "./i18n/config";
 import { translate } from "./i18n/translate";
-import { formatAgorot, formatHours, formatSessionLength, type LivePlan } from "./usePlans";
+import { formatAgorot, formatHours, formatSessionLength, hasFeature, type LivePlan } from "./usePlans";
 
 export type FeatureKey =
   | "transcript"
@@ -127,8 +127,31 @@ export function planHighlights(plan: LivePlan, locale: Locale = "he"): string[] 
 }
 
 /**
- * The plan's name in the interface. The trial is "התנסות" (screenshots 10, 40);
- * every other plan is its display_name. Billing states the display_name itself
+ * Enterprise is sold by conversation, not by checkout: it has no plan row and
+ * nothing enforces or charges it. This is the owner's sales quote (17 September
+ * 2026, annual only), shown so the ladder reads end to end on the landing page,
+ * /pricing and the upgrade dialog alike. If Enterprise ever becomes a plan a
+ * customer can buy, it belongs in app.plans and this goes.
+ */
+export const ENTERPRISE_YEARLY_PER_MONTH = 11_900;
+
+/** What the Free card lists after its meeting allowance, wherever the row grants it. */
+const FREE_CARD_FEATURES: FeatureKey[] = ["transcript", "summary", "chat", "auto_join", "cross_meeting"];
+
+/**
+ * The Free card's lines — the trial row, the tier every workspace starts on.
+ * It has no written highlights: its allowance and features are read off the row.
+ */
+export function freePlanLines(plan: LivePlan, locale: Locale = "he"): string[] {
+  return [
+    ...(plan.quota_meetings ? [translate(locale, "plat.plans.meetingsPerMonth", { n: plan.quota_meetings })] : []),
+    ...FREE_CARD_FEATURES.filter((f) => hasFeature(plan, f)).map((f) => featureLabel(f, locale)),
+  ];
+}
+
+/**
+ * The plan's name in the interface. The trial row is the free tier, so it is
+ * "Free" wherever a customer reads it; billing states the display_name itself
  * ("Trial", screenshot 37).
  */
 export function planName(

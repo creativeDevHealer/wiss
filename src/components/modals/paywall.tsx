@@ -47,7 +47,7 @@ export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => 
         aria-modal="true"
         aria-labelledby="paywall-title"
         tabIndex={-1}
-        className="relative w-full max-w-[58rem] rounded-2xl bg-[var(--surface)] px-6 py-7 shadow-[var(--shadow-pop)] outline-none animate-pop-in sm:px-8"
+        className="relative m-auto w-full max-w-[76rem] rounded-2xl bg-[var(--surface)] px-6 py-7 shadow-[var(--shadow-pop)] outline-none animate-pop-in sm:px-8"
       >
         <button
           type="button"

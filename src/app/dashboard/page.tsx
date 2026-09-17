@@ -89,6 +89,9 @@ const SHORT_BRAND = brand.name.replace(/\s+AI$/i, "");
 /** How many meetings the "Recent meetings" card lists. */
 const RECENT_ROWS = 4;
 
+/** Past the calendar, not yet settled: the list re-reads while any meeting is here. */
+const IN_PROGRESS = ["dispatching", "joining", "waiting_room", "capturing", "captured", "transcribing", "transcribed", "summarising"];
+
 // The shell is in layout.tsx, so it persists across loading and navigation.
 export default function DashboardPage() {
   return <DashboardBody />;
@@ -109,7 +112,7 @@ interface Quota {
 
 function DashboardBody() {
   const t = useT();
-  const { user, sessions, integrations, ready } = useStore();
+  const { user, sessions, integrations, ready, refreshSessions } = useStore();
   const { byCode } = usePlans();
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState<AskResult | null>(null);
@@ -141,6 +144,20 @@ function DashboardBody() {
       cancelled = true;
     };
   }, []);
+
+  // The store's sessions were read when the app loaded, so a meeting that was
+  // still recording then was missing here for good (the list shows only
+  // meetings already held). Read them again on arriving, and every 20 s while
+  // one is still in progress, so it appears — and its status settles — alone.
+  const inProgress = sessions.some((s) => IN_PROGRESS.includes(s.status));
+  useEffect(() => {
+    if (ready) void refreshSessions();
+  }, [ready, refreshSessions]);
+  useEffect(() => {
+    if (!ready || !inProgress) return;
+    const timer = window.setInterval(() => void refreshSessions(), 20_000);
+    return () => window.clearInterval(timer);
+  }, [ready, inProgress, refreshSessions]);
 
   // Past calendar meetings the bot never joined — null until the first answer.
   // Read again whenever the sessions are, so both halves of the list stay in

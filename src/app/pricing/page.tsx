@@ -42,7 +42,7 @@ export default function PricingPage() {
 
   return (
     <div className="bg-clouds-pricing min-h-dvh">
-      <div className="mx-auto max-w-[57rem] px-6 py-8">
+      <div className="mx-auto max-w-[76rem] px-6 py-8">
         <div className="flex justify-start">
           <Link
             href="/dashboard"
