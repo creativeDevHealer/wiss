@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { hmacHex, safeEqual, sha256 } from "../crypto";
 import { withServiceTx, type Db } from "../db";
 import { env } from "../env";
-import { enqueue, idempotencyKey, QUEUES, type QueueName } from "../jobs";
+import { drainSoon, enqueue, idempotencyKey, QUEUES, type QueueName } from "../jobs";
 import { phoneLookupHash } from "../phone";
 import { isStopReply } from "../optout";
 
@@ -129,6 +129,8 @@ export async function POST_botEvents(request: Request): Promise<Response> {
       queue: QUEUES.captureBotEvent,
     }),
   );
+  // Admission and the meeting's end matter within seconds, not at the next tick.
+  drainSoon([QUEUES.captureBotEvent]);
   return NextResponse.json({ received: true });
 }
 

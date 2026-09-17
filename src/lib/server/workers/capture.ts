@@ -371,7 +371,7 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
 // ---------------------------------------------------------------------------
 // maintenance.capture_scan — the polling fallback
 // ---------------------------------------------------------------------------
-const scanCaptures: Handler = async () => {
+async function scanSessions(statuses: readonly string[]) {
   // tenancy: exempt — bot polling sweep across all workspaces; each row carries its own tenant.
   const active = await withService((db) =>
     db.query<SessionWithPlan>(
@@ -381,9 +381,10 @@ const scanCaptures: Handler = async () => {
          join app.plans p on p.code = w.plan_code
         where s.external_bot_id is not null
           and s.deleted_at is null
-          and s.status in ('joining','waiting_room','capturing')
+          and s.status = any($1::text[])
         order by s.status_changed_at
         limit 50`,
+      [statuses],
     ),
   );
 
@@ -402,7 +403,9 @@ const scanCaptures: Handler = async () => {
     }
   }
   return { scanned: active.rows.length, results };
-};
+}
+
+const scanCaptures: Handler = () => scanSessions(IN_MEETING);
 
 // ---------------------------------------------------------------------------
 // capture.bot_event — a signed provider webhook, applied. §8.2, §15.4
@@ -436,8 +439,20 @@ const handleBotEvent: Handler = async (payload) => {
 
   const meetingId = meetingIdOf(event.payload);
   if (!meetingId) {
-    await markApplied("no meeting id in payload");
-    return { skipped: "no_meeting_id" };
+    // The hosted API's meeting.status_change names only a connection id, which
+    // no session stores — yet it is the event that says the bot was admitted.
+    // Nothing in it is trusted for state anyway, so ask about the bots it could
+    // concern: those not yet capturing, or all of them once one is ending.
+    const data = (event.payload.data ?? {}) as Record<string, unknown>;
+    const change = (data.status_change ?? {}) as Record<string, unknown>;
+    const next = String(change.new_status ?? "").toLowerCase();
+    const scan = await scanSessions(
+      ["requested", "joining", "awaiting_admission", "needs_help", "active"].includes(next)
+        ? ["joining", "waiting_room"]
+        : IN_MEETING,
+    );
+    await markApplied(null);
+    return { resolved_by: "scan", ...scan };
   }
 
   const session = await withService((db) =>

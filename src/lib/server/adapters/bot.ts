@@ -245,21 +245,42 @@ export function mapVexaMeeting(meeting: VexaMeeting): BotState {
   }
 }
 
-function secondsToMs(value: unknown): number {
+// A segment time at or past this many seconds is a Unix time, not an offset:
+// it is September 2001, and no meeting runs for 31 years.
+const UNIX_SECONDS = 1e9;
+
+function seconds(value: unknown): number | null {
   const n = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(n) ? Math.max(0, Math.round(n * 1000)) : 0;
+  return Number.isFinite(n) ? n : null;
 }
 
-/** A Vexa transcript payload → segments, de-duplicated by segment id, in time order. */
+/**
+ * A Vexa transcript payload → segments, de-duplicated by segment id, in time order.
+ *
+ * Offsets are milliseconds from the meeting start. The hosted API sends segment
+ * `start`/`end` as Unix seconds; older deployments send seconds from the start.
+ * Unix times are rebased on the meeting's start_time (or, without one, on the
+ * earliest segment) — left as they are they overflow every int column they
+ * reach, and the idle-leave check that reads them fails on each scan.
+ */
 export function parseVexaTranscript(payload: unknown): ProviderTranscript {
   const body = (payload ?? {}) as Record<string, unknown>;
   const raw = Array.isArray(body.segments) ? (body.segments as Record<string, unknown>[]) : [];
+  const meetingStart = typeof body.start_time === "string" ? Date.parse(body.start_time) : NaN;
+  const unixStarts = raw.map((s) => seconds(s.start)).filter((n): n is number => n !== null && n >= UNIX_SECONDS);
+  const originMs = Number.isFinite(meetingStart) ? meetingStart : unixStarts.length ? Math.min(...unixStarts) * 1000 : 0;
+  const offsetMs = (value: unknown): number => {
+    const n = seconds(value);
+    if (n === null) return 0;
+    return Math.max(0, Math.round(n >= UNIX_SECONDS ? n * 1000 - originMs : n * 1000));
+  };
+
   const byId = new Map<string, ProviderSegment>();
   raw.forEach((s, index) => {
     const content = String(s.text ?? "").trim();
     if (!content) return;
-    const start = secondsToMs(s.start);
-    const end = Math.max(start, secondsToMs(s.end));
+    const start = offsetMs(s.start);
+    const end = Math.max(start, offsetMs(s.end));
     const speakerRaw = typeof s.speaker === "string" ? s.speaker.trim() : "";
     const confidence = typeof s.confidence === "number" ? Math.max(0, Math.min(1, s.confidence)) : null;
     // A live segment is rewritten as it completes; the later version wins.

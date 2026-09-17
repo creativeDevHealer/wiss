@@ -385,6 +385,73 @@ test("transcript falls back to /transcripts/{platform}/{native id}, and two 404s
   );
 });
 
+test("transcript: the hosted API's Unix-second times become offsets from the meeting start that fit an int", async () => {
+  // The shape api.cloud.vexa.ai returned for a live Meet (2026-09-17): start/end
+  // in Unix seconds, with the same instant as absolute_start_time beside them.
+  const hosted = {
+    status: "active",
+    start_time: "2026-09-17T16:04:00.111609Z",
+    end_time: null,
+    segments: [
+      {
+        start: 1789661131.653,
+        end: 1789661142.661,
+        text: "and the second one",
+        speaker: "Aiden Lee",
+        language: "en",
+        segment_id: "ch-0:11:1789661131653",
+        absolute_start_time: "2026-09-17T16:05:31.653000Z",
+      },
+      {
+        start: 1789661093.442,
+        end: 1789661097.282,
+        text: "first words",
+        speaker: "Aiden Lee",
+        language: "en",
+        segment_id: "ch-0:1:1789661093442",
+        absolute_start_time: "2026-09-17T16:04:53.442000Z",
+      },
+    ],
+  };
+  await withFetch(
+    [{ method: "GET", url: `${BASE}/transcripts/by-id/4211`, response: { json: hosted } }],
+    async () => {
+      const { segments } = await bot().transcript(BOT_ID);
+      assert.deepEqual(
+        segments.map((s) => [s.start_ms, s.end_ms]),
+        [
+          [53331, 57171],
+          [91542, 102550],
+        ],
+      );
+      for (const s of segments) assert.ok(s.end_ms <= 2_147_483_647);
+    },
+  );
+});
+
+test("transcript: Unix-second times without a meeting start are offsets from the earliest segment", async () => {
+  const hosted = {
+    start_time: null,
+    segments: [
+      { start: 1789661100.5, end: 1789661102, text: "later", segment_id: "b" },
+      { start: 1789661093.5, end: 1789661097, text: "earlier", segment_id: "a" },
+    ],
+  };
+  await withFetch(
+    [{ method: "GET", url: `${BASE}/transcripts/by-id/4211`, response: { json: hosted } }],
+    async () => {
+      const { segments } = await bot().transcript(BOT_ID);
+      assert.deepEqual(
+        segments.map((s) => [s.start_ms, s.end_ms]),
+        [
+          [0, 3500],
+          [7000, 8500],
+        ],
+      );
+    },
+  );
+});
+
 test("participants maps names, lower-cased valid emails, source and response; drops entries with neither", async () => {
   await withFetch(
     [{ method: "GET", url: `${BASE}/meetings/google_meet/abc-defg-hij/participants`, response: { json: fixture("vexa", "participants") } }],

@@ -85,10 +85,12 @@ export async function runOnce(
      * have to expire before anyone retried it).
      */
     deadline?: number;
+    /** Only these queues, and none of the tick's own sweeps (drainSoon). */
+    queues?: QueueName[];
   } = {},
 ): Promise<RunReport[]> {
   const reports: RunReport[] = [];
-  const queues = Object.keys(HANDLERS) as QueueName[];
+  const queues = options.queues ?? (Object.keys(HANDLERS) as QueueName[]);
   const inTime = () => options.deadline === undefined || Date.now() < options.deadline;
 
   let processed = 0;
@@ -134,7 +136,7 @@ export async function runOnce(
 
   // The dispatch scanner rides the capture_scan cadence rather than its own
   // schedule row, so a minute's tick always checks both.
-  if (queues.length) {
+  if (!options.queues && queues.length) {
     await scanDispatchDue({}, { id: 0, queue: "", payload: {}, idempotency_key: "", attempts: 0, max_attempts: 1 }).catch(
       (err) => console.error("[dispatch_scan]", err),
     );

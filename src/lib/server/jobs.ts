@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { withService, withServiceTx, type Db } from "./db";
 
 /**
@@ -205,6 +206,28 @@ export async function fail(job: JobRow, error: unknown): Promise<boolean> {
     ]);
     return row.fail;
   });
+}
+
+/**
+ * Runs `queues` as soon as this response is sent, instead of at the next cron
+ * tick — up to a minute away, which is a bot left outside the meeting or a page
+ * still saying "joining" after the host admitted it. Call it after the
+ * transaction that enqueued the work has committed.
+ *
+ * Only an accelerator: the job is already durable, and the tick drains
+ * whatever this misses. Outside a request (tests, scripts) it does nothing.
+ */
+export function drainSoon(queues: QueueName[]): void {
+  try {
+    after(async () => {
+      const { runOnce } = await import("./workers");
+      await runOnce(5, { queues, deadline: Date.now() + 60_000 }).catch((err: unknown) =>
+        console.warn("[jobs] drainSoon:", err instanceof Error ? err.message : err),
+      );
+    });
+  } catch {
+    // No request scope to run after.
+  }
 }
 
 // ---------------------------------------------------------------------------

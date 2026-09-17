@@ -4,7 +4,7 @@ import { route, readJson, field, clientIp } from "../http";
 import { problem, ProblemError } from "../problem";
 import { requireWriter, requireVerifiedEmail } from "../auth";
 import { audit } from "../audit";
-import { enqueue, idempotencyKey, QUEUES } from "../jobs";
+import { drainSoon, enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { hold as holdQuota, readPlan, readQuota, requireFeature, requireSeconds } from "../quota";
 import { cancelSession, CANCELLABLE, estimateSeconds, readSession, type SessionRow } from "../sessions";
 import { BUCKETS, objectKey, signUpload } from "../storage";
@@ -175,6 +175,8 @@ export const POST_dispatch = route(
     });
 
     if (!session.reused) {
+      // Send the bot now rather than at the next tick: the meeting is starting.
+      drainSoon([QUEUES.captureDispatch]);
       await audit({
         actorUserId: principal.userId,
         workspaceId: principal.workspaceId,
