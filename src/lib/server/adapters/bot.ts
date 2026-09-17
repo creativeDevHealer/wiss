@@ -338,10 +338,25 @@ function vexaAdapter(): BotAdapter {
   const baseOrigin = new URL(base).origin;
   const PENDING = new Set(["in_progress", "recording", "processing", "uploading", "pending", "queued", "started"]);
 
+  /**
+   * The key a path is sent on (env.ts: the hosted keys are scoped). Bot control
+   * — everything under /bots — goes out on the Bot key; meeting data, recordings
+   * included, on the Transcription key. Only VEXA_API_KEY set means one key for
+   * both. Sending a read on the Bot key is what used to 403 every status poll,
+   * fail the session, and have failSession stop the bot it had just started.
+   */
+  function keyFor(path: string): { key: string | undefined; name: string } {
+    if (path.startsWith("/bots")) return { key: env.vexaApiKey, name: "VEXA_API_KEY" };
+    return env.vexaTranscriptionApiKey
+      ? { key: env.vexaTranscriptionApiKey, name: "VEXA_TRANSCRIPTION_API_KEY" }
+      : { key: env.vexaApiKey, name: "VEXA_API_KEY" };
+  }
+
   async function call(path: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<Response> {
-    if (!env.vexaApiKey) throw problem.notConfigured("Meeting bots (VEXA_API_KEY)");
+    const { key, name } = keyFor(path);
+    if (!key) throw problem.notConfigured(`Meeting bots (${name})`);
     const headers = new Headers(init.headers);
-    headers.set("X-API-Key", env.vexaApiKey);
+    headers.set("X-API-Key", key);
     headers.set("accept", "application/json");
     if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
     return fetch(`${base}${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
@@ -447,10 +462,12 @@ function vexaAdapter(): BotAdapter {
   async function download(rawUrl: string, hint?: string | null): Promise<{ body: Buffer; mime: string } | null> {
     const url = new URL(rawUrl, `${base}/`);
     const sameOrigin = url.origin === baseOrigin;
+    // A recording is meeting data: it reads on the Transcription key.
+    const { key } = keyFor("/recordings");
     let res: Response;
     try {
       res = await fetch(url, {
-        headers: sameOrigin && env.vexaApiKey ? { "X-API-Key": env.vexaApiKey } : undefined,
+        headers: sameOrigin && key ? { "X-API-Key": key } : undefined,
         signal: AbortSignal.timeout(15 * 60_000),
       });
     } catch (err) {

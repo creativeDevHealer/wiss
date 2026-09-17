@@ -322,7 +322,7 @@ Code paths exist for all of these; set them and the capability turns on
 
 | Capability | Variables |
 |---|---|
-| Meeting bots | `BOT_PROVIDER=vexa`, `VEXA_API_URL`, `VEXA_API_KEY`, `VEXA_WEBHOOK_SECRET` — then `node scripts/vexa-webhook.mjs --apply` once |
+| Meeting bots | `BOT_PROVIDER=vexa`, `VEXA_API_URL`, `VEXA_API_KEY` (hosted: the Bot key) + `VEXA_TRANSCRIPTION_API_KEY` (hosted: the Transcription key — Vexa scopes its keys and a Bot key cannot read meetings), `VEXA_WEBHOOK_SECRET` — then `node scripts/vexa-webhook.mjs --apply` once |
 | Transcription | `ASR_BATCH_PROVIDER` (`deepgram`/`openai`), `DEEPGRAM_API_KEY` and/or `ASR_API_KEY`, optional `ASR_FALLBACK_PROVIDER` |
 | Summaries, chat, assistant | `LLM_API_KEY` (+ model variables) |
 | Object storage | `SUPABASE_SERVICE_ROLE_KEY` |

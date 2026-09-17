@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { planCopy, planHighlights, type PlanAccent } from "@/lib/plans";
 import {
   annualSaving,
+  bestAnnualSaving,
   formatAgorot,
   hasFeature,
   planPrice,
@@ -104,7 +105,11 @@ export function usePlanOffer(enabled: boolean): { trialEligible: boolean; hasLiv
   };
 }
 
-/** "שנתי · חודשיים חינם" and "חודשי", as in 40/41: the chosen cycle filled brand blue. */
+/**
+ * "שנתי · עד N% הנחה" and "חודשי", as in 40/41: the chosen cycle filled brand
+ * blue. The saving is the best one the live plans actually give (FR-BIL-010) —
+ * it was a fixed "חודשיים חינם", which no price schedule had made true.
+ */
 export function CycleToggle({
   cycle,
   onChange,
@@ -115,11 +120,17 @@ export function CycleToggle({
   className?: string;
 }) {
   const t = useT();
+  const { plans } = usePlans();
+  const best = plans ? bestAnnualSaving(plans.filter((p) => !p.is_free)) : null;
   return (
     <div role="radiogroup" aria-label={t("plat.cycle.label")} className={`flex items-center justify-center gap-2 ${className}`}>
       <CycleButton active={cycle === "annual"} onClick={() => onChange("annual")}>
         {t("plat.cycle.annual")}
-        <span className="text-[0.75rem] font-medium opacity-80">{t("plat.pricing.cycleSaving")}</span>
+        {best ? (
+          <span className="text-[0.75rem] font-medium opacity-80">
+            {t("plat.pricing.cycleSavingUpTo", { percent: best })}
+          </span>
+        ) : null}
       </CycleButton>
       <CycleButton active={cycle === "monthly"} onClick={() => onChange("monthly")}>
         {t("plat.cycle.monthly")}

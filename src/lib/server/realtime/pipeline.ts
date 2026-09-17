@@ -12,6 +12,8 @@ import { currentSpeakingMs, publish, runtime, type SessionRuntime } from "./hub"
 import {
   TRIGGERS,
   TRIGGER_DESCRIPTION,
+  HELP_INTENT_DESCRIPTION,
+  type HelpIntent,
   TRIGGER_SCHEMA,
   classifyPrompt,
   describeMeetingType,
@@ -483,7 +485,15 @@ type Produced =
 async function produce(
   principal: Principal,
   ctx: GenerationContext,
-  opts: { trigger: Trigger | "manual"; window: Window; force: boolean; recent: string[]; budgetMs: number },
+  opts: {
+    trigger: Trigger | "manual";
+    window: Window;
+    force: boolean;
+    recent: string[];
+    budgetMs: number;
+    /** What to tell the model happened, where the trigger alone does not say it (help-now's intent). */
+    description?: string;
+  },
 ): Promise<Produced> {
   const started = Date.now();
   const work = (async () => {
@@ -499,7 +509,7 @@ async function produce(
         objective: ctx.profile.objective || "(not provided)",
         style: describeStyle(ctx.profile.style),
         knowledge: kb.knowledge,
-        trigger_description: TRIGGER_DESCRIPTION[opts.trigger],
+        trigger_description: opts.description ?? TRIGGER_DESCRIPTION[opts.trigger],
         recent: opts.recent.length ? opts.recent.map((r) => `- ${r}`).join("\n") : "(none)",
         window_seconds: Math.round(WINDOW_MS / 1000),
         window: opts.window.text,
@@ -712,7 +722,7 @@ export async function handleWindow(
 export async function handleHelpNow(
   principal: Principal,
   sessionId: string,
-  input: { segments: Segment[] },
+  input: { segments: Segment[]; intent?: HelpIntent },
 ): Promise<WindowOutcome> {
   const ctx = await loadContext(principal, sessionId);
   assertUsable(ctx, { requireEnabled: true });
@@ -725,6 +735,7 @@ export async function handleHelpNow(
     force: true,
     recent: cadence.recent,
     budgetMs: HELP_NOW_BUDGET_MS,
+    description: HELP_INTENT_DESCRIPTION[input.intent ?? "answer"],
   });
   if (produced.kind !== "ok") return { fired: false, reason: produced.kind };
   return { fired: true, suggestion: await persist(principal, ctx, produced, window) };

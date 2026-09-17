@@ -126,7 +126,18 @@ export const env = {
   // selected only by USE_STUB_PROVIDERS, never by an absent key.
   botProvider: (read("BOT_PROVIDER") ?? "none").toLowerCase(),
   vexaApiUrl: (read("VEXA_API_URL") ?? "https://api.cloud.vexa.ai").replace(/\/+$/, ""),
-  vexaApiKey: read("VEXA_API_KEY"),
+  /**
+   * Vexa's hosted keys are scoped, and a hosted account gets two. The Bot key
+   * controls bots — POST and DELETE /bots, GET /bots/status — and is refused
+   * ("Insufficient scope") on meeting data. The Transcription key reads
+   * meetings, transcripts, participants and recordings, and is refused on
+   * /bots. adapters/bot.ts sends each request on the key its path needs.
+   *
+   * A self-hosted or full-scope deployment sets only VEXA_API_KEY, and it is
+   * used for both. VEXA_BOT_API_KEY is accepted as the Bot key's other name.
+   */
+  vexaApiKey: read("VEXA_BOT_API_KEY") ?? read("VEXA_API_KEY"),
+  vexaTranscriptionApiKey: read("VEXA_TRANSCRIPTION_API_KEY"),
   /** HMAC secret for X-Webhook-Signature on Vexa's deliveries. Unset = the webhook refuses (503). */
   vexaWebhookSecret: read("VEXA_WEBHOOK_SECRET"),
   /** FR-CAP-042: the open core has no chat endpoint; only a deployment that adds one sets this. */
@@ -319,7 +330,16 @@ export function capabilities() {
     summarisation: env.useStubProviders || env.llmApiKey !== undefined,
     retrieval: env.useStubProviders || env.llmApiKey !== undefined,
     // [pipeline] Vexa is the one managed provider; a key is what makes it usable.
-    bots: env.useStubProviders || (env.botProvider === "vexa" && !!env.vexaApiKey),
+    // A hosted Bot-scoped key ("vxa_bot_…") cannot read the meeting it starts,
+    // so without the Transcription key beside it every bot would be created,
+    // fail its first status read with 403 and be stopped a second later. That
+    // is refused here, at dispatch, as "not configured" — not discovered after
+    // a bot has joined someone's call.
+    bots:
+      env.useStubProviders ||
+      (env.botProvider === "vexa" &&
+        !!env.vexaApiKey &&
+        (!env.vexaApiKey.startsWith("vxa_bot_") || !!env.vexaTranscriptionApiKey)),
     /** [pipeline] signed status webhooks; without them capture_scan polling is the only path. */
     botWebhooks: env.useStubProviders || (env.botProvider === "vexa" && !!env.vexaWebhookSecret),
     /** [pipeline] FR-CAP-042: an in-meeting chat announcement is only possible where the provider exposes chat. */

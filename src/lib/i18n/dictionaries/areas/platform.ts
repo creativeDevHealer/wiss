@@ -119,7 +119,7 @@ export const platformHe = {
     heading: "הפגישות מסכמות את עצמן. בחרו איך.",
     currentPlan: "חבילה נוכחית: {plan}",
     cancelled: "התשלום בוטל ולא חויבתם. אפשר לבחור שוב בכל עת.",
-    cycleSaving: "חודשיים חינם",
+    cycleSavingUpTo: "עד {percent}% הנחה",
     popular: "הכי פופולרי",
     yourCurrentPlan: "החבילה הנוכחית שלכם",
     cantBuy: "לא ניתן לרכוש כרגע",
@@ -572,7 +572,7 @@ export const platformHe = {
     disconnect:
       "ב־{link} מנתקים יומן או Zoom. הניתוק מבטל את ההרשאה גם אצל הספק, מוחק את האסימונים מיד, ומוחק את אירועי היומן שסונכרנו. פגישות שכבר הוקלטו נשארות.",
     disconnectLink: "הגדרות ← אינטגרציות",
-    delete1: "פגישה בודדת נמחקת מעמוד הפגישה: היא נעלמת מיד, והתוכן מושמד כעבור 24 שעות.",
+    delete1: "פגישה בודדת נמחקת מעמוד הפגישה: היא נעלמת מיד, והתוכן מושמד כעבור 24 שעות. לפגישה שהבוט הקליט יש עותק גם אצל ספק הבוט, והוא נמחק רק בבקשה נפרדת.",
     delete2:
       "מנהל סביבת העבודה יכול להגדיר מחיקה אוטומטית של הקלטות אחרי 30, 90 או 365 יום — התמלולים והסיכומים נשמרים.",
     delete3: "החשבון כולו נמחק מ־{link}, תוך 30 יום.",
@@ -653,7 +653,7 @@ export const platformHe = {
     accountInApp: "מתוך המוצר: הגדרות ← אבטחה ← מחיקת חשבון.",
     accountNoAccess: "בלי גישה לחשבון: פנייה ל־{email} מכתובת המייל הרשומה. נאמת שהכתובת שלכם לפני שנמחק.",
     timelineBody:
-      "מספר טלפון נמחק מיד. פגישה בודדת נעלמת מיד מכל המסכים ומהחיפוש, והתוכן שלה מושמד אחרי {hours} שעות. מחיקת חשבון משמידה את כל המידע האישי תוך 30 יום, וגיבויים מוצפנים מתיישנים תוך 90 יום נוספים.",
+      "מספר טלפון נמחק מיד. פגישה בודדת נעלמת מיד מכל המסכים ומהחיפוש, והתוכן שלה מושמד אחרי {hours} שעות. פגישה שהבוט הקליט נשמרת גם אצל ספק הבוט, Vexa: העותק שם אינו נמחק אוטומטית עם מחיקת הפגישה, ונמחק רק בבקשה נפרדת לספק. מחיקת חשבון משמידה את כל המידע האישי תוך 30 יום, וגיבויים מוצפנים מתיישנים תוך 90 יום נוספים.",
     keptBody:
       "רשומות חיוב, רשומות משלוח ויומן הפעולות נשמרים גם אחרי המחיקה. הם אינם מכילים תוכן פגישה — הם מתעדים רק שפעולה התרחשה, וזה מה שהחוק מחייב לשמור.",
     form: {
@@ -728,7 +728,7 @@ export const platformHe = {
     retention2:
       "מנהל סביבת העבודה יכול לבחור מחיקה אוטומטית של ההקלטות אחרי 30, 90 או 365 יום. התמלולים והסיכומים נשמרים גם אחרי מחיקת ההקלטה.",
     retention3:
-      "פגישה שנמחקה נעלמת מיד מכל המסכים ומהחיפוש, והתוכן שלה מושמד אחרי {hours} שעות — חלון שמאפשר לבטל מחיקה בטעות.",
+      "פגישה שנמחקה נעלמת מיד מכל המסכים ומהחיפוש, והתוכן שלה מושמד אחרי {hours} שעות — חלון שמאפשר לבטל מחיקה בטעות. פגישה שהבוט הקליט נשמרת גם אצל ספק הבוט, Vexa: העותק שם אינו נמחק אוטומטית עם מחיקת הפגישה, ונמחק רק בבקשה נפרדת לספק.",
     retention4: "מחיקת חשבון משמידה את כל המידע האישי תוך 30 יום; גיבויים מוצפנים מתיישנים תוך 90 יום נוספים.",
     retention5:
       "יומן הפעולות נשמר 13 חודשים, ורשומות החיוב והמשלוחים נשמרות גם אחרי מחיקת פגישה — הן אינן מכילות את תוכן הפגישה, רק את העובדה שפעולה קרתה.",
@@ -1002,7 +1002,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     heading: "Meetings that summarise themselves. Choose how.",
     currentPlan: "Current plan: {plan}",
     cancelled: "Checkout was cancelled and you weren't charged. You can choose again any time.",
-    cycleSaving: "2 months free",
+    cycleSavingUpTo: "Save up to {percent}%",
     popular: "Most popular",
     yourCurrentPlan: "Your current plan",
     cantBuy: "Not available right now",
@@ -1465,7 +1465,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     disconnect:
       "Disconnect a calendar or Zoom under {link}. Disconnecting also revokes access with the provider, deletes the tokens immediately and removes the synced calendar events. Meetings already recorded stay.",
     disconnectLink: "Settings → Integrations",
-    delete1: "Delete a single meeting from its page: it disappears immediately, and its content is destroyed after 24 hours.",
+    delete1: "Delete a single meeting from its page: it disappears immediately, and its content is destroyed after 24 hours. A meeting the bot recorded also has a copy with the bot provider, deleted only on a separate request.",
     delete2:
       "A workspace admin can have recordings deleted automatically after 30, 90 or 365 days — transcripts and summaries are kept.",
     delete3: "Delete the whole account from {link}; it's gone within 30 days.",
@@ -1549,7 +1549,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     accountNoAccess:
       "Without access to the account: write to {email} from the registered email address. We'll verify the address is yours before deleting anything.",
     timelineBody:
-      "A phone number is deleted immediately. A single meeting disappears at once from every screen and from search, and its content is destroyed after {hours} hours. Deleting an account destroys all personal data within 30 days, and encrypted backups expire within a further 90 days.",
+      "A phone number is deleted immediately. A single meeting disappears at once from every screen and from search, and its content is destroyed after {hours} hours. A meeting the bot recorded is also held by the bot provider, Vexa: that copy is not deleted automatically when you delete the meeting, only on a separate request to the provider. Deleting an account destroys all personal data within 30 days, and encrypted backups expire within a further 90 days.",
     keptBody:
       "Billing records, delivery records and the activity log are kept even after deletion. They contain no meeting content — they record only that an action took place, which is what the law requires us to keep.",
     form: {
@@ -1627,7 +1627,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     retention2:
       "A workspace admin can choose automatic deletion of recordings after 30, 90 or 365 days. Transcripts and summaries are kept even after the recording is deleted.",
     retention3:
-      "A deleted meeting disappears immediately from every screen and from search, and its content is destroyed after {hours} hours — a window that lets you undo a deletion made by mistake.",
+      "A deleted meeting disappears immediately from every screen and from search, and its content is destroyed after {hours} hours — a window that lets you undo a deletion made by mistake. A meeting the bot recorded is also held by the bot provider, Vexa: that copy is not deleted automatically when you delete the meeting, only on a separate request to the provider.",
     retention4: "Deleting an account destroys all personal data within 30 days; encrypted backups expire within a further 90 days.",
     retention5:
       "The activity log is kept for 13 months, and billing and delivery records are kept even after a meeting is deleted — they don't contain the meeting's content, only the fact that an action took place.",

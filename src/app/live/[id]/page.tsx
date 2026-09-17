@@ -1,131 +1,92 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles } from "@/components/icons";
-import {
-  LiveAssistant,
-  LiveTranscriptPanel,
-  type AssistantInfo,
-  type LiveTranscriptLine,
-} from "@/components/record/LiveAssistant";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { Expand, Sparkles } from "@/components/icons";
+import { LiveAssistant, LiveTranscriptPanel } from "@/components/record/LiveAssistant";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
-import { api, ApiError } from "@/lib/store";
+import { useFloatingWindow } from "@/lib/useFloatingWindow";
+import { useLiveMeeting } from "@/lib/useLiveMeeting";
 import { hasFeature, usePlans } from "@/lib/usePlans";
-import type { LiveState } from "@/lib/useLiveTranscript";
 import { LiveRouteLoading } from "./LiveRouteLoading";
 
 /**
  * /live/[id] — a meeting in progress, bot or browser. FR-RTA-001.
  *
- * The live transcript (contract C1: GET /sessions/:id/live?after_ms=N, for bot
- * meetings through the provider's live feed and for browser recordings from
- * their recent slices) and, for whoever can write the meeting on a plan that
+ * The live transcript and, for whoever can write the meeting on a plan that
  * includes it, the assistant panel. The bot.joined notification links here.
+ *
+ * The assistant can leave the page for a small window over the meeting, which
+ * is where it is useful: the user is looking at Zoom or Meet, not at this tab.
+ * Where the browser has Document Picture-in-Picture that window stays on top
+ * of everything and this page's own panel moves into it (useFloatingWindow);
+ * elsewhere it is a popup of /live/[id]/float. Either way exactly one assistant
+ * runs at a time — two would open two streams and classify every window twice.
  */
 
-/** The in-progress states, each with a label and a line of detail (cap.live.status.*). */
-const LIVE_STATUSES = new Set(["scheduled", "dispatching", "joining", "waiting_room", "capturing"]);
-
-interface LiveSegment {
-  start_ms: number;
-  end_ms?: number;
-  text: string;
-  speaker?: string | null;
-}
+const FLOAT_SIZE = { width: 400, height: 640 };
 
 export default function LivePage() {
   const t = useT();
   const params = useParams<{ id: string }>();
   const id = params?.id ?? "";
-  const router = useRouter();
   const { plans } = usePlans();
-
-  const [info, setInfo] = useState<AssistantInfo | null>(null);
-  const [loadError, setLoadError] = useState<null | "not_found" | "error">(null);
-  const [lines, setLines] = useState<LiveTranscriptLine[]>([]);
-  const [liveState, setLiveState] = useState<LiveState>("off");
+  const { info, loadError, loadInfo, lines, liveState, live, usable } = useLiveMeeting(id, `/live/${id}`);
   const [panelOpen, setPanelOpen] = useState(true);
-  const afterMs = useRef(0);
+  const floating = useFloatingWindow();
+  const [popup, setPopup] = useState<Window | null>(null);
 
-  const loadInfo = useCallback(async () => {
-    try {
-      setInfo(await api<AssistantInfo>(`/sessions/${encodeURIComponent(id)}/assistant`));
-      setLoadError(null);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        router.replace(`/login?next=${encodeURIComponent(`/live/${id}`)}`);
-        return;
-      }
-      setLoadError(err instanceof ApiError && err.status === 404 ? "not_found" : "error");
-    }
-  }, [id, router]);
+  // The assistant renders into `host`, a node this page owns, wherever it is
+  // shown: docked below, it sits in the page; floating, the node itself moves
+  // into the window. Suggestions and the stream survive the move both ways.
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  useEffect(() => setHost(document.createElement("div")), []);
+  const dock = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (el && host) el.append(host);
+    },
+    [host],
+  );
 
-  // The status advances on the server (joining → capturing → captured …).
+  // The fallback popup is its own page; notice when it is closed.
   useEffect(() => {
-    if (!id) return;
-    void loadInfo();
-    const timer = window.setInterval(() => void loadInfo(), 10_000);
-    return () => window.clearInterval(timer);
-  }, [id, loadInfo]);
-
-  const live = !!info && LIVE_STATUSES.has(info.status);
-
-  // C1: new segments after the last one seen.
-  useEffect(() => {
-    if (!id || !live) return;
-    let stopped = false;
-    setLiveState((s) => (s === "off" ? "listening" : s));
-
-    async function poll() {
-      try {
-        const res = await api<{ status: string; segments: LiveSegment[] }>(
-          `/sessions/${encodeURIComponent(id)}/live?after_ms=${afterMs.current}`,
-        );
-        if (stopped) return;
-        const fresh = (res.segments ?? []).filter((s) => typeof s.text === "string" && s.text.trim());
-        if (fresh.length) {
-          afterMs.current = Math.max(afterMs.current, ...fresh.map((s) => s.end_ms ?? s.start_ms));
-          setLines((prev) => {
-            const seen = new Set(prev.map((l) => `${l.startMs}|${l.text}`));
-            const added = fresh
-              .filter((s) => !seen.has(`${s.start_ms}|${s.text.trim()}`))
-              .map((s, i) => ({
-                id: `${s.start_ms}-${prev.length + i}`,
-                startMs: s.start_ms,
-                endMs: s.end_ms ?? s.start_ms,
-                text: s.text.trim(),
-                speaker: s.speaker ?? null,
-              }));
-            return [...prev, ...added].sort((a, b) => a.startMs - b.startMs).slice(-400);
-          });
-        }
-        setLiveState("listening");
-      } catch (err) {
-        if (stopped || !(err instanceof ApiError)) return;
-        if (err.code === "plan_required") {
-          stopped = true;
-          setLiveState("not_in_plan");
-        } else if (err.status === 404 || err.status === 405 || err.code === "not_configured") {
-          stopped = true;
-          setLiveState("unavailable");
-        }
-        // 409 (not capturing yet) and transient failures: keep polling.
-      }
-    }
-
-    void poll();
+    if (!popup) return;
     const timer = window.setInterval(() => {
-      if (!stopped) void poll();
-    }, 3_000);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-    };
-  }, [id, live]);
+      if (popup.closed) setPopup(null);
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [popup]);
+
+  const popOut = useCallback(async () => {
+    const title = info?.title || t("cap.common.assistantTitle");
+    // Coming back, from either window, is coming back to the open panel.
+    setPanelOpen(true);
+    if (floating.supported && host) {
+      await floating.open({ ...FLOAT_SIZE, title, content: host });
+      return;
+    }
+    const opened = window.open(
+      `/live/${encodeURIComponent(id)}/float`,
+      `wiss-assistant-${id}`,
+      `popup,width=${FLOAT_SIZE.width},height=${FLOAT_SIZE.height}`,
+    );
+    if (opened) setPopup(opened);
+  }, [floating, host, id, info?.title, t]);
+
+  const bringBack = useCallback(() => {
+    if (floating.win) floating.close();
+    if (popup && !popup.closed) popup.close();
+    setPopup(null);
+  }, [floating, popup]);
+
+  // Nothing floats once the meeting is over.
+  useEffect(() => {
+    if (!live && (floating.win || popup)) bringBack();
+  }, [live, floating.win, popup, bringBack]);
 
   if (loadError === "not_found") {
     return (
@@ -165,8 +126,8 @@ export default function LivePage() {
         detail: t(`cap.live.status.${info.status}.detail` as TKey),
       }
     : null;
-  const usable = live && info.can_write && info.entitled.assistant;
   const assistantPlans = (plans ?? []).filter((p) => hasFeature(p, "assistant")).map((p) => p.display_name);
+  const floatingNow = !!floating.win || !!popup;
 
   return (
     <>
@@ -193,8 +154,8 @@ export default function LivePage() {
         </div>
 
         {live ? (
-          usable && panelOpen ? (
-            <LiveAssistant sessionId={id} lines={lines} liveState={liveState} onClose={() => setPanelOpen(false)} />
+          usable && panelOpen && !floatingNow ? (
+            <div ref={dock} />
           ) : (
             <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
               <div className="surface max-h-[38rem] overflow-hidden">
@@ -204,10 +165,22 @@ export default function LivePage() {
                 <p className="flex items-center gap-2 font-bold text-[var(--ink)]">
                   <Sparkles size={15} className="text-[var(--accent-brand)]" /> {t("cap.common.assistantTitle")}
                 </p>
-                {usable ? (
-                  <Button size="sm" onClick={() => setPanelOpen(true)}>
-                    {t("cap.live.openAssistant")}
-                  </Button>
+                {usable && floatingNow ? (
+                  <>
+                    <p role="status">{t("cap.live.floatingOpen")}</p>
+                    <Button size="sm" variant="secondary" onClick={bringBack}>
+                      {t("cap.live.floatingBack")}
+                    </Button>
+                  </>
+                ) : usable ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => setPanelOpen(true)}>
+                      {t("cap.live.openAssistant")}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => void popOut()}>
+                      <Expand size={13} /> {t("cap.live.popOut")}
+                    </Button>
+                  </div>
                 ) : !info.can_write ? (
                   <p>{t("cap.common.ownersOnly")}</p>
                 ) : (
@@ -227,6 +200,23 @@ export default function LivePage() {
           )
         ) : null}
       </main>
+
+      {/* The one assistant, docked or floating. The popup runs its own, so
+          this one stops while the popup is open. */}
+      {host && usable && (floating.win || (panelOpen && !popup))
+        ? createPortal(
+            <LiveAssistant
+              sessionId={id}
+              lines={lines}
+              liveState={liveState}
+              floating={!!floating.win}
+              showTranscript={!floating.win}
+              onClose={floating.win ? bringBack : () => setPanelOpen(false)}
+              onPopOut={floating.win ? undefined : () => void popOut()}
+            />,
+            host,
+          )
+        : null}
     </>
   );
 }

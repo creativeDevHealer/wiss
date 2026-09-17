@@ -450,7 +450,7 @@ export const meetingsHe = {
   deleteDialog: {
     title: "מחיקת הפגישה",
     deleting: "מוחק...",
-    body: "הפגישה תוסר מיד מהרשימה, וההקלטה, התמלול, הסיכום והמשימות יימחקו לצמיתות תוך 24 שעות. קישורי שיתוף וקליפים שלה יפסיקו לעבוד.",
+    body: "הפגישה תוסר מיד מהרשימה, וההקלטה, התמלול, הסיכום והמשימות יימחקו לצמיתות תוך 24 שעות. קישורי שיתוף וקליפים שלה יפסיקו לעבוד. לפגישה שהבוט הקליט יש עותק גם אצל ספק הבוט, והוא נמחק רק בבקשה נפרדת.",
   },
   regenerate: {
     title: "יצירת הסיכום מחדש",
@@ -517,7 +517,7 @@ export const meetingsHe = {
     clear: "ניקוי הבחירה",
     deleteTitle: "מחיקת {count} פגישות",
     deleteBody:
-      "הפגישות יוסרו מיד מהרשימה, וההקלטות, התמלולים והסיכומים יימחקו לצמיתות תוך 24 שעות. קישורי שיתוף שלהן יפסיקו לעבוד. פגישות שאין לכם הרשאה למחוק יישארו כפי שהן.",
+      "הפגישות יוסרו מיד מהרשימה, וההקלטות, התמלולים והסיכומים יימחקו לצמיתות תוך 24 שעות. קישורי שיתוף שלהן יפסיקו לעבוד. פגישות שאין לכם הרשאה למחוק יישארו כפי שהן. לפגישה שהבוט הקליט יש עותק גם אצל ספק הבוט, והוא נמחק רק בבקשה נפרדת.",
   },
   bulkExport: {
     title: "ייצוא {count} פגישות",
@@ -1207,7 +1207,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
   deleteDialog: {
     title: "Delete meeting",
     deleting: "Deleting...",
-    body: "The meeting leaves your list right away, and its recording, transcript, summary and tasks are permanently deleted within 24 hours. Its share links and clips stop working.",
+    body: "The meeting leaves your list right away, and its recording, transcript, summary and tasks are permanently deleted within 24 hours. Its share links and clips stop working. A meeting the bot recorded also has a copy with the bot provider, deleted only on a separate request.",
   },
   regenerate: {
     title: "Regenerate the summary",
@@ -1273,7 +1273,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     clear: "Clear selection",
     deleteTitle: "Delete selected meetings ({count})",
     deleteBody:
-      "The meetings leave your list right away, and their recordings, transcripts and summaries are permanently deleted within 24 hours. Their share links stop working. Meetings you don't have permission to delete stay as they are.",
+      "The meetings leave your list right away, and their recordings, transcripts and summaries are permanently deleted within 24 hours. Their share links stop working. Meetings you don't have permission to delete stay as they are. A meeting the bot recorded also has a copy with the bot provider, deleted only on a separate request.",
   },
   bulkExport: {
     title: "Export selected meetings ({count})",

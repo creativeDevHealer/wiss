@@ -27,6 +27,7 @@ import {
 import { openAssistantStream } from "../realtime/sse";
 import { publish, runtime } from "../realtime/hub";
 import { slidingWindow } from "../realtime/limits";
+import { HELP_INTENTS } from "../realtime/prompts";
 
 /**
  * Real-time assistant: configuration, knowledge base and the live channel.
@@ -342,7 +343,9 @@ export const POST_assistantEvent = route(async ({ principal, params, request }) 
     }
     case "help_now": {
       slidingWindow(`help:${principal.userId}`, 12, 60);
-      const outcome = await handleHelpNow(principal, sessionId, { segments: parseSegments(body.segments) });
+      // What to answer (the default) or what to ask — the floating window offers both.
+      const intent = field.enum(body, "intent", HELP_INTENTS, "answer");
+      const outcome = await handleHelpNow(principal, sessionId, { segments: parseSegments(body.segments), intent });
       return outcome.fired ? { fired: true, suggestion: outcome.suggestion } : { fired: false, reason: outcome.reason };
     }
     case "summarise_now": {

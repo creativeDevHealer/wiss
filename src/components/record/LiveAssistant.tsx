@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Close, Shield, Sparkles } from "@/components/icons";
+import { Close, Expand, Shield, Sparkles } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatClock } from "@/lib/format";
@@ -21,6 +21,11 @@ import type { LiveLine, LiveState } from "@/lib/useLiveTranscript";
  * knowledge-base source when it used one (FR-RTA-022), and can be rated
  * (FR-RTA-009). The panel can be muted or closed mid-meeting without touching
  * the recording (FR-RTA-008); suggestions are private (FR-RTA-010).
+ *
+ * The same panel runs as a small floating window over the meeting
+ * (`floating`): rendered by /live/[id] into a Picture-in-Picture window, or as
+ * the whole of the /live/[id]/float popup. There it fills the window and asks
+ * the two questions a user has mid-meeting — what do I answer, what do I ask.
  *
  * Transport (§12.1): server → client over SSE (GET …/assistant/stream),
  * client → server as POSTs (…/assistant/events). Every rate limit is the
@@ -237,6 +242,8 @@ export function LiveAssistant({
   onClose,
   micStream,
   showTranscript = true,
+  floating = false,
+  onPopOut,
 }: {
   sessionId: string;
   lines: LiveTranscriptLine[];
@@ -246,6 +253,10 @@ export function LiveAssistant({
   micStream?: MediaStream | null;
   /** False when the page renders the transcript itself. */
   showTranscript?: boolean;
+  /** Fills a small floating window instead of sitting on the page as a card. */
+  floating?: boolean;
+  /** Offered in the header when the panel can be moved into a floating window. */
+  onPopOut?: () => void;
 }) {
   const t = useT();
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -309,13 +320,15 @@ export function LiveAssistant({
     return () => window.clearInterval(timer);
   }, [active, send, addSuggestion, setInfo, speakingMs]);
 
-  async function helpNow() {
+  /** On demand: something to say back ("answer"), or a question to put ("ask"). */
+  async function helpNow(intent: "answer" | "ask") {
     if (!lines.length) return;
     setAsking(true);
     setNotice(null);
     try {
       const res = await send<{ fired: boolean; suggestion?: Suggestion; reason?: string }>({
         t: "help_now",
+        intent,
         segments: toSegments(lines),
       });
       if (res.fired && res.suggestion) addSuggestion(res.suggestion);
@@ -388,7 +401,14 @@ export function LiveAssistant({
           : t("cap.liveAssistant.connection.connecting");
 
   return (
-    <aside aria-label={t("cap.common.assistantTitle")} className="surface flex max-h-[38rem] flex-col overflow-hidden text-start">
+    <aside
+      aria-label={t("cap.common.assistantTitle")}
+      className={
+        floating
+          ? "flex h-dvh flex-col overflow-hidden bg-[var(--surface)] text-start"
+          : "surface flex max-h-[38rem] flex-col overflow-hidden text-start"
+      }
+    >
       <header className="flex items-center gap-2 border-b border-[var(--line)] px-4 py-3">
         <Sparkles size={15} className="text-[var(--accent-brand)]" />
         <h2 className="text-[0.875rem] font-bold text-[var(--ink)]">{t("cap.common.assistantTitle")}</h2>
@@ -410,10 +430,21 @@ export function LiveAssistant({
         ) : (
           <span className="ms-auto" />
         )}
+        {onPopOut ? (
+          <button
+            type="button"
+            onClick={onPopOut}
+            aria-label={t("cap.liveAssistant.popOutTitle")}
+            title={t("cap.liveAssistant.popOutTitle")}
+            className="grid size-7 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+          >
+            <Expand size={13} />
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onClose}
-          aria-label={t("cap.liveAssistant.closeAria")}
+          aria-label={floating ? t("cap.liveAssistant.backToPage") : t("cap.liveAssistant.closeAria")}
           className="grid size-7 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
         >
           <Close size={13} />
@@ -452,8 +483,11 @@ export function LiveAssistant({
           ) : (
             <>
               <div className="mb-2 flex flex-wrap gap-1.5">
-                <Button size="sm" onClick={() => void helpNow()} disabled={asking || lines.length === 0}>
-                  {asking ? t("cap.liveAssistant.thinking") : t("cap.liveAssistant.helpNow")}
+                <Button size="sm" onClick={() => void helpNow("answer")} disabled={asking || lines.length === 0}>
+                  {asking ? t("cap.liveAssistant.thinking") : t("cap.liveAssistant.whatToAnswer")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void helpNow("ask")} disabled={asking || lines.length === 0}>
+                  {t("cap.liveAssistant.whatToAsk")}
                 </Button>
                 <Button
                   size="sm"

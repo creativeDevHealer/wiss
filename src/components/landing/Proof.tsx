@@ -16,7 +16,10 @@ import { CtaLink, SectionHeading, SectionLead } from "./Shared";
  * accordion around them follow the theme (Shared.tsx).
  */
 
-const QUOTES = ["one", "two", "three", "four", "five", "six"] as const;
+// The four quotes the product's own site publishes. Two more that filled the
+// layout were placeholder text with invented names, and are gone until real
+// customers give quotes and permission to name them.
+const QUOTES = ["one", "two", "three", "four"] as const;
 const QUESTIONS = ["one", "two", "three", "four"] as const;
 
 /** The reference's oversized quote glyph, top and bottom of every card. */
@@ -66,76 +69,73 @@ export function Testimonials() {
           inline
         />
         <SectionLead className="mt-5 max-w-[560px]">{t("landing.testimonials.sub")}</SectionLead>
-
       </div>
 
-      {/* The strip runs the full width, so a fourth card is always half in
+      {/* The strip runs the full width, so a further card is always partly in
           view — that is what says the list keeps going. */}
       <div className="mt-12">
-          <ul
-            ref={strip}
-            onScroll={readEdges}
-            className="flex snap-x snap-mandatory gap-5 overflow-x-auto px-4 pb-3 sm:px-10 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {QUOTES.map((key) => (
-              <li
-                key={key}
-                className="flex w-[86%] shrink-0 snap-start flex-col gap-5 rounded-[20px] bg-[var(--surface)] px-8 py-9 shadow-[0_18px_40px_-30px_rgba(15,23,42,0.6)] sm:w-[calc((100%-1.25rem)/2)] lg:w-[calc((100%-2.5rem)/3.15)]"
-              >
-                <Quote />
-                <div className="flex items-start justify-between gap-4">
-                  <span aria-label={t("landing.testimonials.rating")} className="text-[1.25rem] leading-none text-[#4d6df2]">
-                    <span aria-hidden>★★★★★</span>
+        <ul
+          ref={strip}
+          onScroll={readEdges}
+          className="flex snap-x snap-mandatory gap-5 overflow-x-auto px-4 pb-3 sm:px-10 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {QUOTES.map((key) => (
+            <li
+              key={key}
+              className="flex w-[86%] shrink-0 snap-start flex-col gap-5 rounded-[20px] bg-[var(--surface)] px-8 py-9 shadow-[0_18px_40px_-30px_rgba(15,23,42,0.6)] sm:w-[calc((100%-1.25rem)/2)] lg:w-[calc((100%-2.5rem)/3.15)]"
+            >
+              <Quote />
+              <div className="flex items-start justify-between gap-4">
+                <span aria-label={t("landing.testimonials.rating")} className="text-[1.25rem] leading-none text-[#4d6df2]">
+                  <span aria-hidden>★★★★★</span>
+                </span>
+                <span className="text-end">
+                  <span className="block text-[1rem] text-[var(--landing-ink)]">
+                    <bdi>{t(`landing.testimonials.${key}.name` as TKey)}</bdi>
                   </span>
-                  <span className="text-end">
-                    <span className="block text-[1rem] text-[var(--landing-ink)]">
-                      <bdi>{t(`landing.testimonials.${key}.name` as TKey)}</bdi>
-                    </span>
-                    <span className="block text-[1rem] text-[var(--landing-quiet)]">
-                      {t(`landing.testimonials.${key}.role` as TKey)}
-                    </span>
+                  <span className="block text-[1rem] text-[var(--landing-quiet)]">
+                    {t(`landing.testimonials.${key}.role` as TKey)}
                   </span>
-                </div>
-                <p className="text-[1rem] leading-[1.7] text-[var(--landing-quiet)]">
-                  {t(`landing.testimonials.${key}.quote` as TKey)}
-                </p>
-                <Quote className="self-start" />
-              </li>
-            ))}
-          </ul>
+                </span>
+              </div>
+              <p className="text-[1rem] leading-[1.7] text-[var(--landing-quiet)]">
+                {t(`landing.testimonials.${key}.quote` as TKey)}
+              </p>
+              <Quote className="self-start" />
+            </li>
+          ))}
+        </ul>
 
-          <div className="mt-8 flex items-center justify-center gap-6">
-            {/* Back points the way reading came from, forward the way it goes. */}
-            <button
-              type="button"
-              onClick={() => move(-1)}
-              disabled={edge.atStart}
-              aria-label={t("landing.testimonials.prev")}
-              className="rounded-full p-2 text-[var(--ink)] transition hover:bg-[var(--sunken)] disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-            >
-              <ArrowLeft size={20} className="rtl:rotate-180" />
-            </button>
-            <button
-              type="button"
-              onClick={() => move(1)}
-              disabled={edge.atEnd}
-              aria-label={t("landing.testimonials.next")}
-              className="rounded-full p-2 text-[var(--ink)] transition hover:bg-[var(--sunken)] disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-            >
-              <ArrowLeft size={20} className="ltr:rotate-180" />
-            </button>
-          </div>
+        <div className="mt-8 flex items-center justify-center gap-6">
+          {/* Back points the way reading came from, forward the way it goes. */}
+          <button
+            type="button"
+            onClick={() => move(-1)}
+            disabled={edge.atStart}
+            aria-label={t("landing.testimonials.prev")}
+            className="rounded-full p-2 text-[var(--ink)] transition hover:bg-[var(--sunken)] disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+          >
+            <ArrowLeft size={20} className="rtl:rotate-180" />
+          </button>
+          <button
+            type="button"
+            onClick={() => move(1)}
+            disabled={edge.atEnd}
+            aria-label={t("landing.testimonials.next")}
+            className="rounded-full p-2 text-[var(--ink)] transition hover:bg-[var(--sunken)] disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+          >
+            <ArrowLeft size={20} className="ltr:rotate-180" />
+          </button>
+        </div>
       </div>
     </section>
   );
 }
 
 /**
- * The plans, on the reference's cloud panel.
- *
- * The cards themselves are the application's own PlanCards, driven by the live
- * plan rows — so the price, the hours and the seats on this page are the same
- * numbers enforcement reads (C6). Nothing here writes a price of its own.
+ * The plans, on the reference's cloud panel. The cards are LandingPlans
+ * (Plans.tsx), drawn from the live plan rows — so the prices, hours and seats
+ * on this page are the numbers enforcement reads (C6).
  */
 export function Pricing() {
   const t = useT();

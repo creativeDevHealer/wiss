@@ -26,7 +26,8 @@ export const TRIGGERS = [
 export type Trigger = (typeof TRIGGERS)[number];
 
 export const TRIGGER_CLASSIFY_VERSION = "assistant/trigger_classify.v3";
-export const LIVE_SUGGEST_VERSION = "assistant/suggest.v7";
+// v8: help-now takes an intent — what to answer, or what to ask.
+export const LIVE_SUGGEST_VERSION = "assistant/suggest.v8";
 
 export const TRIGGER_SCHEMA = {
   name: "assistant_trigger",
@@ -49,6 +50,21 @@ export const TRIGGER_DESCRIPTION: Record<Trigger | "manual", string> = {
   competitor_named: "A competitor or an alternative product was named.",
   pricing_raised: "Price, cost or budget came up.",
   manual: "The user asked for help right now.",
+};
+
+/**
+ * What the user wanted when they asked for help now: something to say back,
+ * or a question to put. The suggestion row's trigger is "manual" either way;
+ * only what the generation prompt is told differs.
+ */
+export const HELP_INTENTS = ["answer", "ask"] as const;
+export type HelpIntent = (typeof HELP_INTENTS)[number];
+
+export const HELP_INTENT_DESCRIPTION: Record<HelpIntent, string> = {
+  answer: TRIGGER_DESCRIPTION.manual,
+  ask:
+    "The user asked what to ask right now. Give one good question they can put to the other side next, " +
+    "the kind that moves the conversation toward their objective — written as the question itself.",
 };
 
 const MEETING_TYPE_DESCRIPTION: Record<string, string> = {

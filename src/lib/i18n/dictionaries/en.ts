@@ -868,23 +868,21 @@ export const en: Mirror<typeof he> = {
         quote:
           "In interviews I have to listen to the candidate, not fight with a keyboard. {brand} transcribes Hebrew beautifully, summarises what matters, and sends me tidy follow-up points right after the call.",
       },
-      five: {
-        name: "Noa Friedman",
-        role: "Marketing manager",
-        quote:
-          "I sit in seven meetings a day and not one of them ends without a summary now. {brand} sends me the tasks already sorted, and I pass them to the team without writing a word.",
-      },
-      six: {
-        name: "Omer Shapira",
-        role: "Co-founder",
-        quote:
-          "Investor calls are where every word counts. With {brand} I know exactly what I promised and to whom, and I can go back to any call to check before I answer.",
-      },
     },
     pricing: {
       title: "Choose your plan",
       sub: "Start on us — no commitment and no card. Once you see how your meetings change, the professional plan is waiting.",
       cta: "Start free",
+      perMonthYearly: "a month, billed yearly",
+      yearTotal: "{total} a year",
+      annualOnly: "Yearly billing only",
+      free: { name: "Free", noCard: "No credit card needed" },
+      enterprise: {
+        name: "Enterprise",
+        cta: "Talk to us",
+        everythingIn: "Everything in {plan}",
+        tailored: "A plan shaped around your organisation",
+      },
     },
     faq: {
       titleA: "Answers",

@@ -29,10 +29,13 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const { signedIn } = useStore();
   const mode = chromeFor(pathname, signedIn);
   // The home screen matches the existing app, which has no footer there, and
-  // the signed-out landing carries its own (components/landing/Footer); every
+  // the signed-out landing carries its own (components/landing/Footer), and the
+  // floating assistant popup is a tool window of /live/[id], not a page; every
   // other page keeps the legal links.
   const footer =
-    mode === "print" || pathname === "/dashboard" || pathname === "/" ? null : <LegalFooter />;
+    mode === "print" || pathname === "/dashboard" || pathname === "/" || /^\/live\/[^/]+\/float\/?$/.test(pathname)
+      ? null
+      : <LegalFooter />;
 
   return (
     <AppChromeContext.Provider value={mode}>
