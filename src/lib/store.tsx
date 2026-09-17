@@ -222,6 +222,7 @@ function mapMe(payload: MePayload, prior: AppState): Partial<AppState> {
     theme: payload.user.theme ?? "system",
     user: {
       ...prior.user,
+      id: payload.user.id,
       displayName: payload.user.display_name,
       email: payload.user.email,
       avatarUrl: payload.user.avatar_path,

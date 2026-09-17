@@ -111,6 +111,42 @@ export interface MediaProbe {
   audioCodec: string | null;
   sampleRate: number | null;
   channels: number | null;
+  /** Measured while encoding the ASR copy (processForIngest only). dBFS. */
+  meanVolumeDb?: number | null;
+  peakVolumeDb?: number | null;
+  /** How much the ASR copy was lifted, 0 when it was loud enough. */
+  gainAppliedDb?: number;
+}
+
+/**
+ * Quiet recordings, and what is done about them.
+ *
+ * A bot in a meeting where everyone is far from their microphone produces
+ * audio at around -45 dBFS. A recogniser given that does not return less: it
+ * returns invented words at near-zero confidence ("Aiden'ssey Student Custody"
+ * for "can you hear me"). Lifting the peaks to just under full scale is the
+ * cheapest thing that helps, and peak gain — unlike loudnorm — cannot pump the
+ * noise floor up and down between phrases.
+ */
+const QUIET_PEAK_DB = -12;
+const TARGET_PEAK_DB = -3;
+const MAX_GAIN_DB = 25;
+
+/**
+ * ffmpeg's volumedetect writes its summary to stderr, at -loglevel info:
+ * "[Parsed_volumedetect_0 @ …] mean_volume: -47.3 dB".
+ */
+function parseVolume(stderr: string): { meanDb: number | null; peakDb: number | null } {
+  const value = (label: string): number | null => {
+    for (const line of stderr.split("\n")) {
+      const at = line.indexOf(`${label}:`);
+      if (at === -1) continue;
+      const n = Number.parseFloat(line.slice(at + label.length + 1));
+      if (Number.isFinite(n)) return n;
+    }
+    return null;
+  };
+  return { meanDb: value("mean_volume"), peakDb: value("max_volume") };
 }
 
 async function probePath(file: string): Promise<MediaProbe> {
@@ -325,8 +361,21 @@ export async function processForIngest(
       throw new MediaError("media_empty", info.hasAudio ? "zero-duration audio" : "no audio track");
     }
 
+    // The ASR copy, and how loud it is: volumedetect rides the same pass.
     const canonicalOut = path.join(dir, "canonical.flac");
-    await run(FFMPEG, [...QUIET, "-i", input, "-vn", "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", "-c:a", "flac", canonicalOut]);
+    const encodeCanonical = (filters: string) =>
+      run(FFMPEG, [
+        "-hide_banner", "-nostdin", "-y", "-loglevel", "info",
+        "-i", input, "-vn", "-ac", "1", "-ar", "16000", "-sample_fmt", "s16",
+        "-af", filters, "-c:a", "flac", canonicalOut,
+      ]);
+    const { stderr } = await encodeCanonical("volumedetect");
+    const { meanDb, peakDb } = parseVolume(stderr);
+    let gainAppliedDb = 0;
+    if (peakDb !== null && peakDb < QUIET_PEAK_DB) {
+      gainAppliedDb = Math.min(TARGET_PEAK_DB - peakDb, MAX_GAIN_DB);
+      await encodeCanonical(`volume=${gainAppliedDb.toFixed(1)}dB`);
+    }
 
     const video = options.allowVideo && info.hasVideo;
     const playbackOut = path.join(dir, video ? "playback.mp4" : "playback.m4a");
@@ -342,7 +391,7 @@ export async function processForIngest(
     }
 
     return {
-      probe: { ...info, hasVideo: info.hasVideo },
+      probe: { ...info, hasVideo: info.hasVideo, meanVolumeDb: meanDb, peakVolumeDb: peakDb, gainAppliedDb },
       canonical: { body: await readFile(canonicalOut), mime: "audio/flac", ext: "flac" },
       playback: video
         ? { body: await readFile(playbackOut), mime: "video/mp4", ext: "mp4" }

@@ -137,6 +137,37 @@ export async function calendarAttendees(
  * rows. The caller's transaction carries the tenant (workspace_id on every
  * statement below).
  */
+/**
+ * Workspace members by the name they go by.
+ *
+ * A meeting platform names the people in the call but rarely gives their email
+ * — Google Meet gives none at all — so email matching alone leaves the account
+ * owner's own speech attributed to a stranger. The name a member chose is then
+ * the only evidence there is, and it is good evidence: it is the name they set
+ * on their account and the one they join meetings under. Two members sharing a
+ * name is no evidence at all, so such a name links to neither.
+ */
+async function membersByName(db: Db, workspaceId: string): Promise<Map<string, string>> {
+  const res = await db.query<{ id: string; display_name: string | null }>(
+    `select u.id, u.display_name
+       from app.users u
+       join app.memberships m on m.user_id = u.id
+      where m.workspace_id = $1 and m.accepted_at is not null and m.revoked_at is null
+        and u.deleted_at is null`,
+    [workspaceId],
+  );
+  const byName = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const row of res.rows) {
+    const key = row.display_name ? nameKey(row.display_name) : "";
+    if (!key) continue;
+    if (byName.has(key)) shared.add(key);
+    byName.set(key, row.id);
+  }
+  for (const key of shared) byName.delete(key);
+  return byName;
+}
+
 export async function writeParticipants(
   db: Db,
   session: { id: string; workspace_id: string },
@@ -160,6 +191,10 @@ export async function writeParticipants(
   const byName = new Map<string, RosterEntry>();
   for (const r of roster) if (r.name) byName.set(nameKey(r.name), r);
   const claimed = new Set<RosterEntry>();
+  const memberNames = await membersByName(db, session.workspace_id);
+  /** The member this person is, by email where there is one, otherwise by name. */
+  const memberFor = (email: string | null | undefined, name: string | null | undefined) =>
+    (email ? members.get(email) : null) ?? (name ? (memberNames.get(nameKey(name)) ?? null) : null) ?? null;
 
   const ids = new Map<string, string>();
   for (const label of speakers) {
@@ -182,7 +217,9 @@ export async function writeParticipants(
         label,
         person?.email ?? null,
         person?.organizer ?? false,
-        person?.email ? (members.get(person.email) ?? null) : null,
+        // The speaker's own label is a name where the provider attributed the
+        // speech ("Aiden Lee"), so it identifies a member even with no email.
+        memberFor(person?.email, anonymous ? null : (person?.name ?? label)),
       ],
     );
     ids.set(label, row.id);
@@ -192,7 +229,7 @@ export async function writeParticipants(
   // the recipient rules may need (§13.1).
   for (const person of roster) {
     if (claimed.has(person)) continue;
-    const userId = person.email ? (members.get(person.email) ?? null) : null;
+    const userId = memberFor(person.email, person.name);
     const display = person.name ?? person.email!.split("@")[0];
     const existing = await db.maybe<{ id: string }>(
       `select id from app.participants

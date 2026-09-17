@@ -215,6 +215,8 @@ export function SummaryPanel({
     </Button>
   ) : null;
 
+  const tooShort = run?.error_code === "too_short";
+
   const banners = (
     <>
       {running ? (
@@ -235,7 +237,9 @@ export function SummaryPanel({
         </Notice>
       ) : null}
       {runFailed && !running ? (
-        <Notice tone="danger" action={retryButton}>
+        // Too short to summarise is a fact about the meeting, not a failure to
+        // retry: running it again reaches the same answer.
+        <Notice tone={tooShort ? "warn" : "danger"} action={tooShort ? null : retryButton}>
           {runErrorLabel(run!.error_code, t.locale) ?? t("mtg.summary.failed")}
           {s ? t("mtg.summary.previousUnchanged") : ""}
         </Notice>

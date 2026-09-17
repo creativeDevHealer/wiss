@@ -142,6 +142,8 @@ export interface AssistantProfile {
 }
 
 export interface AppUser {
+  /** The account's own id, for "is this me?" — a participant carries the same. */
+  id: string;
   displayName: string;
   email: string;
   avatarUrl: string | null;

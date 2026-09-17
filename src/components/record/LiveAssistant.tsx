@@ -409,27 +409,46 @@ export function LiveAssistant({
           : "surface flex max-h-[38rem] flex-col overflow-hidden text-start"
       }
     >
-      <header className="flex items-center gap-2 border-b border-[var(--line)] px-4 py-3">
-        <Sparkles size={15} className="text-[var(--accent-brand)]" />
-        <h2 className="text-[0.875rem] font-bold text-[var(--ink)]">{t("cap.common.assistantTitle")}</h2>
-        {connectionLabel ? (
-          <span role="status" className="text-[0.6875rem] text-[var(--muted)]">
-            {connectionLabel}
-          </span>
-        ) : null}
+      {/* Small window, so the header carries the name, whether the stream is
+          live, and the three things you can do to the panel — nothing else. */}
+      <header className="flex items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
+        <span
+          aria-hidden
+          className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--tint-brand)] text-[var(--accent-brand)]"
+        >
+          <Sparkles size={14} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[0.8125rem] font-bold leading-4 text-[var(--ink)]">
+            {t("cap.common.assistantTitle")}
+          </h2>
+          {connectionLabel ? (
+            <p role="status" className="mt-0.5 flex items-center gap-1 text-[0.6875rem] leading-4 text-[var(--muted)]">
+              <span
+                aria-hidden
+                className={`size-1.5 rounded-full ${
+                  phase === "open" ? "bg-[var(--color-ok)]" : "animate-pulse bg-[var(--color-warn)]"
+                }`}
+              />
+              {connectionLabel}
+            </p>
+          ) : null}
+        </div>
         {active ? (
           <button
             type="button"
             onClick={() => void toggleMute()}
             aria-pressed={muted}
-            className="ms-auto rounded-full border border-[var(--line-strong)] px-2.5 py-0.5 text-[0.6875rem] text-[var(--ink-2)] hover:border-[var(--color-brand-300)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+            className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[0.6875rem] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+              muted
+                ? "border-[var(--color-warn)] bg-[var(--color-warn-soft)] text-[var(--ink)]"
+                : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
+            }`}
             title={t("cap.liveAssistant.muteTitle")}
           >
             {muted ? t("cap.liveAssistant.unmute") : t("cap.liveAssistant.mute")}
           </button>
-        ) : (
-          <span className="ms-auto" />
-        )}
+        ) : null}
         {onPopOut ? (
           <button
             type="button"
@@ -451,9 +470,10 @@ export function LiveAssistant({
         </button>
       </header>
 
-      {/* FR-RTA-010: said where the suggestions are, not only in settings. */}
-      <p className="flex items-start gap-1.5 border-b border-[var(--line)] bg-[var(--sunken)] px-4 py-2 text-[0.6875rem] leading-4 text-[var(--ink-2)]">
-        <Shield size={12} className="mt-0.5 shrink-0" />
+      {/* FR-RTA-010: said where the suggestions are, not only in settings. It
+          is reassurance, not news: quiet, and never the loudest thing here. */}
+      <p className="flex items-start gap-1.5 border-b border-[var(--line)] bg-[var(--sunken)] px-3 py-1.5 text-[0.625rem] leading-4 text-[var(--muted)]">
+        <Shield size={11} className="mt-0.5 shrink-0" />
         {t("cap.liveAssistant.privacy")}
       </p>
 
@@ -482,16 +502,23 @@ export function LiveAssistant({
             </div>
           ) : (
             <>
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                <Button size="sm" onClick={() => void helpNow("answer")} disabled={asking || lines.length === 0}>
-                  {asking ? t("cap.liveAssistant.thinking") : t("cap.liveAssistant.whatToAnswer")}
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => void helpNow("ask")} disabled={asking || lines.length === 0}>
-                  {t("cap.liveAssistant.whatToAsk")}
-                </Button>
+              {/* The two questions someone actually has mid-meeting, equal and
+                  side by side; the recap is the quieter third. The row stays put
+                  while the suggestions below it scroll. */}
+              <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-3 bg-[var(--surface)] px-3 pb-2.5 pt-3">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button size="sm" onClick={() => void helpNow("answer")} disabled={asking || lines.length === 0}>
+                    {asking ? t("cap.liveAssistant.thinking") : t("cap.liveAssistant.whatToAnswer")}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => void helpNow("ask")} disabled={asking || lines.length === 0}>
+                    {t("cap.liveAssistant.whatToAsk")}
+                  </Button>
+                </div>
                 <Button
+                  block
                   size="sm"
-                  variant="secondary"
+                  variant="soft"
+                  className="mt-1.5"
                   onClick={() => void summariseSoFar()}
                   disabled={recapBusy || lines.length === 0 || !info.entitled.live_interim}
                   title={info.entitled.live_interim ? undefined : t("cap.liveAssistant.recapNotInPlan")}
@@ -500,14 +527,9 @@ export function LiveAssistant({
                 </Button>
               </div>
 
-              <p className="mb-2 text-[0.6875rem] leading-4 text-[var(--muted)]">
-                {info.cadence === 0
-                  ? t("cap.liveAssistant.cadenceManual")
-                  : t("cap.liveAssistant.cadence", { n: info.cadence })}
-                {!info.entitled.live_interim ? t("cap.liveAssistant.recapNotIncluded") : ""}
-              </p>
+              {/* Something the user can act on, so it stays near the buttons. */}
               {info.profile.drafts_excluded ? (
-                <p className="mb-2 text-[0.6875rem] leading-4 text-[var(--color-warn)]">
+                <p className="mb-2 rounded-lg bg-[var(--color-warn-soft)] px-2.5 py-1.5 text-[0.6875rem] leading-4 text-[var(--ink-2)]">
                   {t("cap.liveAssistant.draftExcluded")}{" "}
                   <Link href="/assistant" className="underline">
                     {t("cap.liveAssistant.toConfirm")}
@@ -543,67 +565,100 @@ export function LiveAssistant({
                 ) : null}
 
                 {suggestions.length === 0 ? (
-                  <p className="text-[0.75rem] leading-5 text-[var(--muted)]">
-                    {muted ? t("cap.liveAssistant.emptyMuted") : t("cap.liveAssistant.empty")}
-                  </p>
+                  <div className="flex min-h-[9rem] flex-col items-center justify-center gap-2 px-3 text-center">
+                    <span aria-hidden className="grid size-9 place-items-center rounded-full bg-[var(--sunken)] text-[var(--faint)]">
+                      <Sparkles size={16} />
+                    </span>
+                    <p className="text-[0.75rem] leading-5 text-[var(--muted)]">
+                      {muted ? t("cap.liveAssistant.emptyMuted") : t("cap.liveAssistant.empty")}
+                    </p>
+                  </div>
                 ) : (
                   <ul className="space-y-2">
-                    {suggestions.map((s) => (
+                    {/* The newest suggestion is the one being read, and the only
+                        one tinted; the rest stay legible without competing. */}
+                    {suggestions.map((s, i) => (
                       <li
                         key={s.id}
-                        className="animate-fade-up rounded-xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] p-3"
+                        className={`animate-fade-up rounded-xl border p-3 ${
+                          i === 0
+                            ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)] shadow-[var(--shadow-lift)]"
+                            : "border-[var(--line)] bg-[var(--surface)]"
+                        }`}
                       >
-                        <div className="mb-1 flex items-center gap-2 text-[0.6875rem]">
-                          <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--accent-brand-strong)]">
-                            {t(`cap.liveAssistant.triggers.${TRIGGERS.has(s.trigger) ? s.trigger : "manual"}` as TKey)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setOpen(open === s.id ? null : s.id)}
-                            aria-expanded={open === s.id}
-                            className="ms-auto text-[var(--muted)] hover:text-[var(--ink)]"
-                          >
-                            {t("cap.liveAssistant.whyNow")}
-                          </button>
-                        </div>
-                        <p className="text-[0.875rem] font-medium leading-6 text-[var(--ink)]" dir="auto">
+                        <p className="text-[0.9375rem] font-medium leading-6 text-[var(--ink)]" dir="auto">
                           {s.text}
                         </p>
                         {s.source_document ? (
-                          <p className="mt-1 text-[0.6875rem] text-[var(--muted)]">
+                          <p className="mt-1.5 text-[0.6875rem] text-[var(--muted)]">
                             {t.rich("cap.common.source", { name: <bdi>{s.source_document}</bdi> })}
                           </p>
                         ) : null}
                         {open === s.id && s.rationale ? (
                           <p
-                            className="mt-1.5 border-t border-[var(--color-brand-200)] pt-1.5 text-[0.75rem] leading-5 text-[var(--ink-2)]"
+                            className="mt-2 rounded-lg bg-[var(--surface)]/70 p-2 text-[0.75rem] leading-5 text-[var(--ink-2)]"
                             dir="auto"
                           >
                             {s.rationale}
                           </p>
                         ) : null}
-                        <div className="mt-1.5 flex gap-1 text-[0.6875rem]">
-                          <button
-                            type="button"
-                            onClick={() => rate(s.id, 1)}
-                            aria-pressed={s.feedback === 1}
-                            className={`rounded-md px-1.5 py-0.5 ${s.feedback === 1 ? "bg-[var(--surface)] font-bold text-[var(--ink)]" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}
-                          >
-                            {t("cap.liveAssistant.helpful")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => rate(s.id, -1)}
-                            aria-pressed={s.feedback === -1}
-                            className={`rounded-md px-1.5 py-0.5 ${s.feedback === -1 ? "bg-[var(--surface)] font-bold text-[var(--ink)]" : "text-[var(--muted)] hover:text-[var(--ink)]"}`}
-                          >
-                            {t("cap.liveAssistant.notHelpful")}
-                          </button>
+
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[0.6875rem]">
+                          {/* Bordered, because on an untinted card a surface
+                              pill on a surface background is not a pill. */}
+                          <span className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--accent-brand-strong)]">
+                            {t(`cap.liveAssistant.triggers.${TRIGGERS.has(s.trigger) ? s.trigger : "manual"}` as TKey)}
+                          </span>
+                          {s.rationale ? (
+                            <button
+                              type="button"
+                              onClick={() => setOpen(open === s.id ? null : s.id)}
+                              aria-expanded={open === s.id}
+                              className="rounded-md px-1.5 py-0.5 text-[var(--muted)] hover:text-[var(--ink)]"
+                            >
+                              {t("cap.liveAssistant.whyNow")}
+                            </button>
+                          ) : null}
+                          <span className="ms-auto flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => rate(s.id, 1)}
+                              aria-pressed={s.feedback === 1}
+                              className={`rounded-md border px-1.5 py-0.5 ${
+                                s.feedback === 1
+                                  ? "border-[var(--color-ok)] bg-[var(--color-ok-soft)] font-bold text-[var(--ink)]"
+                                  : "border-transparent text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
+                              }`}
+                            >
+                              {t("cap.liveAssistant.helpful")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => rate(s.id, -1)}
+                              aria-pressed={s.feedback === -1}
+                              className={`rounded-md border px-1.5 py-0.5 ${
+                                s.feedback === -1
+                                  ? "border-[var(--line-strong)] bg-[var(--sunken)] font-bold text-[var(--ink)]"
+                                  : "border-transparent text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
+                              }`}
+                            >
+                              {t("cap.liveAssistant.notHelpful")}
+                            </button>
+                          </span>
                         </div>
                       </li>
                     ))}
                   </ul>
                 )}
+
+                {/* How often it may speak up, at the foot: true all meeting, and
+                    not what anyone is looking for while one is running. */}
+                <p className="mt-3 border-t border-[var(--line)] pt-2 text-[0.625rem] leading-4 text-[var(--muted)]">
+                  {info.cadence === 0
+                    ? t("cap.liveAssistant.cadenceManual")
+                    : t("cap.liveAssistant.cadence", { n: info.cadence })}
+                  {!info.entitled.live_interim ? t("cap.liveAssistant.recapNotIncluded") : ""}
+                </p>
               </div>
             </>
           )}

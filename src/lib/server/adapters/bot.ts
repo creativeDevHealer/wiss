@@ -522,6 +522,11 @@ function vexaAdapter(): BotAdapter {
         transcribe_enabled: true,
         recording_enabled: true,
       };
+      // Vexa leaves on its own after 10 minutes without remote audio. That is
+      // the backstop under our own idle rule (BOT_IDLE_LEAVE_SECONDS, applied
+      // by capture_scan), so it is set just above it: a bot whose meeting ended
+      // while the scan was not running still does not sit in an empty call.
+      body.automatic_leave = { max_time_left_alone: (env.botIdleLeaveSeconds + 120) * 1000 };
       if (target.passcode) body.passcode = target.passcode;
       // Teams: sending the full URL settles host and passcode together.
       if (target.platform === "teams") body.meeting_url = target.meetingUrl;

@@ -64,6 +64,10 @@ test("dispatch posts the Meet id to /bots with the API key and returns an opaque
       task: "transcribe",
       transcribe_enabled: true,
       recording_enabled: true,
+      // The provider's own leave-when-alone window, set just above our idle
+      // rule (BOT_IDLE_LEAVE_SECONDS, 300 s here) so it is the backstop and not
+      // the first to act. Vexa's own default is 10 minutes.
+      automatic_leave: { max_time_left_alone: 420_000 },
       language: "he",
     });
   });

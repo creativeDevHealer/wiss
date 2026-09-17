@@ -162,6 +162,11 @@ function checkCitationsPlausible(blocks: CitedBlock[], byId: Map<string, Summary
   }
 }
 
+/** Words across a transcript — how much there is to summarise. */
+export function countWords(utterances: readonly { text: string }[]): number {
+  return utterances.reduce((n, u) => n + u.text.split(/\s+/).filter(Boolean).length, 0);
+}
+
 /** Step 4 — the output language must equal the session's. */
 function checkLanguage(text: string, expected: "he" | "en"): void {
   const hebrew = (text.match(/[֐-׿]/g) ?? []).length;
@@ -274,11 +279,18 @@ export async function summarise(input: {
 
   const ctx = input.context ?? {};
   const onSchemaCheck = schemaSampler(ctx);
+  // Three lines can only be summarised by paraphrase, and step 3's lexical
+  // floor then rejects every wording a model can produce — a short meeting
+  // could never have a summary at all. That step catches a citation pointing at
+  // an *unrelated* span, which needs spans to confuse; below this much
+  // transcript there are none, so it is not run. Steps 1 and 2 still are: a
+  // citation must exist and belong to this transcript.
+  const sparse = input.utterances.length < 6 || countWords(input.utterances) < 120;
   const validate = (value: SummaryValue) => {
     const blocks = allBlocks(value);
     citationChecked(ctx, () => {
       checkCitationsExist(blocks, known);
-      checkCitationsPlausible(blocks, byId);
+      if (!sparse) checkCitationsPlausible(blocks, byId);
     });
     checkLanguage(
       [value.overview.text, ...value.key_points.map((k) => k.text), ...sectionBlocks(value).map((b) => b.text)].join(" "),

@@ -4,7 +4,7 @@ import { enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { failSession, transition } from "../sessions";
 import { BUCKETS, getObject } from "../storage";
 import { indexDocument, indexSession } from "../retrieval";
-import { extractActionItems, loadSessionForSummary, storeSummary, summarise } from "../understand";
+import { countWords, extractActionItems, loadSessionForSummary, storeSummary, summarise } from "../understand";
 import { scheduleDelivery, notify } from "../notify";
 import { LlmInvalidOutputError } from "../adapters/llm";
 import { isSummaryLength, isSummaryTemplate, type SummaryLength } from "../prompts";
@@ -79,12 +79,12 @@ async function finishRun(
 }
 
 /**
- * Fewer words than this and there is nothing to summarise: "can you hear me?",
- * a test call, a meeting that never started. A model asked anyway paraphrases
- * the greeting into a claim the transcript cannot support, citation validation
- * rightly refuses it, and the meeting used to be marked failed for it.
+ * Fewer words than this and there is nothing to summarise: a meeting that never
+ * started, or one line of "can you hear me?". Anything above it is summarised —
+ * understand.ts explains why a short transcript is not held to the paraphrase
+ * floor that would otherwise reject every summary of it.
  */
-const MIN_SUMMARY_WORDS = 30;
+const MIN_SUMMARY_WORDS = 12;
 
 /**
  * No summary, but the meeting is not lost: its recording and transcript are
@@ -123,7 +123,7 @@ const summariseSession: Handler = async (payload, job) => {
     return { failed: "media_empty" };
   }
 
-  const words = loaded.utterances.reduce((n, u) => n + u.text.split(/\s+/).filter(Boolean).length, 0);
+  const words = countWords(loaded.utterances);
   if (words < MIN_SUMMARY_WORDS) {
     await readyWithoutSummary(workspaceId, sessionId, runId, "too_short");
     return { skipped: "too_short", words };

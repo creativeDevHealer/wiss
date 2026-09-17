@@ -25,9 +25,9 @@ export const TRIGGERS = [
 
 export type Trigger = (typeof TRIGGERS)[number];
 
-export const TRIGGER_CLASSIFY_VERSION = "assistant/trigger_classify.v3";
-// v8: help-now takes an intent — what to answer, or what to ask.
-export const LIVE_SUGGEST_VERSION = "assistant/suggest.v8";
+export const TRIGGER_CLASSIFY_VERSION = "assistant/trigger_classify.v4";
+// v9: the transcript marks the user's own lines "(you)", and both prompts say so.
+export const LIVE_SUGGEST_VERSION = "assistant/suggest.v9";
 
 export const TRIGGER_SCHEMA = {
   name: "assistant_trigger",
@@ -111,6 +111,8 @@ Answer "none" unless one of them clearly applies to the last few lines. Most
 windows are "none". A missed moment is invisible; a false one interrupts
 someone mid-sentence, so when unsure, answer "none".
 
+Lines marked "(you)" are {{user_name}} speaking; every other line is someone else.
+
 Conversation (last {{window_seconds}} seconds, oldest first):
 {{window}}
 `.trim();
@@ -154,6 +156,9 @@ Rules:
 - Write in the language the conversation is in.
 - If nothing genuinely useful can be said, set should_suggest to false.
 {{force_rule}}
+
+Lines marked "(you)" are {{user_name}} speaking. Never suggest a reply to their
+own words: answer what the others said, or what they were asked.
 
 Recent conversation (last {{window_seconds}} seconds):
 {{window}}

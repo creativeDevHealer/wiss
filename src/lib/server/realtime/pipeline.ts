@@ -1,6 +1,7 @@
 import "server-only";
 import { withUser } from "../db";
 import { problem } from "../problem";
+import { nameKey } from "../participants";
 import { readPlan } from "../quota";
 import { llm } from "../adapters/llm";
 import { embeddings, toVector } from "../adapters/embeddings";
@@ -333,14 +334,27 @@ export interface Window {
   endMs: number;
 }
 
-/** The last `windowMs` of conversation, as "[m:ss] Speaker: text" lines. */
-export function windowText(segments: Segment[], windowMs = WINDOW_MS, maxChars = 6000): Window {
+/**
+ * The last `windowMs` of conversation, as "[m:ss] Speaker: text" lines.
+ *
+ * The transcript names the user like everyone else, and nothing in it says
+ * which of those names is the person being advised — so the assistant could
+ * answer a question the user had just asked, or suggest a reply to their own
+ * words. `you` is that person's name: their lines are marked "(you)", and the
+ * prompts say what the mark means.
+ */
+export function windowText(segments: Segment[], windowMs = WINDOW_MS, maxChars = 6000, you?: string | null): Window {
   const clean = segments.filter((s) => s.text.trim()).sort((a, b) => a.start_ms - b.start_ms);
   if (!clean.length) return { text: "", startMs: 0, endMs: 0 };
   const endMs = Math.max(...clean.map((s) => Math.max(s.end_ms, s.start_ms)));
   const within = clean.filter((s) => Math.max(s.end_ms, s.start_ms) >= endMs - windowMs);
+  const youKey = you ? nameKey(you) : "";
   const text = within
-    .map((s) => `[${formatClock(s.start_ms)}] ${s.speaker ? `${s.speaker}: ` : ""}${s.text.trim()}`)
+    .map((s) => {
+      const speaker = s.speaker?.trim();
+      const label = speaker && youKey && nameKey(speaker) === youKey ? `${speaker} (you)` : speaker;
+      return `[${formatClock(s.start_ms)}] ${label ? `${label}: ` : ""}${s.text.trim()}`;
+    })
     .join("\n")
     .slice(-maxChars);
   return { text, startMs: within[0].start_ms, endMs };
@@ -680,7 +694,7 @@ export async function handleWindow(
   if (rt.generating) return { fired: false, reason: "busy" };
   if (Date.now() - rt.lastClassifiedAt < CLASSIFY_MIN_INTERVAL_MS) return { fired: false, reason: "throttled" };
 
-  const window = windowText(input.segments);
+  const window = windowText(input.segments, undefined, undefined, ctx.userName);
   if (!window.text) return { fired: false, reason: "empty" };
 
   // The rate limit is checked before the classifier, not after it: the same
@@ -726,7 +740,7 @@ export async function handleHelpNow(
 ): Promise<WindowOutcome> {
   const ctx = await loadContext(principal, sessionId);
   assertUsable(ctx, { requireEnabled: true });
-  const window = windowText(input.segments);
+  const window = windowText(input.segments, undefined, undefined, ctx.userName);
   if (!window.text) return { fired: false, reason: "empty" };
   const cadence = await cadenceState(principal, sessionId);
   const produced = await produce(principal, ctx, {
@@ -755,7 +769,7 @@ export async function handleInterim(
   if (!isLive(ctx.session.status)) {
     throw problem.conflict("The meeting is no longer live.", { code: "session_not_live", status: ctx.session.status });
   }
-  const all = windowText(input.segments, Number.POSITIVE_INFINITY, 8000);
+  const all = windowText(input.segments, Number.POSITIVE_INFINITY, 8000, ctx.userName);
   if (!all.text) return { points: [], as_of_ms: 0 };
   const { text } = recapPrompt({
     user_name: ctx.userName,

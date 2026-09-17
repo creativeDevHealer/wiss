@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { canStore } from "@/lib/consent";
 import { formatClock } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
+import { useStore } from "@/lib/store";
 import { speakerLookup, type WsParticipant, type WsUtterance } from "./detail";
 import { PanelEmpty } from "./PanelEmpty";
 import { LOW_CONFIDENCE, findMatches, queryKey, removeFillers } from "./transcriptText";
@@ -118,6 +119,9 @@ export function TranscriptPane({
   }, []);
 
   const speakerOf = useMemo(() => speakerLookup(participants), [participants]);
+  // Whose voice is the reader's own: the speaker the meeting matched to their
+  // account, by email or by the name they go by (server/participants.ts).
+  const { user } = useStore();
 
   // What each line shows: fillers hidden or not. Search runs over what is shown.
   const shown = useMemo(
@@ -356,6 +360,9 @@ export function TranscriptPane({
                       style={{ color: p?.color ?? "var(--muted)" }}
                     >
                       <bdi>{p?.displayName ?? u.speakerLabel ?? t("mtg.common.speaker")}</bdi>
+                      {p?.userId && p.userId === user.id ? (
+                        <span className="ms-1 font-normal text-[var(--muted)]">{t("mtg.transcript.you")}</span>
+                      ) : null}
                     </button>
                     <button
                       type="button"

@@ -76,6 +76,7 @@ export const defaultState: AppState = {
   user: {
     // Empty, never a sample person. This is what renders before /me resolves and
     // whenever it fails, so any name here is shown to a real user as their own.
+    id: "",
     displayName: "",
     email: "",
     avatarUrl: null,
