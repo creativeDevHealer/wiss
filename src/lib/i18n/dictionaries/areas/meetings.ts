@@ -557,6 +557,22 @@ export const meetingsHe = {
     errPlanArchive: "חיפוש שאלות על פני כל הפגישות אינו כלול בתוכנית הנוכחית.",
     errPlanDashboard: "שאלות על פני כל הפגישות אינן כלולות בתוכנית הנוכחית.",
     errGeneric: "לא הצלחתי לענות כרגע. נסו שוב בעוד רגע.",
+    // A question about the calendar, answered from the calendar (server/scheduleAsk.ts).
+    schedule: {
+      whenToday: "היום",
+      whenTomorrow: "מחר",
+      whenOn: "ב{date}",
+      whenBetween: "בין {from} ל{to}",
+      none: "אין פגישות ביומן שלכם {when}.",
+      one: "יש פגישה אחת ביומן שלכם {when}:",
+      some: "יש {count} פגישות ביומן שלכם {when}:",
+      noCalendar: "לא מחובר יומן, ולכן אין לי במה לבדוק. אפשר לחבר את יומן Google בהגדרות ← אינטגרציות.",
+      allDay: "כל היום",
+      untitled: "פגישה ללא שם",
+      botJoins: "{platform}, הבוט יצטרף",
+      botOff: "{platform}, בלי בוט",
+      noLink: "בלי קישור לשיחת וידאו",
+    },
   },
 
   // The archive (/meetings)
@@ -1315,6 +1331,21 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     errPlanArchive: "Asking across all your meetings isn't included in your current plan.",
     errPlanDashboard: "Questions across all your meetings aren't included in your current plan.",
     errGeneric: "I couldn't answer just now. Try again in a moment.",
+    schedule: {
+      whenToday: "today",
+      whenTomorrow: "tomorrow",
+      whenOn: "on {date}",
+      whenBetween: "between {from} and {to}",
+      none: "There are no meetings on your calendar {when}.",
+      one: "You have one meeting on your calendar {when}:",
+      some: "You have {count} meetings on your calendar {when}:",
+      noCalendar: "No calendar is connected, so there's nothing for me to check. Connect Google Calendar under Settings → Integrations.",
+      allDay: "all day",
+      untitled: "Untitled meeting",
+      botJoins: "{platform}, the notetaker will join",
+      botOff: "{platform}, no notetaker",
+      noLink: "no video-call link",
+    },
   },
 
   list: {

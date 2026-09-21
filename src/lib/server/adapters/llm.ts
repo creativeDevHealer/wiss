@@ -436,6 +436,14 @@ function stubAdapter(): LlmAdapter {
       const lines = liveLines(whole, /\nConversation so far:/);
       return { points: lines.slice(0, 3).map((l) => l.slice(0, 160)) } as T;
     }
+    if (schema.name === "ask_scope") {
+      // scheduleAsk.ts: a question about the calendar, or about the meetings.
+      // The day is read from the prompt so the answer is exact, not "now".
+      const today = whole.match(/Today is \w+, (\d{4}-\d{2}-\d{2})/)?.[1] ?? "1970-01-01";
+      const question = whole.match(/asked, in (?:Hebrew|English):\n"([^"]*)"/)?.[1] ?? "";
+      const schedule = /\b(today|tomorrow|this week|next meeting|calendar|scheduled)\b|היום|מחר|השבוע|הפגישה הבאה|ביומן/i.test(question);
+      return (schedule ? { kind: "schedule", from: today, to: today } : { kind: "content", from: null, to: null }) as T;
+    }
     if (schema.name === "grounded_answer" || schema.name === "session_answer") {
       const a = stubAnswer(whole);
       const wantsFound = (schema.schema.required as string[] | undefined)?.includes("found");

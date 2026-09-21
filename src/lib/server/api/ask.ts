@@ -6,6 +6,7 @@ import { requireWriter, type Principal } from "../auth";
 import { requireFeature } from "../quota";
 import { env } from "../env";
 import { answerInSession, answerQuestion, type AnswerResult } from "../retrieval";
+import { answerSchedule, scheduleScope } from "../scheduleAsk";
 import { CHAT_INTENTS, type ChatIntent } from "../prompts";
 import { SSE_HEADERS, contentDisposition } from "./sessions";
 
@@ -166,17 +167,24 @@ export const POST_ask = route(
       return preferredLanguage(db, principal.userId);
     });
 
+    // "Is there a meeting today?" is about the calendar, not about what was
+    // said: answered from the calendar's rows (scheduleAsk.ts). A date filter
+    // from the form means the user is searching meetings, so it is not asked.
+    const schedule = from || to || participant ? null : await scheduleScope(question, language);
+
     // The filters narrow the readable set inside retrieval's first, RLS-scoped
     // step — before any search runs and before the model sees anything.
-    const result = await answerQuestion({
-      userId: principal.userId,
-      workspaceId: principal.workspaceId,
-      question,
-      language,
-      from,
-      to,
-      participant,
-    });
+    const result = schedule
+      ? await answerSchedule({ userId: principal.userId, workspaceId: principal.workspaceId, language, ...schedule })
+      : await answerQuestion({
+          userId: principal.userId,
+          workspaceId: principal.workspaceId,
+          question,
+          language,
+          from,
+          to,
+          participant,
+        });
     await storeTurn(principal, null, question, result, "answer");
     return shape(result);
   },
