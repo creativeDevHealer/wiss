@@ -1,8 +1,8 @@
 /**
  * FR-ASR-012: recognised segments take the provider's speaker names — by the
  * words they share (the hosted provider's times lag), by overlap where the
- * clock is exact, and, for a short gap between one person's turns, by
- * neighbourhood. A gap between two different people stays unattributed.
+ * clock is exact, by neighbourhood for a short gap between one person's turns,
+ * and, last, from the nearest named speech: every line is named when any is.
  */
 // Configuration before the modules read it — must stay the first import.
 import "./env/schedule-ask";
@@ -30,20 +30,31 @@ test("a pause between two of the same person's turns is theirs", () => {
   assert.equal(segments[0].speaker_label, "Adir Cohen");
 });
 
-test("a gap between two different people is nobody's", () => {
+test("a gap between two different people goes to the nearer of them", () => {
   const { segments, mapped } = assignSpeakersByOverlap(
     [seg(10_000, 11_000, "check, see my screen.")],
-    [named(2_000, 9_000, "Adir Cohen"), named(12_000, 20_000, "Aiden Lee")],
+    [named(2_000, 9_000, "Adir Cohen"), named(11_500, 20_000, "Aiden Lee")],
   );
-  assert.equal(mapped, 0);
-  assert.equal(segments[0].speaker_label, null);
+  assert.equal(mapped, 1);
+  assert.equal(segments[0].speaker_label, "Aiden Lee");
 });
 
-test("only a near neighbour counts: a long silence before the next turn attributes nothing", () => {
+test("across a long silence the nearest named speech still names the line; a tie goes to the earlier turn", () => {
   const { segments } = assignSpeakersByOverlap(
     [seg(10_000, 11_000, "hmm")],
-    [named(0, 4_000, "Adir Cohen"), named(30_000, 40_000, "Adir Cohen")],
+    [named(0, 4_000, "Adir Cohen"), named(30_000, 40_000, "Aiden Lee")],
   );
+  assert.equal(segments[0].speaker_label, "Adir Cohen");
+  const { segments: tie } = assignSpeakersByOverlap(
+    [seg(10_000, 11_000, "hmm")],
+    [named(0, 8_000, "Adir Cohen"), named(13_000, 20_000, "Aiden Lee")],
+  );
+  assert.equal(tie[0].speaker_label, "Adir Cohen");
+});
+
+test("with no named speech at all there is nothing to name from", () => {
+  const { segments, mapped } = assignSpeakersByOverlap([seg(0, 1000, "hello")], []);
+  assert.equal(mapped, 0);
   assert.equal(segments[0].speaker_label, null);
 });
 
@@ -78,7 +89,7 @@ test("a segment takes the speaker of the provider line that says the same words,
   );
 });
 
-test("a segment two people's lines both match, without a clear majority, stays unattributed", () => {
+test("a segment two people's lines both match takes the majority; with none, the nearest neighbour", () => {
   const { segments } = assignSpeakersByText(
     [seg(0, 6000, "you will check okay anyway I will send the link")],
     [line(0, "Adir Cohen", "you will check"), line(3000, "Aiden Lee", "okay anyway I will send the link")],
@@ -86,10 +97,11 @@ test("a segment two people's lines both match, without a clear majority, stays u
   // 3 words against 6: Aiden holds 6 of 9 — a majority, and the longer part.
   assert.equal(segments[0].speaker_label, "Aiden Lee");
   const { segments: even } = assignSpeakersByText(
-    [seg(0, 6000, "you will check now okay anyway I will send")],
-    [line(0, "Adir Cohen", "you will check now"), line(3000, "Aiden Lee", "okay anyway I will send")],
+    [seg(0, 6000, "you will check now okay anyway I will send"), seg(6500, 9000, "and the credentials for my account")],
+    [line(0, "Adir Cohen", "you will check now"), line(3000, "Aiden Lee", "okay anyway I will send"), line(6000, "Aiden Lee", "and the credentials for my account")],
   );
-  assert.equal(even[0].speaker_label, null);
+  // No majority for the first segment, so it is named from the nearest named line: the second.
+  assert.deepEqual(even.map((s) => s.speaker_label), ["Aiden Lee", "Aiden Lee"]);
 });
 
 test("unmatched segments between one person's matched lines take that person", () => {
