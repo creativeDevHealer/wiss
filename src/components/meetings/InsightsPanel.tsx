@@ -12,6 +12,9 @@ import { meetingInsights } from "./insights";
  * from the transcript in the browser (insights.ts), nothing stored. The
  * longest monologue jumps to its first line.
  */
+/** The talk-time bucket for lines with no speaker: shown, never counted. */
+const UNATTRIBUTED = "unattributed";
+
 export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: string) => void }) {
   const t = useT();
   const speakerOf = useMemo(() => speakerLookup(ws.participants), [ws.participants]);
@@ -20,11 +23,12 @@ export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: str
     const people = new Map<string, { name: string; color: string }>();
     const lines = ws.utterances.map((u) => {
       const p = speakerOf(u);
-      const key = p?.id ?? `label:${u.speakerLabel ?? ""}`;
+      // Speech nobody has been matched to shares one bucket; it is not a person.
+      const key = p?.id ?? (u.speakerLabel ? `label:${u.speakerLabel}` : UNATTRIBUTED);
       if (!people.has(key)) {
         people.set(key, {
-          name: p?.displayName ?? u.speakerLabel ?? t("mtg.common.speaker"),
-          color: p?.color ?? "var(--muted)",
+          name: p?.displayName ?? u.speakerLabel ?? t("mtg.insights.unattributed"),
+          color: p?.color ?? "var(--line-strong)",
         });
       }
       return { id: u.id, speaker: key, startMs: u.startMs, endMs: u.endMs, text: u.text };
@@ -37,8 +41,13 @@ export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: str
   }
 
   const lengthSeconds = ws.durationSeconds > 0 ? ws.durationSeconds : Math.round(insights.spanMs / 1000);
+  // The count is of people. Unattributed speech is listed with its share below,
+  // last and grey, so the bars still add up — but it never makes a two-person
+  // call read as three.
+  const speakerCount = insights.speakers.filter((s) => s.speaker !== UNATTRIBUTED).length;
+  const talkTime = [...insights.speakers].sort((a, b) => Number(a.speaker === UNATTRIBUTED) - Number(b.speaker === UNATTRIBUTED));
   const mono = insights.longestMonologue;
-  const monoName = mono ? people.get(mono.speaker)?.name : undefined;
+  const monoName = mono && mono.speaker !== UNATTRIBUTED ? people.get(mono.speaker)?.name : undefined;
   const tile = "rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-3";
   const tileLabel = "text-[0.75rem] text-[var(--muted)]";
   const tileValue = "mt-1 text-[1.125rem] font-bold text-[var(--ink)]";
@@ -53,7 +62,7 @@ export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: str
         <div className={tile}>
           <dt className={tileLabel}>{t("mtg.insights.speakers")}</dt>
           <dd className={tileValue}>
-            <bdi>{insights.speakers.length}</bdi>
+            <bdi>{speakerCount}</bdi>
           </dd>
         </div>
         <div className={tile}>
@@ -89,13 +98,15 @@ export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: str
       <section>
         <h3 className="mb-2.5 text-[0.8125rem] font-bold text-[var(--muted)]">{t("mtg.insights.talkTime")}</h3>
         <ul className="space-y-3">
-          {insights.speakers.map((s) => {
+          {talkTime.map((s) => {
             const person = people.get(s.speaker);
             const percent = Math.round(s.share * 100);
             return (
               <li key={s.speaker}>
                 <div className="flex items-center justify-between gap-3 text-[0.8125rem]">
-                  <bdi className="min-w-0 truncate font-medium text-[var(--ink)]">{person?.name}</bdi>
+                  <bdi className={`min-w-0 truncate ${s.speaker === UNATTRIBUTED ? "text-[var(--muted)]" : "font-medium text-[var(--ink)]"}`}>
+                    {person?.name}
+                  </bdi>
                   <span className="shrink-0 tabular-nums text-[var(--muted)]">
                     <bdi dir="ltr">{`${formatNumber(percent, t.locale, 0)}%`}</bdi>
                   </span>

@@ -328,13 +328,15 @@ export function assignSpeakersByText(
 
   const ordered = segments.map((seg, index) => ({ seg, index, words: wordSet(seg.text) })).sort((a, b) => a.seg.start_ms - b.seg.start_ms);
   const votes = new Map<number, Map<string, number>>();
-  // Lines come in speech order, so each search starts near the last match and
-  // looks ahead — far enough to skip the provider's dropped lines, not so far
-  // that a phrase said twice in a meeting matches its later occurrence.
+  // The provider's lines are roughly in speech order, but only roughly: their
+  // times are when each was transcribed, and the lag varies line by line. So
+  // every segment is a candidate for every line, and only a tie between two
+  // equally good matches — a phrase said twice — goes to the one nearer the
+  // last match.
   let cursor = 0;
   for (const line of lines) {
     let best: { at: number; score: number } | null = null;
-    for (let at = Math.max(0, cursor - 2); at < Math.min(ordered.length, cursor + 40); at++) {
+    for (let at = 0; at < ordered.length; at++) {
       const seg = ordered[at];
       if (!seg.words.size) continue;
       let hit = 0;
@@ -342,7 +344,10 @@ export function assignSpeakersByText(
       const score = hit / line.words.size;
       // A short line must match whole; a longer one, most of its words.
       const enough = line.words.size <= 3 ? hit === line.words.size : score >= 0.6 && hit >= 3;
-      if (enough && (!best || score > best.score)) best = { at, score };
+      if (!enough) continue;
+      if (!best || score > best.score || (score === best.score && Math.abs(at - cursor) < Math.abs(best.at - cursor))) {
+        best = { at, score };
+      }
     }
     if (!best) continue;
     cursor = best.at;
