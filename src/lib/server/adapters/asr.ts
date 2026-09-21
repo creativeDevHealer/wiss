@@ -212,9 +212,36 @@ function overlap(a: { start_ms: number; end_ms: number }, b: { start_ms: number;
  * named speaker it overlaps most. Where the recogniser diarized, each of its
  * labels is first mapped to the name holding most of that label's overlapped
  * time — provided that name holds a clear majority — so a segment the provider
- * missed still gets its speaker's name. A segment with no overlap and no
- * mapped label keeps whatever it had: nothing is guessed.
+ * missed still gets its speaker's name.
+ *
+ * A segment with no overlap and no mapped label is a pause the provider did
+ * not cover: an "I didn't understand" between two of the same person's turns.
+ * It takes that person's name when the nearest named speech on both sides,
+ * within NEIGHBOUR_MS, is theirs — one voice on both sides of a two-second
+ * gap is not a guess. Between two different people it stays unattributed:
+ * a wrong name is worse than none.
  */
+const NEIGHBOUR_MS = 2_500;
+
+function neighbourName(
+  seg: { start_ms: number; end_ms: number },
+  named: { start_ms: number; end_ms: number; speaker: string | null }[],
+): string | null {
+  let before: { gap: number; speaker: string } | null = null;
+  let after: { gap: number; speaker: string } | null = null;
+  for (const n of named) {
+    if (n.end_ms <= seg.start_ms) {
+      const gap = seg.start_ms - n.end_ms;
+      if (gap <= NEIGHBOUR_MS && (!before || gap < before.gap)) before = { gap, speaker: n.speaker! };
+    } else if (n.start_ms >= seg.end_ms) {
+      const gap = n.start_ms - seg.end_ms;
+      if (gap <= NEIGHBOUR_MS && (!after || gap < after.gap)) after = { gap, speaker: n.speaker! };
+    }
+  }
+  if (before && after) return before.speaker === after.speaker ? before.speaker : null;
+  return (before ?? after)?.speaker ?? null;
+}
+
 export function assignSpeakersByOverlap(
   segments: AsrSegment[],
   named: { start_ms: number; end_ms: number; speaker: string | null }[],
@@ -260,7 +287,8 @@ export function assignSpeakersByOverlap(
 
   let mapped = 0;
   const out = segments.map((seg, i) => {
-    const name = perSegment[i] ?? (seg.speaker_label ? labelName.get(seg.speaker_label) : undefined) ?? null;
+    const name =
+      perSegment[i] ?? (seg.speaker_label ? labelName.get(seg.speaker_label) : undefined) ?? neighbourName(seg, withNames);
     if (name) {
       mapped++;
       return { ...seg, speaker_label: name };
@@ -268,6 +296,100 @@ export function assignSpeakersByOverlap(
     return seg;
   });
   return { segments: out, mapped };
+}
+
+/**
+ * Provider attribution by words, not by clock. §9.3, FR-ASR-012
+ *
+ * The hosted provider stamps each of its lines with the moment its recogniser
+ * produced it, not the moment it was spoken: measured on a real meeting (21
+ * September 2026) the lag grew from 5 s at the start to over a minute. Laying
+ * our segments over that timeline names whoever the provider was transcribing
+ * a minute later — the wrong person for most of the call.
+ *
+ * The provider's lines do carry the words, and ours carry the words with
+ * accurate times, so the two are aligned by their words instead: each provider
+ * line is matched, in order, to the segment of ours that shares most of its
+ * words, and the segment takes the line's speaker. A segment several lines
+ * match takes the speaker holding a clear majority of them, or nobody. What no
+ * line matches takes a neighbour's name on the rule assignSpeakersByOverlap
+ * uses: one person's speech on both sides of a short gap.
+ */
+export function assignSpeakersByText(
+  segments: AsrSegment[],
+  named: { start_ms: number; end_ms: number; speaker: string | null; text: string }[],
+): { segments: AsrSegment[]; mapped: number } {
+  const lines = named
+    .filter((n) => n.speaker && n.text.trim())
+    .sort((a, b) => a.start_ms - b.start_ms)
+    .map((n) => ({ speaker: n.speaker!, words: wordSet(n.text) }))
+    .filter((n) => n.words.size >= 2);
+  if (!lines.length) return { segments, mapped: 0 };
+
+  const ordered = segments.map((seg, index) => ({ seg, index, words: wordSet(seg.text) })).sort((a, b) => a.seg.start_ms - b.seg.start_ms);
+  const votes = new Map<number, Map<string, number>>();
+  // Lines come in speech order, so each search starts near the last match and
+  // looks ahead — far enough to skip the provider's dropped lines, not so far
+  // that a phrase said twice in a meeting matches its later occurrence.
+  let cursor = 0;
+  for (const line of lines) {
+    let best: { at: number; score: number } | null = null;
+    for (let at = Math.max(0, cursor - 2); at < Math.min(ordered.length, cursor + 40); at++) {
+      const seg = ordered[at];
+      if (!seg.words.size) continue;
+      let hit = 0;
+      for (const w of line.words) if (seg.words.has(w)) hit++;
+      const score = hit / line.words.size;
+      // A short line must match whole; a longer one, most of its words.
+      const enough = line.words.size <= 3 ? hit === line.words.size : score >= 0.6 && hit >= 3;
+      if (enough && (!best || score > best.score)) best = { at, score };
+    }
+    if (!best) continue;
+    cursor = best.at;
+    const tally = votes.get(ordered[best.at].index) ?? new Map<string, number>();
+    tally.set(line.speaker, (tally.get(line.speaker) ?? 0) + line.words.size);
+    votes.set(ordered[best.at].index, tally);
+  }
+
+  let mapped = 0;
+  const labelled = segments.map((seg, index) => {
+    const tally = votes.get(index);
+    if (!tally) return seg;
+    const sum = [...tally.values()].reduce((a, b) => a + b, 0);
+    const [top] = [...tally.entries()].sort((a, b) => b[1] - a[1]);
+    if (!top || top[1] / sum < 0.6) return seg;
+    mapped++;
+    return { ...seg, speaker_label: top[0] };
+  });
+
+  // The rest, from their own neighbours — whose times are the recogniser's, and right.
+  const anchors = labelled
+    .filter((s) => s.speaker_label && !isAnonymous(s.speaker_label))
+    .map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, speaker: s.speaker_label }));
+  const out = labelled.map((seg) => {
+    if (seg.speaker_label && !isAnonymous(seg.speaker_label)) return seg;
+    const name = neighbourName(seg, anchors);
+    if (!name) return seg;
+    mapped++;
+    return { ...seg, speaker_label: name };
+  });
+  return { segments: out, mapped };
+}
+
+/** Anonymous recogniser labels ("S1"), which a provider name should replace. */
+function isAnonymous(label: string): boolean {
+  return /^S\d+$/.test(label) || /^\?\d+$/.test(label);
+}
+
+/** The words of a line worth matching on: letters and digits, two characters or more, lower-cased. */
+function wordSet(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}']+/u)
+      .map((w) => w.replace(/^'+|'+$/g, ""))
+      .filter((w) => w.length >= 2),
+  );
 }
 
 function normaliseSegments(segments: AsrSegment[]): AsrSegment[] {

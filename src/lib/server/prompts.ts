@@ -539,7 +539,8 @@ export const SESSION_ANSWER_SCHEMA = {
   },
 } as const;
 
-export const SESSION_QA_VERSION = "chat/session_qa.v4";
+// v5: the gist of a meeting is always answerable from its transcript.
+export const SESSION_QA_VERSION = "chat/session_qa.v5";
 export const CROSS_QA_VERSION = "chat/cross_session_qa.v3";
 
 /** FR-SUM-020: derived artefacts, one click each. */
@@ -549,7 +550,11 @@ export const CHAT_INTENTS: readonly ChatIntent[] = ["answer", "recap", "follow_u
 const TASKS: Record<ChatIntent, string> = {
   answer: `
 Answer the question directly first, then add detail if it helps. Cite the
-utterance ids supporting each claim.`.trim(),
+utterance ids supporting each claim. A request for the gist — the main points,
+what was discussed, what was agreed, how it went — is answered by drawing it
+together from the transcript; the transcript is the material, so such a request
+is always answerable when there is one. "Not found" is for a specific thing
+that was asked about and never said.`.trim(),
   recap: `
 Write a client-ready recap of this meeting that the user can send as it is: one
 opening line, what was discussed, what was agreed, and the next steps with who
@@ -568,16 +573,18 @@ utterance where each question was asked.`.trim(),
 };
 
 const SESSION_OUTPUT_JSON = `
-Return JSON: "found" is false when the material does not contain what was asked;
-"answer" is your reply; "citations" lists the utterance ids (and document labels
-such as K1) that support it.`.trim();
+Return JSON: "found" is false only when a specific thing was asked about and the
+material does not contain it — never for a request to sum up what the material
+does contain; "answer" is your reply; "citations" lists the utterance ids (and
+document labels such as K1) that support it.`.trim();
 
 const SESSION_OUTPUT_STREAM = `
 Write the reply as plain text, not JSON. Right after each sentence, put the id of
 every utterance supporting it in square brackets — [01J8ZQ4X7K3M9P2R5T6V8W0Y1Z] —
-and after a sentence drawn from a reference document, its label, like [K1]. If the
-material does not contain what was asked, reply with exactly NOT_FOUND and
-nothing else.`.trim();
+and after a sentence drawn from a reference document, its label, like [K1]. If a
+specific thing was asked about and the material does not contain it, reply with
+exactly NOT_FOUND and nothing else — never for a request to sum up what the
+material does contain.`.trim();
 
 const SESSION_QA = `
 You are answering a request about one recorded meeting, for someone who was in it.

@@ -65,16 +65,25 @@ async function finishRun(
   status: "done" | "failed" | "queued",
   errorCode: string | null,
   version: number | null = null,
+  detail: string | null = null,
 ): Promise<void> {
   // Tenant predicate: the run id and its workspace.
   await withWorkspace(workspaceId, (db) =>
     db.query(
       `update app.summary_runs
-          set status = $3, error_code = $4, version = coalesce($5, version),
+          set status = $3, error_code = $4, version = coalesce($5, version), error_detail = $6,
               finished_at = case when $3 = 'queued' then null else now() end
         where id = $1 and workspace_id = $2`,
-      [runId, workspaceId, status, errorCode, version],
+      [runId, workspaceId, status, errorCode, version, detail],
     ),
+  );
+}
+
+/** The run's template, when a specialised one gave way to the general one. */
+async function retemplateRun(workspaceId: string, runId: string, template: string): Promise<void> {
+  // Tenant predicate: the run id and its workspace.
+  await withWorkspace(workspaceId, (db) =>
+    db.query("update app.summary_runs set template = $3 where id = $1 and workspace_id = $2", [runId, workspaceId, template]),
   );
 }
 
@@ -92,8 +101,14 @@ const MIN_SUMMARY_WORDS = 12;
  * with auto-summarise off — and the summary panel shows the run's reason with
  * "Try again". A meeting already `ready` keeps whatever summary it has.
  */
-async function readyWithoutSummary(workspaceId: string, sessionId: string, runId: string, code: string): Promise<void> {
-  await finishRun(workspaceId, runId, "failed", code);
+async function readyWithoutSummary(
+  workspaceId: string,
+  sessionId: string,
+  runId: string,
+  code: string,
+  detail: string | null = null,
+): Promise<void> {
+  await finishRun(workspaceId, runId, "failed", code, null, detail);
   // Tenant predicate: the session's primary key from the job payload.
   await withServiceTx((db) => transition(db, sessionId, ["summarising", "transcribed"], "ready"));
 }
@@ -129,12 +144,10 @@ const summariseSession: Handler = async (payload, job) => {
     return { skipped: "too_short", words };
   }
 
-  let summary;
-  let actions;
-  try {
-    summary = await summarise({
+  const summariseWith = (template: string) =>
+    summarise({
       title: loaded.session.title || "Meeting",
-      template: settings.template,
+      template,
       length: settings.length,
       language: loaded.session.language,
       durationSeconds: loaded.session.duration_seconds ?? 0,
@@ -143,6 +156,24 @@ const summariseSession: Handler = async (payload, job) => {
       // §19.3: validation samples carry the ids, so an alert points at meetings.
       context: { workspaceId, sessionId },
     });
+
+  let summary;
+  let actions;
+  try {
+    try {
+      summary = await summariseWith(settings.template);
+    } catch (err) {
+      // A specialised template asks for sections the meeting may not have — a
+      // sales template's "objections" of a feedback call — and a model made to
+      // fill them writes claims the transcript cannot support, which validation
+      // then refuses. The meeting still deserves its summary: the general
+      // template, which asks only for what every meeting has, is tried once.
+      if (!(err instanceof LlmInvalidOutputError) || settings.template === "general") throw err;
+      console.warn(`[summarise] ${sessionId}: ${settings.template} template refused, trying general: ${err.detail.slice(0, 200)}`);
+      settings.template = "general";
+      await retemplateRun(workspaceId, runId, "general");
+      summary = await summariseWith("general");
+    }
     actions = await extractActionItems({
       language: loaded.session.language,
       startedAt: loaded.session.started_at,
@@ -155,7 +186,7 @@ const summariseSession: Handler = async (payload, job) => {
       // §10.2 step 5: nothing is stored, and the failure has its own code — on
       // the run, which carries the reason to the screen. The meeting is not
       // failed for it: a summary that did not hold up is not a lost meeting.
-      await readyWithoutSummary(workspaceId, sessionId, runId, "llm_invalid_output");
+      await readyWithoutSummary(workspaceId, sessionId, runId, "llm_invalid_output", err.detail.slice(0, 500));
       console.warn(`[summarise] ${sessionId}: ${err.detail.slice(0, 300)}`);
       return { failed: "llm_invalid_output" };
     }
