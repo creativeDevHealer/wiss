@@ -2,6 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as prompts from "../../src/lib/server/prompts";
 
+test("all summaries preserve speaker identity and uncertainty without inventing concrete commitments", () => {
+  for (const template of prompts.SUMMARY_TEMPLATES) {
+    const { text } = prompts.summaryPrompt(template, "standard", {
+      language_name: "English", title: "TTT", duration: "3 minutes", participants: "Aiden Lee",
+      transcript: '[utterance-1] Aiden Lee: Tomorrow, maybe Thursday.\n[utterance-2] Aiden Lee: I will do it. I promise.',
+    });
+    assert.match(text, /do not guess who the reader is/);
+    assert.match(text, /If only one person speaks/);
+    assert.match(text, /"maybe Thursday" is not a confirmed date/);
+    assert.match(text, /does not establish what "it" is/);
+    assert.match(text, /leave decisions and next steps empty/);
+  }
+});
+
 test("render substitutes declared variables", () => {
   assert.equal(prompts.render("שלום {{name}}, {{n}} פגישות", { name: "דנה", n: 3 }), "שלום דנה, 3 פגישות");
 });

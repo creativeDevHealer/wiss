@@ -131,7 +131,7 @@ interface TemplateSpec {
 
 const TEMPLATES: Record<string, TemplateSpec> = {
   general: {
-    version: "summary/general.v4",
+    version: "summary/general.v5",
     guidance: `
 Produce a general summary. The overview answers "what was this meeting for and
 what came of it". Key points are the substantive content. Decisions are only
@@ -140,7 +140,7 @@ things actually settled. Open questions are things explicitly left unresolved.`.
   },
 
   sales: {
-    version: "summary/sales.v3",
+    version: "summary/sales.v4",
     guidance: `
 This is a sales conversation. In the key points, capture: the prospect's stated
 problem in their own words, budget and timeline signals, and who else is
@@ -163,7 +163,7 @@ not score the deal or predict an outcome.`.trim(),
   },
 
   interview: {
-    version: "summary/interview.v2",
+    version: "summary/interview.v3",
     guidance: `
 This is an interview. Capture the candidate's stated experience and the concrete
 examples they gave. Every section is evidence from the transcript, not a verdict:
@@ -193,7 +193,7 @@ carry authority it has not earned.`.trim(),
   },
 
   one_to_one: {
-    version: "summary/one_to_one.v2",
+    version: "summary/one_to_one.v3",
     guidance: `
 This is a one-to-one. Capture what was raised, what was agreed, and blockers
 named. Keep personal or sensitive disclosures out of every list unless they
@@ -213,7 +213,7 @@ carry an action.`.trim(),
   },
 
   standup: {
-    version: "summary/standup.v2",
+    version: "summary/standup.v3",
     guidance: `
 This is a standup. Keep it short — a standup summary longer than the standup has
 failed. The key points are only what matters beyond one person's update.`.trim(),
@@ -233,7 +233,7 @@ failed. The key points are only what matters beyond one person's update.`.trim()
   },
 
   support: {
-    version: "summary/support.v2",
+    version: "summary/support.v3",
     guidance: `
 This is a support call. Keep to what was reported, tried and promised.`.trim(),
     sections: [
@@ -271,7 +271,7 @@ export const SUMMARY_PROMPT_VERSIONS: Record<string, string> = Object.fromEntrie
  * prompt lets a transcript be summarised again instead of colliding with the
  * old run's key.
  */
-export const SUMMARY_PROMPT_VERSION = "summary.v4";
+export const SUMMARY_PROMPT_VERSION = "summary.v5";
 
 export function isSummaryTemplate(value: unknown): value is string {
   return typeof value === "string" && value in TEMPLATES;
@@ -377,6 +377,17 @@ act on it, not for someone deciding whether to read the transcript.
 ${GROUNDING}
 
 ${STYLE}
+
+This summary is shared with different readers. Keep transcript names in the
+stored text; do not guess who the reader is or replace a name with "you".
+The application identifies the signed-in reader separately.
+If only one person speaks, describe their remarks without inventing an exchange,
+agreement with another person, or a discussion among multiple participants.
+Preserve uncertainty: "maybe Thursday" is not a confirmed date.
+An incomplete promise such as "I will do it" does not establish what "it" is.
+Do not invent its object, connect it to another topic, or imply a deadline such
+as "soon". State that the action was unspecified if it is worth mentioning, and
+leave decisions and next steps empty unless a concrete commitment is supported.
 
 {{template_guidance}}
 

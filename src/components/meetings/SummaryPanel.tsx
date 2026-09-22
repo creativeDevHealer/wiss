@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { ClipboardText, Pencil, Plus, RotateCw, TriangleAlert } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
-import { ApiError, api } from "@/lib/store";
+import { ApiError, api, useStore } from "@/lib/store";
 import {
   lengthLabel,
   orderedSections,
@@ -19,8 +19,10 @@ import {
   type WireSummary,
   type Workspace,
   type WsSummary,
+  type WsParticipant,
 } from "./detail";
 import { PanelEmpty } from "./PanelEmpty";
+import { summaryMentions } from "./summaryPeople";
 
 /**
  * The summary. FR-SUM-001–007, §10.5.
@@ -36,7 +38,7 @@ import { PanelEmpty } from "./PanelEmpty";
  * the regeneration.
  */
 
-function Line({ block, onCite }: { block: Block; onCite: (uid: string) => void }) {
+function Line({ block, onCite, renderText }: { block: Block; onCite: (uid: string) => void; renderText: (text: string) => ReactNode }) {
   const t = useT();
   const first = block.citations[0];
   return (
@@ -48,8 +50,8 @@ function Line({ block, onCite }: { block: Block; onCite: (uid: string) => void }
         className="rounded text-start transition enabled:hover:bg-[var(--sunken)] enabled:hover:text-[var(--ink)]"
         title={first ? t("mtg.summary.jumpToMoment") : undefined}
       >
-        {block.person ? <strong className="font-bold text-[var(--ink)]">{block.person}: </strong> : null}
-        <span dir="auto">{block.text}</span>
+        {block.person ? <strong className="font-bold text-[var(--ink)]">{renderText(block.person)}: </strong> : null}
+        <span dir="auto">{renderText(block.text)}</span>
       </button>{" "}
       {block.citations.map((c, i) => (
         <button
@@ -66,35 +68,46 @@ function Line({ block, onCite }: { block: Block; onCite: (uid: string) => void }
   );
 }
 
-function Section({ label, items, onCite }: { label: string; items: Block[]; onCite: (uid: string) => void }) {
+function Section({ label, items, onCite, renderText }: { label: string; items: Block[]; onCite: (uid: string) => void; renderText: (text: string) => ReactNode }) {
   if (!items.length) return null;
   return (
     <section>
       <h3 className="mb-1.5 text-[0.8125rem] font-bold text-[var(--muted)]">{label}</h3>
       <ul className="space-y-2">
         {items.map((b, i) => (
-          <Line key={i} block={b} onCite={onCite} />
+          <Line key={i} block={b} onCite={onCite} renderText={renderText} />
         ))}
       </ul>
     </section>
   );
 }
 
-export function SummaryBody({ summary, onCite }: { summary: WsSummary; onCite: (uid: string) => void }) {
+export function SummaryBody({ summary, onCite, participants = [], viewerUserId = null }: {
+  summary: WsSummary;
+  onCite: (uid: string) => void;
+  participants?: readonly WsParticipant[];
+  viewerUserId?: string | null;
+}) {
   const t = useT();
+  const renderText = (text: string) => summaryMentions(text, participants, viewerUserId).map((part, i) => (
+    <Fragment key={i}>
+      {part.text}
+      {part.self ? <> <bdi className="text-[var(--muted)]">{t("mtg.transcript.you")}</bdi></> : null}
+    </Fragment>
+  ));
   return (
     <div className="space-y-5">
       <section>
         <h3 className="mb-1.5 text-[0.8125rem] font-bold text-[var(--muted)]">{t("mtg.parts.overview")}</h3>
         <ul>
-          <Line block={summary.overview} onCite={onCite} />
+          <Line block={summary.overview} onCite={onCite} renderText={renderText} />
         </ul>
       </section>
-      <Section label={t("mtg.parts.keyPoints")} items={summary.keyPoints} onCite={onCite} />
-      <Section label={t("mtg.parts.decisions")} items={summary.decisions} onCite={onCite} />
-      <Section label={t("mtg.parts.openQuestions")} items={summary.openQuestions} onCite={onCite} />
+      <Section label={t("mtg.parts.keyPoints")} items={summary.keyPoints} onCite={onCite} renderText={renderText} />
+      <Section label={t("mtg.parts.decisions")} items={summary.decisions} onCite={onCite} renderText={renderText} />
+      <Section label={t("mtg.parts.openQuestions")} items={summary.openQuestions} onCite={onCite} renderText={renderText} />
       {orderedSections(summary.template, summary.sections).map(([key, items]) => (
-        <Section key={key} label={sectionLabel(key, t.locale)} items={items} onCite={onCite} />
+        <Section key={key} label={sectionLabel(key, t.locale)} items={items} onCite={onCite} renderText={renderText} />
       ))}
     </div>
   );
@@ -140,6 +153,7 @@ export function SummaryPanel({
   onError: (message: string) => void;
 }) {
   const t = useT();
+  const { user, signedIn } = useStore();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<WsSummary | null>(null);
   const [saving, setSaving] = useState(false);
@@ -394,7 +408,7 @@ export function SummaryPanel({
         </Notice>
       ) : null}
 
-      <SummaryBody summary={shown} onCite={onCite} />
+      <SummaryBody summary={shown} onCite={onCite} participants={ws.participants} viewerUserId={signedIn ? user.id : null} />
 
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-4">
         {ws.canWrite ? (

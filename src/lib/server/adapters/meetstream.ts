@@ -6,7 +6,7 @@ import { problem } from "../problem";
 import { log } from "../log";
 import { meetstreamLiveToken } from "./meetstream-live";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotState, type ProviderTranscript } from "./bot";
-import { providerErrorCode, transportKind } from "./failure";
+import { parseObject, providerErrorCode, transportKind } from "./failure";
 
 interface MeetstreamDetails {
   BotID: string;
@@ -21,6 +21,22 @@ interface MeetstreamDetails {
 const BOT_ID = /^[\w-]{1,128}$/;
 const EMPTY_TRANSCRIPT: ProviderTranscript = { segments: [], startedAt: null, endedAt: null };
 const ENDED = new Set(["stopped", "mediaprocessing", "done", "mediaexpired"]);
+
+/** Provider messages may echo keys, callback tokens or meeting content. Emit only fixed hints. */
+function validationDetail(body: string): string {
+  const value = parseObject(body)?.message;
+  const message = typeof value === "string" ? value.toLowerCase() : "";
+  const fields = [
+    "deepgram_streaming", "live_transcription_required", "webhook_url", "recording_config",
+    "provider", "api key", "meeting_link", "bot_name", "bot_image_url", "callback_url",
+    "automatic_leave", "waiting_room_timeout", "no_one_joined_timeout", "everyone_left_timeout",
+    "voice_inactivity_timeout", "in_call_recording_timeout", "recording_permission_denied_timeout",
+  ].filter(field => message.includes(field));
+  const reason = /unsupported|unconfigured|not configured|not supported/.test(message)
+    ? "unsupported_or_unconfigured"
+    : /required|missing|must be provided/.test(message) ? "missing_configuration" : "validation_failed";
+  return `${reason}${fields.length ? `; fields=${fields.join(",")}` : ""}`;
+}
 
 function usesStreaming(value: MeetstreamDetails): boolean {
   let payload = value.RequestPayload;
@@ -94,11 +110,12 @@ export function meetstreamAdapter(): BotAdapter {
   }
 
   async function refusal(res: Response, action: string): Promise<BotError> {
-    // Validation responses can echo callback tokens. Keep only status and machine code.
-    const code = providerErrorCode(await res.text().catch(() => ""));
+    const body = await res.text().catch(() => "");
+    const code = providerErrorCode(body);
+    const detail = res.status === 400 ? validationDetail(body) : code;
     const retryable = res.status === 408 || res.status === 429 || res.status >= 500;
     if (res.status === 401 || res.status === 403) return new BotError("internal_error", `provider refused the credentials (${res.status})`, false);
-    return new BotError(code ? mapFailure(code) : "internal_error", `meetstream ${action} ${res.status}${code ? ` (${code})` : ""}`, retryable);
+    return new BotError(code ? mapFailure(code) : "internal_error", `meetstream ${action} ${res.status}${detail ? ` (${detail})` : ""}`, retryable);
   }
 
   async function json(res: Response): Promise<unknown> {
@@ -172,7 +189,7 @@ export function meetstreamAdapter(): BotAdapter {
         liveUrl.searchParams.set("session_id", input.sessionId);
         liveUrl.searchParams.set("token", meetstreamLiveToken(env.meetstreamCallbackSecret!, input.sessionId));
       }
-      const res = await request("/bots/create_bot", {
+      const create = (streaming: boolean) => request("/bots/create_bot", {
         method: "POST",
         body: JSON.stringify({
           meeting_link: target.meetingUrl,
@@ -185,8 +202,8 @@ export function meetstreamAdapter(): BotAdapter {
           deduplication_key: `wiss:${input.sessionId}`,
           custom_attributes: { session_id: input.sessionId },
           callback_url: callback,
-          live_transcription_required: live ? { webhook_url: liveUrl.href } : undefined,
-          recording_config: { transcript: { provider: live
+          live_transcription_required: streaming ? { webhook_url: liveUrl.href } : undefined,
+          recording_config: { transcript: { provider: streaming
             ? { deepgram_streaming: { transcription_mode: "sentence", model: "nova-2", language: "en", punctuate: true, smart_format: true } }
             : { meetstream: { language: input.language || "auto", translate: false } } } },
           automatic_leave: {
@@ -197,6 +214,18 @@ export function meetstreamAdapter(): BotAdapter {
           },
         }),
       });
+      let streaming = live;
+      let res = await create(streaming);
+      if (streaming && res.status === 400) {
+        const rejected = await refusal(res, "dispatch");
+        log.warn("MeetStream live dispatch rejected; trying post-call transcription", {
+          session_id: input.sessionId, provider: "meetstream", status: res.status, detail: rejected.message,
+        });
+        // MeetStream guarantees 400 creates no bot. Change only the optional
+        // streaming configuration, once, retaining the session deduplication key.
+        streaming = false;
+        res = await create(false);
+      }
       if (!res.ok && res.status !== 507) throw await refusal(res, "dispatch");
       const body = await object(res);
       if (typeof body.bot_id !== "string" || !BOT_ID.test(body.bot_id)) throw new BotError("dispatch_timeout", "meetstream dispatch returned no bot id", true);
@@ -204,7 +233,7 @@ export function meetstreamAdapter(): BotAdapter {
       const externalBotId = encodeBotId({ provider: "meetstream", meetingId: body.bot_id, platform: target.platform, nativeId: target.nativeId });
       const adopted = res.status === 200 || res.status === 507;
       // A dispatch retry can adopt a bot created by an older deployment.
-      const liveEnabled = live && (!adopted || usesStreaming(await details(externalBotId)));
+      const liveEnabled = live && (adopted ? usesStreaming(await details(externalBotId)) : streaming);
       return {
         externalBotId, adopted,
         ...(liveEnabled ? { liveTranscriptEnabled: true } : {}),

@@ -105,13 +105,44 @@ participant, so this empty-roster timer does not cover bot-only meetings with
 multiple notetakers. If audio is ready but processing stalls, check the capture
 scan and ingestion job queues.
 
+## Bot rejected before joining (HTTP 400)
+
+Check the session's `failure_detail` as well as worker logs. Non-retryable
+dispatch rejections fail the session directly and do not create a dead letter.
+MeetStream's [error reference](https://docs.meetstream.ai/errors) documents 400
+as validation failure before bot creation, including unsupported or unconfigured
+transcription providers. A valid MeetStream API key does not establish that the
+account's selected streaming provider is configured.
+
+For an English live-transcription request rejected with 400, Wiss makes one
+fallback request with post-call transcription. It keeps the same session
+deduplication key, meeting, image, chat invitation, lifecycle callback and leave
+timers. A newly created fallback bot has `live_transcript_enabled=false`; the
+assistant shows that the live transcript is unavailable, while recording and
+post-meeting processing remain enabled. Replayed bots retain their actual mode.
+Other HTTP errors, timeouts and malformed success responses do not trigger this
+fallback. A second 400 is terminal.
+
+The fallback warning and terminal `failure_detail` include allowlisted validation
+categories and field names, not raw provider messages that can echo secrets or
+meeting content. These are diagnostic hints, not proof of the rejected setting.
+Check the named fields and MeetStream account integrations; contact MeetStream
+support if the category remains unclear. Never post callback tokens in tickets.
+
+As a temporary mitigation, set `MEETSTREAM_LIVE_TRANSCRIPTION=false` in both app
+and worker deployments and redeploy, then add a new notetaker. This disables the
+live feed and restores post-call dispatch; it does not fix unrelated validation
+errors. Do not replay deleted or finished meetings. Re-enable streaming only
+after checking the account configuration and testing a fresh bot.
+
 ## Bot live transcript missing
 
 Migration `0049_live_transcripts.sql` is required before deploying the live feed.
 New English bots use `deepgram_streaming` (Nova-2, sentence mode) by default.
 `MEETSTREAM_LIVE_TRANSCRIPTION=false` disables it. Dispatch also requires a
 public HTTPS `APP_URL` and `MEETSTREAM_CALLBACK_SECRET`; no separate streaming
-credential is sent to MeetStream. Hebrew remains on post-call transcription
+credential is sent in this payload. The selected provider must also be available
+and configured on the MeetStream account. Hebrew remains on post-call transcription
 because the documented Nova-2 streaming path does not support it. See
 [MeetStream streaming](https://docs.meetstream.ai/guides/transcription-recordings/providers/deepgram-streaming)
 and [Deepgram languages](https://developers.deepgram.com/docs/models-languages-overview).

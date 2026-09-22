@@ -133,6 +133,38 @@ test("dispatch includes the owner-only join message even with the recording noti
   }
 });
 
+test("a rejected live configuration still transitions to joining with the live feed disabled", async () => {
+  const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
+  let joined = false;
+  await withDatabase((sql, params) => {
+    if (sql.startsWith("select * from app.sessions")) return [{ ...row, status: "dispatching" }];
+    if (sql.includes("announce_on_join")) return [{ announce: true }];
+    if (sql.startsWith("update app.sessions")) {
+      assert.deepEqual(params, [SESSION, ["dispatching"], "joining", row.external_bot_id, false]);
+      assert.match(sql, /live_transcript_enabled = \$5/);
+      joined = true;
+      return [{ ...row, status: "joining", live_transcript_enabled: false }];
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([
+      { method: "POST", url: "https://api.meetstream.ai/api/v1/bots/create_bot", response: [
+        { status: 400, json: { message: "Unsupported or unconfigured provider deepgram_streaming" } },
+        { status: 201, json: { bot_id: BOT_ID, meeting_url: row.join_url } },
+      ] },
+    ], async (mock) => {
+      const result = await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
+      assert.deepEqual(result, { external_bot_id: row.external_bot_id, adopted: false });
+      assert.equal(mock.calls.length, 2);
+      const fallback = jsonBody(mock.calls[1]);
+      assert.ok(String(fallback.bot_message).includes(INVITE));
+      assert.ok(String(fallback.bot_message).includes("recording and transcribing"));
+      assert.equal(fallback.live_transcription_required, undefined);
+    });
+  });
+  assert.equal(joined, true);
+});
+
 test("native join messages do not trigger a duplicate live chat command on admission", async () => {
   let status = row.status;
   await withDatabase((sql, params) => {

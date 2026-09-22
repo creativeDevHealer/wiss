@@ -78,6 +78,98 @@ test("English bots enable sentence streaming with a purpose-bound webhook token"
   });
 });
 
+test("a rejected live configuration falls back once without changing meeting settings or leaking secrets", async (t) => {
+  const logs: string[] = [];
+  t.mock.method(console, "error", (line: string) => logs.push(line));
+  const joinMessage = "Open the live assistant: https://wiss.example.com/live/session-one/float";
+  await withFetch([{ ...CREATED, response: [
+    { status: 400, json: { message: "Unsupported or unconfigured provider deepgram_streaming. api key test-meetstream-key; callback_url https://wiss.example.com/hook?token=private-token; private meeting content" } },
+    { status: 201, json: { bot_id: UUID, meeting_url: INPUT.joinUrl } },
+  ] }], async (mock) => {
+    assert.deepEqual(await bot().dispatch({ ...INPUT, language: "en", joinMessage }), { externalBotId: ID, adopted: false });
+    assert.equal(mock.calls.length, 2);
+    const first = jsonBody(mock.calls[0]);
+    const fallback = jsonBody(mock.calls[1]);
+    assert.ok(first.live_transcription_required);
+    const { live_transcription_required: _live, recording_config: _recording, ...unchanged } = first;
+    assert.equal(fallback.bot_message, joinMessage);
+    assert.equal(fallback.deduplication_key, "wiss:session-one");
+    assert.deepEqual(fallback, { ...unchanged, recording_config: { transcript: { provider: { meetstream: { language: "en", translate: false } } } } });
+    assert.equal(mock.calls[1].headers.authorization, "Token test-meetstream-key");
+    assert.ok(mock.calls[1].signal);
+  });
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /unsupported_or_unconfigured/);
+  assert.match(logs[0], /deepgram_streaming/);
+  for (const secret of ["test-meetstream-key", "private-token", "private meeting content", "https://"]) {
+    assert.equal(logs[0].includes(secret), false);
+  }
+});
+
+test("a rejected post-call fallback is terminal and keeps only safe validation hints", async () => {
+  await withFetch([{ ...CREATED, response: [
+    { status: 400, json: { message: "unconfigured provider deepgram_streaming" } },
+    { status: 400, json: { message: "everyone_left_timeout must be at least 60 seconds; private meeting content", code: "test-meetstream-key" } },
+  ] }], async (mock) => {
+    const err = await rejection(bot().dispatch({ ...INPUT, language: "en" }));
+    assert.ok(err instanceof BotError);
+    assert.equal(err.retryable, false);
+    assert.equal(err.message, "meetstream dispatch 400 (validation_failed; fields=everyone_left_timeout)");
+    assert.equal(mock.calls.length, 2, "no third attempt with another configuration");
+  });
+});
+
+test("post-call dispatch validation never retries, including malformed provider errors", async () => {
+  for (const response of [
+    { status: 400, json: { message: "meeting_link is required; private meeting URL" } },
+    { status: 400, text: "<html>private provider detail</html>" },
+    { status: 400, json: { message: { callback_url: "private-token" } } },
+  ]) {
+    await withFetch([{ ...CREATED, response }], async (mock) => {
+      const err = await rejection(bot().dispatch(INPUT));
+      assert.ok(err instanceof BotError);
+      assert.equal(err.retryable, false);
+      assert.equal(err.message.includes("private"), false);
+      assert.equal(mock.calls.length, 1);
+    });
+  }
+});
+
+test("a fallback adopting an existing bot uses its persisted transcription mode", async () => {
+  for (const status of [200, 507]) {
+    for (const streaming of [false, true]) {
+      await withFetch([
+        { ...CREATED, response: [
+          { status: 400, json: { message: "unsupported provider" } },
+          { status, json: { bot_id: UUID, meeting_url: INPUT.joinUrl } },
+        ] },
+        details({ RequestPayload: JSON.stringify({ recording_config: { transcript: { provider: streaming ? { deepgram_streaming: {} } : { meetstream: {} } } } }) }),
+      ], async (mock) => {
+        const result = await bot().dispatch({ ...INPUT, language: "en" });
+        assert.equal(result.adopted, true);
+        assert.equal(result.liveTranscriptEnabled, streaming ? true : undefined);
+        assert.equal(mock.calls.length, 3);
+        assert.equal(mock.calls[2].method, "GET");
+        assert.equal(jsonBody(mock.calls[0]).deduplication_key, jsonBody(mock.calls[1]).deduplication_key);
+      });
+    }
+  }
+});
+
+test("ambiguous live dispatch outcomes never trigger a post-call fallback", async () => {
+  for (const response of [
+    { timeout: true as const }, { networkError: true as const },
+    { status: 201, json: {} }, { status: 201, text: "not JSON" },
+  ]) {
+    await withFetch([{ ...CREATED, response }], async (mock) => {
+      const err = await rejection(bot().dispatch({ ...INPUT, language: "en" }));
+      assert.ok(err instanceof BotError);
+      assert.equal(err.retryable, true);
+      assert.equal(mock.calls.length, 1);
+    });
+  }
+});
+
 test("Hebrew bots retain post-call transcription instead of selecting an unsupported streaming language", async () => {
   await withFetch([CREATED], async (mock) => {
     assert.equal((await bot().dispatch(INPUT)).liveTranscriptEnabled, undefined);
@@ -171,12 +263,15 @@ test("a replay for a different meeting is refused", async () => {
 
 test("credential, credit and conflict errors are terminal; temporary errors retry", async () => {
   for (const status of [401, 402, 403, 409, 408, 429, 500]) {
-    await withFetch([{ ...CREATED, response: { status, json: { message: "private provider detail" } } }], async () => {
-      const err = await rejection(bot().dispatch(INPUT));
-      assert.ok(err instanceof BotError);
-      assert.equal(err.retryable, [408, 429, 500].includes(status));
-      assert.equal(err.message.includes("private provider detail"), false);
-    });
+    for (const language of ["en", "he"]) {
+      await withFetch([{ ...CREATED, response: { status, json: { message: "private provider detail" } } }], async (mock) => {
+        const err = await rejection(bot().dispatch({ ...INPUT, language }));
+        assert.ok(err instanceof BotError);
+        assert.equal(err.retryable, [408, 429, 500].includes(status));
+        assert.equal(err.message.includes("private provider detail"), false);
+        assert.equal(mock.calls.length, 1);
+      });
+    }
   }
 });
 
