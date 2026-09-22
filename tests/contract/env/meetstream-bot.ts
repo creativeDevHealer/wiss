@@ -10,6 +10,11 @@ setEnv({
   MEETSTREAM_LIVE_TRANSCRIPTION: "true",
   BOT_IMAGE_URL: "https://wiss.example.com/brand/wiss-meeting-cover-video.png",
   BOT_IDLE_LEAVE_SECONDS: "300",
+  BOT_EMPTY_LEAVE_SECONDS: undefined,
+  STORAGE_DRIVER: "supabase",
+  STORAGE_BUCKET_PREFIX: "",
+  SUPABASE_URL: "https://storage.example.test",
+  SUPABASE_SERVICE_ROLE_KEY: "test-storage-key",
   VEXA_API_KEY: "legacy-key",
   VEXA_API_URL: "https://api.cloud.vexa.ai",
 });

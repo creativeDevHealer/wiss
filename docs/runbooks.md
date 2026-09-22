@@ -83,6 +83,28 @@ MeetStream if a configured native message still does not appear.
    the provider's recording and final transcript — check those
    sessions reached `captured` before closing the incident.
 
+## Bot stays after everyone leaves
+
+New MeetStream bots use `automatic_leave.everyone_left_timeout=60`, the
+[documented minimum](https://docs.meetstream.ai/guides/features/automatic-leave-configuration).
+The optional `BOT_EMPTY_LEAVE_SECONDS` overrides this (clamped to 60-1800 seconds).
+This applies after another participant has joined and then the bot is left alone;
+it does not shorten the ten-minute wait for the first participant, or the separate
+`BOT_IDLE_LEAVE_SECONDS` silence timeout (five minutes by default).
+
+MeetStream leaves and stops recording itself. Its stopped/processing status is
+picked up by the callback worker or the capture scan. Wiss waits for the audio
+to become available, saves it durably, and queues `ingest.finalise` for the usual
+transcription and summary pipeline. The recording grace period is a maximum
+wait for missing media, not an extra delay once audio is ready.
+
+Deploy the app and worker, then create a new bot; running bots retain the old
+creation-time timeout. Check `RequestPayload.automatic_leave` in bot details and
+the `bot.stopped` event reason. An additional notetaker still counts as another
+participant, so this empty-roster timer does not cover bot-only meetings with
+multiple notetakers. If audio is ready but processing stalls, check the capture
+scan and ingestion job queues.
+
 ## Bot live transcript missing
 
 Migration `0049_live_transcripts.sql` is required before deploying the live feed.
@@ -118,6 +140,33 @@ and [Deepgram languages](https://developers.deepgram.com/docs/models-languages-o
    keeps the full-recording transcription flow and snapshots the committed
    feed for speaker attribution. Housekeeping removes preview rows older than
    one day only after the session is ready, failed, cancelled or deleted.
+
+## Unattributed speakers or text during silence
+
+1. Check the session's `transcript_provenance`, provider snapshot, and the
+   utterances' `speaker_label` and `participant_id`. An undiarized recogniser
+   plus an empty provider transcript can leave every line unnamed even when
+   the provider roster contains the attendee's name.
+2. With speaker identification enabled, the batch worker can name speech from
+   exactly one observed, named provider attendee (excluding the configured bot
+   name). It does not infer attendance from the owner or calendar invitation,
+   and refuses this fallback for multiple voices or conflicting names.
+   `speaker_attribution=single_provider_participant` records this fallback.
+   The existing participant writer then links the name to a unique workspace
+   member; a shared name does not identify an account.
+3. Before grouping recognised segments, the worker checks the canonical audio
+   for near-silence at -55 dB lasting at least one second. Only segments fully
+   inside those intervals, away from speech boundaries, are excluded.
+   `silence_segments_removed` records the count. Text or ASR confidence alone
+   is not evidence that a line should be deleted.
+4. For an approved repair of a completed meeting, back up its rows, preserve
+   user edits and retained utterance IDs, and check summary/task citations
+   before deleting any line. Reindex only that session via `understand.embed`.
+   Do not replay summarisation or delivery just to repair speaker links: that
+   can replace tasks and send another summary email.
+5. Talk-time shares use attributed utterance durations. Longest monologue
+   requires an identified speaker and splits at pauses over 2.5 seconds; it
+   must not treat a full recording's silent gaps as continuous speech.
 
 ## ASR provider outage
 

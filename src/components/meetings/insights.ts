@@ -53,7 +53,7 @@ export function isQuestion(text: string): boolean {
 /**
  * The insights for a transcript, in the order it was spoken. Talk time is the
  * sum of each speaker's line lengths. A monologue is a run of consecutive
- * lines by one speaker, from its first word to its last.
+ * lines by one identified speaker, allowing pauses of at most 2.5 seconds.
  */
 export function meetingInsights(lines: readonly InsightLine[]): MeetingInsights {
   const talk = new Map<string, number>();
@@ -71,7 +71,11 @@ export function meetingInsights(lines: readonly InsightLine[]): MeetingInsights 
     last = Math.max(last, line.endMs);
     if (isQuestion(line.text)) questions++;
 
-    if (run && run.speaker === line.speaker) {
+    if (line.speaker === "unattributed") {
+      run = null;
+      continue;
+    }
+    if (run && run.speaker === line.speaker && line.startMs - runEnd <= 2500) {
       runEnd = Math.max(runEnd, line.endMs);
       run.durationMs = runEnd - run.startMs;
     } else {

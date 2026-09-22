@@ -8,10 +8,49 @@
 import "./env/schedule-ask";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignSpeakersByOverlap, assignSpeakersByText, mergeProviderTranscript } from "../../src/lib/server/adapters/asr";
+import { assignSpeakersByOverlap, assignSpeakersByText, assignSingleParticipant, excludeSilentSegments, mergeProviderTranscript } from "../../src/lib/server/adapters/asr";
 
 const seg = (start_ms: number, end_ms: number, text: string) => ({ start_ms, end_ms, text, speaker_label: null, confidence: null });
 const named = (start_ms: number, end_ms: number, speaker: string) => ({ start_ms, end_ms, speaker });
+
+test("a sole observed attendee names undiarized speech, excluding the notetaker", () => {
+  const original = [seg(60_000, 63_000, "I have a meeting"), seg(91_000, 97_000, "I will do it")];
+  const result = assignSingleParticipant(original, [{ name: "Aiden Lee" }, { name: "Wiss Notetaker (recording)" }], "Wiss Notetaker (recording)");
+  assert.equal(result.mapped, 2);
+  assert.deepEqual(result.segments.map(s => s.speaker_label), ["Aiden Lee", "Aiden Lee"]);
+  assert.equal(original[0].speaker_label, null);
+});
+
+test("a sole attendee replaces one anonymous voice but never several voices or a conflicting name", () => {
+  const roster = [{ name: "Aiden Lee" }];
+  const speech = { ...seg(0, 1000, "hello"), speaker_label: "S1" };
+  assert.equal(assignSingleParticipant([speech], roster, "Bot").segments[0].speaker_label, "Aiden Lee");
+  assert.equal(assignSingleParticipant([speech, { ...speech, speaker_label: "S2" }], roster, "Bot").mapped, 0);
+  assert.equal(assignSingleParticipant([speech, { ...speech, speaker_label: "Adir Cohen" }], roster, "Bot").mapped, 0);
+});
+
+test("missing, ambiguous and anonymous rosters cannot identify a speaker", () => {
+  for (const roster of [[], [{ name: null }], [{ name: " " }], [{ name: "S1" }], [{ name: "Unknown" }],
+    [{ name: "Aiden Lee" }, { name: null }], [{ name: "Aiden Lee" }, { name: "Adir Cohen" }]]) {
+    assert.equal(assignSingleParticipant([seg(0, 1000, "hello")], roster, "Bot").mapped, 0);
+  }
+});
+
+test("measured silence excludes hallucinations even with high confidence, not words spoken over audio", () => {
+  const text = "Microsoft Word 97-2003 Document MSWordDoc Word.Document.8";
+  const segments = [seg(0, 3620, text), seg(30_000, 35_180, text), seg(60_000, 63_000, text),
+    { ...seg(150_000, 153_000, text), confidence: 0.82 }];
+  const result = excludeSilentSegments(segments, [{ start_ms: 0, end_ms: 36_761 }, { start_ms: 140_359, end_ms: 195_669 }]);
+  assert.deepEqual(result, [segments[2]]);
+});
+
+test("silence filtering preserves speech overlaps, boundary timestamps and zero-duration segments", () => {
+  const segments = [seg(900, 2000, "overlap"), seg(1100, 1900, "boundary"), seg(1500, 4900, "end boundary"),
+    seg(2000, 2000, "unknown duration"), seg(1500, 3000, "silence")];
+  assert.deepEqual(excludeSilentSegments(segments, [{ start_ms: 1000, end_ms: 5000 }]), segments.slice(0, 4));
+  assert.deepEqual(excludeSilentSegments(segments, []), segments);
+  assert.deepEqual(excludeSilentSegments([seg(0, 500, "short pause")], [{ start_ms: 0, end_ms: 900 }]), [seg(0, 500, "short pause")]);
+});
 
 test("a segment overlapping named speech takes the name it overlaps most", () => {
   const { segments, mapped } = assignSpeakersByOverlap(

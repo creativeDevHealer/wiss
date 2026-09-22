@@ -6,6 +6,7 @@ import type { Principal } from "../../src/lib/server/auth";
 import { withUser } from "../../src/lib/server/db";
 import { readOwnedSession, type SessionRow } from "../../src/lib/server/sessions";
 import { ProblemError } from "../../src/lib/server/problem";
+import { bot } from "../../src/lib/server/adapters/bot";
 import { applyBotState, botJoinMessage, captureHandlers } from "../../src/lib/server/workers/capture";
 import { QUEUES, type JobRow } from "../../src/lib/server/jobs";
 import { handleFeedback, handleHelpNow, handleInterim, handleMute, handleSpeaking, handleWindow, loadContext } from "../../src/lib/server/realtime/pipeline";
@@ -190,6 +191,61 @@ function assistantRows(sql: string) {
   if (sql.startsWith("update app.suggestions")) return [{ id: "suggestion" }];
   throw new Error(`Unexpected query: ${sql}`);
 }
+
+test("automatic departure waits for audio, then saves it and queues processing for batch and streaming bots", async () => {
+  for (const streaming of [false, true]) {
+    let audioReady = false;
+    let saved = false;
+    let transitioned = false;
+    let jobs = 0;
+    const session = { ...row, status: "capturing" as const, live_transcript_enabled: streaming };
+    await withDatabase((sql, params) => {
+      if (sql.includes("from app.live_transcript_segments")) return [];
+      if (sql.startsWith("update app.sessions set provider_completed_at")) return [];
+      if (sql.startsWith("update app.sessions set status")) {
+        assert.equal(saved, true, "recording must be durable before capture finishes");
+        assert.equal(params[0], SESSION);
+        assert.equal(params[2], "captured");
+        assert.ok(params.includes(`${WORKSPACE}/${SESSION}/capture.wav`));
+        transitioned = true;
+        return [{ ...session, status: "captured" }];
+      }
+      if (sql.startsWith("insert into jobs.queue")) {
+        assert.equal(transitioned, true);
+        assert.equal(params[0], QUEUES.ingestFinalise);
+        assert.deepEqual(JSON.parse(String(params[1])), { session_id: SESSION, workspace_id: WORKSPACE });
+        jobs++;
+        return [{}];
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    }, async () => {
+      await withFetch([
+        { method: "GET", url: `${BOT_URL}/detail`, response: () => ({ json: { bot_details: {
+          BotID: BOT_ID, Status: !audioReady ? "Stopped" : streaming ? "MediaProcessing" : "Done",
+          RequestPayload: { recording_config: { transcript: { provider: streaming ? { deepgram_streaming: {} } : { meetstream: {} } } } },
+        } } }) },
+        { method: "GET", url: `${BOT_URL}/get_audio`, response: () => audioReady
+          ? { json: { audio_url: "https://media.example.test/recording.wav" } } : { status: 202 } },
+        { method: "GET", url: `${BOT_URL}/transcriptions`, response: { json: { transcriptions: [] } } },
+        { method: "GET", url: `${BOT_URL}/get_participants`, response: { json: [] } },
+        { method: "GET", url: "https://media.example.test/recording.wav", response: { body: Buffer.from("RIFF-audio"), headers: { "content-type": "audio/wav" } } },
+        { method: "POST", url: `https://storage.example.test/storage/v1/object/media-raw/${WORKSPACE}/${SESSION}/capture.wav`, response: () => {
+          saved = true;
+          return { json: {} };
+        } },
+      ], async () => {
+        assert.equal(await applyBotState(session, await bot().status(session.external_bot_id!)), "awaiting_recording:pending");
+        assert.equal(jobs, 0);
+        assert.equal(saved, false);
+        audioReady = true;
+        assert.equal(await applyBotState(session, await bot().status(session.external_bot_id!)), "captured");
+        assert.equal(jobs, 1);
+        await applyBotState({ ...session, status: "captured" }, { state: "done" });
+        assert.equal(jobs, 1, "duplicate completion must not queue ingestion again");
+      });
+    });
+  }
+});
 
 test("the owner can load the assistant and its live session", async () => {
   await withDatabase(assistantRows, async () => {

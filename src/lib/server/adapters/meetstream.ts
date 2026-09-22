@@ -192,7 +192,7 @@ export function meetstreamAdapter(): BotAdapter {
           automatic_leave: {
             waiting_room_timeout: 600,
             no_one_joined_timeout: 600,
-            everyone_left_timeout: env.botIdleLeaveSeconds,
+            everyone_left_timeout: env.botEmptyLeaveSeconds,
             voice_inactivity_timeout: env.botIdleLeaveSeconds,
           },
         }),

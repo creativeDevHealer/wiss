@@ -10,6 +10,8 @@ import {
   AsrError,
   assignSpeakersByOverlap,
   assignSpeakersByText,
+  assignSingleParticipant,
+  excludeSilentSegments,
   mergeProviderTranscript,
   groupIntoUtterances,
   isFallbackWorthy,
@@ -18,7 +20,7 @@ import {
   type AsrSegment,
 } from "../adapters/asr";
 import type { ProviderParticipant, ProviderSegment } from "../adapters/bot";
-import { MediaError, toCanonical } from "../media";
+import { detectSilences, MediaError, toCanonical } from "../media";
 import { env } from "../env";
 import { normaliseForStorage } from "../hebrew";
 import { calendarAttendees, mergeRoster, writeParticipants } from "../participants";
@@ -181,7 +183,11 @@ const transcribe: Handler = async (payload, job) => {
       await failSession(sessionId, recognised.failure, recognised.detail);
       return { failed: recognised.failure };
     }
-    result = recognised.result;
+    // The recogniser's confidence alone does not exclude hallucinations on silence.
+    const silences = await detectSilences(audio, { noiseDb: -55, minSeconds: 1 });
+    const audible = excludeSilentSegments(recognised.result.segments, silences);
+    provenance.silence_segments_removed = recognised.result.segments.length - audible.length;
+    result = { ...recognised.result, segments: audible };
     provenance.source = provenance.source ?? "asr";
     provenance.recogniser = result.model;
     provenance.vocabulary_terms = vocabulary.length;
@@ -225,6 +231,13 @@ const transcribe: Handler = async (payload, job) => {
     }
   }
 
+  if (diarize && session.source === "bot" && snapshot?.participants?.length) {
+    const named = assignSingleParticipant(result.segments, snapshot.participants, env.botDisplayName);
+    if (named.mapped) {
+      result = { ...result, segments: named.segments, diarized: true };
+      provenance.speaker_attribution = "single_provider_participant";
+    }
+  }
   if (!diarize) result = { ...result, segments: result.segments.map((s) => ({ ...s, speaker_label: null })), diarized: false };
 
   // FR-ASR-016: paragraphs, not a line per recogniser segment.

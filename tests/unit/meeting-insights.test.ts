@@ -70,3 +70,18 @@ test("a monologue that is later overtaken is not the longest", () => {
     durationMs: 40_000,
   });
 });
+
+test("long pauses split one speaker's monologue without adding silence to talk time", () => {
+  const lines = [line("a", 60_000, 63_000), line("a", 91_000, 97_000), line("a", 99_000, 102_000), line("a", 120_000, 129_000)];
+  const out = meetingInsights(lines);
+  assert.deepEqual(out.longestMonologue, { speaker: "a", startId: lines[1].id, startMs: 91_000, durationMs: 11_000 });
+  assert.equal(out.speakers[0].talkMs, 21_000);
+});
+
+test("unattributed speech remains in talk totals but cannot form a known speaker's monologue", () => {
+  const lines = [line("a", 0, 1000), line("unattributed", 1000, 10_000), line("a", 10_000, 12_000)];
+  const out = meetingInsights(lines);
+  assert.deepEqual(out.longestMonologue, { speaker: "a", startId: lines[2].id, startMs: 10_000, durationMs: 2000 });
+  assert.equal(out.speakers.find(s => s.speaker === "unattributed")?.talkMs, 9000);
+  assert.equal(meetingInsights([lines[1]]).longestMonologue, null);
+});

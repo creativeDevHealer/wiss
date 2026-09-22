@@ -56,6 +56,45 @@ export interface AsrResult {
   diarized: boolean;
 }
 
+/** Drop only segments contained in measured near-silence, away from speech boundaries. */
+export function excludeSilentSegments(
+  segments: AsrSegment[],
+  silences: { start_ms: number; end_ms: number }[],
+): AsrSegment[] {
+  return segments.filter(s => !silences.some(quiet =>
+    quiet.end_ms - quiet.start_ms >= 1000 && s.end_ms > s.start_ms &&
+    s.start_ms >= quiet.start_ms + (quiet.start_ms === 0 ? 0 : 200) &&
+    s.end_ms <= quiet.end_ms - 200,
+  ));
+}
+
+/** A sole observed attendee can name undiarized speech; invitees and ownership cannot. */
+export function assignSingleParticipant(
+  segments: AsrSegment[],
+  participants: { name: string | null }[],
+  botName: string,
+): { segments: AsrSegment[]; mapped: number } {
+  const key = (name: string) => normaliseForStorage(name).toLowerCase();
+  const people = participants.filter(p => !p.name || key(p.name) !== key(botName));
+  if (people.length !== 1 || !people[0].name) return { segments, mapped: 0 };
+  const name = normaliseForStorage(people[0].name);
+  if (!name || isAnonymous(name) || /^(unknown|speaker|participant|\?)$/i.test(name)) return { segments, mapped: 0 };
+  const anonymous = new Set<string>();
+  for (const s of segments) {
+    if (!s.speaker_label) continue;
+    if (isAnonymous(s.speaker_label)) anonymous.add(s.speaker_label);
+    else if (key(s.speaker_label) !== key(name)) return { segments, mapped: 0 };
+  }
+  if (anonymous.size > 1) return { segments, mapped: 0 };
+  let mapped = 0;
+  const labelled = segments.map(s => {
+    if (s.speaker_label === name) return s;
+    mapped++;
+    return { ...s, speaker_label: name };
+  });
+  return { segments: labelled, mapped };
+}
+
 export interface AsrOptions {
   language: string;
   filename: string;

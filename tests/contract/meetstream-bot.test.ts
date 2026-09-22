@@ -43,7 +43,7 @@ test("dispatch sends Token authentication, bot image, language and session-bound
     assert.equal(body.video_required, false);
     assert.equal(body.deduplication_key, "wiss:session-one");
     assert.deepEqual(body.recording_config, { transcript: { provider: { meetstream: { language: "he", translate: false } } } });
-    assert.deepEqual(body.automatic_leave, { waiting_room_timeout: 600, no_one_joined_timeout: 600, everyone_left_timeout: 300, voice_inactivity_timeout: 300 });
+    assert.deepEqual(body.automatic_leave, { waiting_room_timeout: 600, no_one_joined_timeout: 600, everyone_left_timeout: 60, voice_inactivity_timeout: 300 });
     const callback = new URL(String(body.callback_url));
     assert.equal(callback.origin, "https://wiss.example.com");
     assert.equal(callback.searchParams.get("session_id"), INPUT.sessionId);
@@ -83,6 +83,18 @@ test("Hebrew bots retain post-call transcription instead of selecting an unsuppo
     assert.equal((await bot().dispatch(INPUT)).liveTranscriptEnabled, undefined);
     assert.equal(jsonBody(mock.calls[0]).live_transcription_required, undefined);
   });
+});
+
+test("empty meetings leave after one minute without shortening silence or pre-meeting waits", async () => {
+  for (const language of ["en", "he"]) {
+    await withFetch([CREATED], async (mock) => {
+      await bot().dispatch({ ...INPUT, language });
+      assert.deepEqual(jsonBody(mock.calls[0]).automatic_leave, {
+        waiting_room_timeout: 600, no_one_joined_timeout: 600,
+        everyone_left_timeout: 60, voice_inactivity_timeout: 300,
+      });
+    });
+  }
 });
 
 test("adopting an older batch bot does not falsely enable the live feed", async () => {
