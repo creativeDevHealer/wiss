@@ -35,6 +35,24 @@ on HTTPS deployments. Optional workspace webhooks use a separate
 `BOT_IMAGE_URL` must be public HTTPS. Run `node scripts/meetstream-setup.mjs --check`
 for a read-only authentication check; no bot is created or billed.
 
+For the meeting cover, use `/brand/wiss-meeting-cover-video.png`, the opaque,
+lightly denoised 1080p export. Keep `/brand/wiss-meeting-cover-2k.png` as the original.
+If the public PNG is sharp but the camera tile is not, check Google Meet's
+Settings > Video > Receive resolution (720p or 1080p). The documented
+`send_image` request has no output-resolution control; persistent sender-side
+blur needs investigation by MeetStream, not a larger source PNG.
+The participant-list initial is expected for anonymous Google Meet bots. A
+custom profile photo requires a configured signed-in Google account, which is
+not enabled in this integration.
+
+The assistant chat invitation is sent only after the bot reaches `capturing`
+(admitted), once per successful status transition. It points directly to the
+compact `/live/<id>/float` view and preserves that destination through sign-in.
+The URL is not a public share or bearer credential. Only `owner_user_id` may use
+the assistant, its SSE stream, its actions and the live transcript endpoint;
+workspace administration and meeting shares do not grant that access.
+Disabling the recording notice omits that text but still sends the assistant link.
+
 1. Confirm it is the provider: `ops.mjs dead --queue capture.dispatch` — the
    `last_error` column carries the provider's status and message — and
    `GET /api/v1/health` (`bots`, `botWebhooks`). HTTP 402 means insufficient

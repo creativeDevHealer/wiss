@@ -1,6 +1,7 @@
 import "./env/meetstream-bot";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
 import { mapMeetstreamBot, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
 import { meetstreamEvent } from "../../src/lib/server/adapters/meetstream-webhook";
@@ -35,7 +36,8 @@ test("dispatch sends Token authentication, bot image, language and session-bound
     const body = jsonBody(call);
     assert.equal(body.meeting_link, INPUT.joinUrl);
     assert.equal(body.bot_name, INPUT.displayName);
-    assert.equal(body.bot_image_url, "https://wiss.example.com/brand/wiss-meeting-cover-2k.png");
+    assert.equal(body.bot_image_url, "https://wiss.example.com/brand/wiss-meeting-cover-video.png");
+    assert.equal(body.google_meet, undefined, "Google Meet must continue to join as a guest");
     assert.equal(body.video_required, false);
     assert.equal(body.deduplication_key, "wiss:session-one");
     assert.deepEqual(body.recording_config, { transcript: { provider: { meetstream: { language: "he", translate: false } } } });
@@ -198,12 +200,25 @@ test("stop uses remove_bot, and announcements use send_message", async () => {
   });
 });
 
-test("the meeting cover is also sent to the bot camera for the session cap", async () => {
+test("the video-optimized meeting cover is sent to the bot camera for the session cap", async () => {
   await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_image`, response: { json: { status: "accepted" } } }], async (mock) => {
     await bot().showImage!(ID, 3600);
-    assert.deepEqual(jsonBody(mock.calls[0]), { img_url: "https://wiss.example.com/brand/wiss-meeting-cover-2k.png", display_duration: 3600 });
+    assert.deepEqual(jsonBody(mock.calls[0]), { img_url: "https://wiss.example.com/brand/wiss-meeting-cover-video.png", display_duration: 3600 });
     assert.equal(mock.calls[0].headers.authorization, "Token test-meetstream-key");
   });
+});
+
+test("the video cover is an opaque 1080p PNG and the original 4K artwork is retained", () => {
+  const optimized = readFileSync(new URL("../../public/brand/wiss-meeting-cover-video.png", import.meta.url));
+  const original = readFileSync(new URL("../../public/brand/wiss-meeting-cover-2k.png", import.meta.url));
+  assert.equal(optimized.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(optimized.readUInt32BE(16), 1920);
+  assert.equal(optimized.readUInt32BE(20), 1080);
+  assert.equal(optimized[24], 8, "eight bits per channel");
+  assert.equal(optimized[25], 2, "RGB without transparency or an indexed palette");
+  assert.ok(optimized.length < original.length / 2);
+  assert.equal(original.readUInt32BE(16), 3840);
+  assert.equal(original.readUInt32BE(20), 2160);
 });
 
 test("legacy Vexa sessions still use Vexa after the provider switch", async () => {

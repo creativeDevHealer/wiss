@@ -1,6 +1,7 @@
 import "server-only";
 import { withUser } from "../db";
 import { problem } from "../problem";
+import { assertSessionOwner } from "../sessions";
 import { nameKey } from "../participants";
 import { readPlan } from "../quota";
 import { llm } from "../adapters/llm";
@@ -189,13 +190,15 @@ async function readProfileAndUser(db: import("../db").Db, userId: string) {
 /**
  * Everything one assistant call needs, read as the caller so RLS decides
  * reachability. A session the caller cannot read is a 404 here, exactly as it
- * is everywhere else. §12.1: "re-verified against RLS on open".
+ * is everywhere else. Ownership is required in addition to RLS: sharing a
+ * meeting or administering its workspace never grants its private assistant.
  */
 export async function loadContext(principal: Principal, sessionId: string): Promise<AssistantContext> {
   return withUser(principal.userId, async (db) => {
     const s = await db.maybe<{
       id: string;
       workspace_id: string;
+      owner_user_id: string;
       status: string;
       source: string;
       language: string;
@@ -205,7 +208,7 @@ export async function loadContext(principal: Principal, sessionId: string): Prom
       can_write: boolean;
       features: Record<string, boolean> | null;
     }>(
-      `select s.id, s.workspace_id, s.status::text as status, s.source::text as source,
+      `select s.id, s.workspace_id, s.owner_user_id, s.status::text as status, s.source::text as source,
               s.language::text as language, s.title, s.assistant_enabled,
               to_jsonb(s)->'assistant_override' as override,
               s.id in (select app.writable_session_ids()) as can_write,
@@ -216,6 +219,7 @@ export async function loadContext(principal: Principal, sessionId: string): Prom
       [sessionId],
     );
     if (!s) throw problem.notFound("session");
+    assertSessionOwner(s, principal.userId);
     const features = s.features ?? (await readPlan(db, principal.planCode)).features;
     const { profile, userName, company } = await readProfileAndUser(db, principal.userId);
     const override = sanitizeOverride(s.override);
@@ -249,7 +253,7 @@ export function isLive(status: string): boolean {
 /** The checks every assistant action shares. */
 export function assertUsable(ctx: AssistantContext, options: { requireEnabled: boolean }): void {
   if (!ctx.canWrite) {
-    throw problem.forbidden("Only the meeting's owner or an admin of its workspace can use the assistant for it.");
+    throw problem.forbidden("Only the meeting's owner can use its private assistant.");
   }
   if (!ctx.entitled.assistant) throw problem.planRequired("assistant");
   if (!isLive(ctx.session.status)) {
@@ -763,7 +767,7 @@ export async function handleInterim(
 ): Promise<{ points: string[]; as_of_ms: number }> {
   const ctx = await loadContext(principal, sessionId);
   if (!ctx.canWrite) {
-    throw problem.forbidden("Only the meeting's owner or an admin of its workspace can use the assistant for it.");
+    throw problem.forbidden("Only the meeting's owner can use its private assistant.");
   }
   if (!ctx.entitled.live_interim) throw problem.planRequired("live_interim");
   if (!isLive(ctx.session.status)) {
@@ -784,8 +788,9 @@ export async function handleInterim(
   return { points, as_of_ms: all.endMs };
 }
 
-/** `feedback` (FR-RTA-009): stored for tuning. RLS lets only a writer rate. */
+/** `feedback` (FR-RTA-009): only the assistant's owner can rate its suggestions. */
 export async function handleFeedback(principal: Principal, sessionId: string, id: string, value: 1 | -1) {
+  await assertWritable(principal, sessionId);
   const row = await withUser(principal.userId, (db) =>
     db.maybe("update app.suggestions set feedback = $3 where id = $1 and session_id = $2 returning id", [
       id,
@@ -799,13 +804,14 @@ export async function handleFeedback(principal: Principal, sessionId: string, id
 
 async function assertWritable(principal: Principal, sessionId: string) {
   const row = await withUser(principal.userId, (db) =>
-    db.maybe<{ writable: boolean }>(
-      "select id in (select app.writable_session_ids()) as writable from app.sessions where id = $1",
+    db.maybe<{ writable: boolean; owner_user_id: string }>(
+      "select owner_user_id, id in (select app.writable_session_ids()) as writable from app.sessions where id = $1",
       [sessionId],
     ),
   );
   if (!row) throw problem.notFound("session");
-  if (!row.writable) throw problem.forbidden("Only the meeting's owner or an admin can do this.");
+  assertSessionOwner(row, principal.userId);
+  if (!row.writable) throw problem.forbidden("Only the meeting's owner can do this.");
 }
 
 /** `mute_suggestions` (FR-RTA-008): the panel stays open, generation stops. */

@@ -1,0 +1,186 @@
+import "./env/meetstream-bot";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Pool } from "pg";
+import type { Principal } from "../../src/lib/server/auth";
+import { withUser } from "../../src/lib/server/db";
+import { readOwnedSession, type SessionRow } from "../../src/lib/server/sessions";
+import { ProblemError } from "../../src/lib/server/problem";
+import { applyBotState, botJoinMessage } from "../../src/lib/server/workers/capture";
+import { handleFeedback, handleHelpNow, handleInterim, handleMute, handleSpeaking, handleWindow, loadContext } from "../../src/lib/server/realtime/pipeline";
+import { openAssistantStream } from "../../src/lib/server/realtime/sse";
+import { jsonBody, withFetch } from "./harness";
+
+const OWNER = "01H00000000000000000000001";
+const OTHER = "01H00000000000000000000002";
+const SESSION = "01H00000000000000000000003";
+const WORKSPACE = "01H00000000000000000000004";
+const BOT_ID = "604c0a0b-973d-4eb1-a5bf-2c7513f6bbe0";
+const BOT_URL = `https://api.meetstream.ai/api/v1/bots/${BOT_ID}`;
+const INVITE = `https://wiss.example.com/live/${SESSION}/float`;
+const row: SessionRow & { plan_cap: number; features: Record<string, boolean> } = {
+  id: SESSION, owner_user_id: OWNER, workspace_id: WORKSPACE, status: "joining",
+  source: "bot", language: "en", title: "Private meeting", assistant_enabled: true,
+  external_bot_id: `meetstream:${BOT_ID}:meet:abc-defg-hij`,
+  plan_cap: 3600, features: { assistant: true, live_interim: true },
+  platform: "meet", failure_code: null, failure_detail: null, scheduled_at: null,
+  started_at: null, ended_at: null, duration_seconds: null, billable_seconds: null,
+  has_video: false, media_key: null, media_bytes: null, media_sha256: null,
+  canonical_key: null, playback_key: null, join_url: "https://meet.google.com/abc-defg-hij",
+  folder_id: null, calendar_event_id: null, summary_stale: false,
+  status_changed_at: new Date(), created_at: new Date(), assistant_override: null,
+  sweep_count: 0, diarized: null, transcript_provenance: null, provider_transcript_key: null,
+  delayed_at: null, chunk_mime: null, chunks_signed: 0, chunk_count: null,
+  last_chunk_at: null, provider_last_segment_at: null, provider_last_segment_end_ms: null,
+  leave_requested_at: null, provider_completed_at: null,
+};
+const principal = (userId: string, role: Principal["role"] = "member"): Principal => ({
+  userId, workspaceId: WORKSPACE, role, email: "test@example.com", planCode: "pro", aal: "aal1", mfaEnabled: false,
+});
+
+/** Real repository functions, with both pg pools replaced so tests never touch a database. */
+async function withDatabase(answer: (sql: string, params: readonly unknown[]) => unknown[], run: () => Promise<void>) {
+  const pools = (globalThis as typeof globalThis & { __wissPools: { api: Pool | null; service: Pool | null } }).__wissPools;
+  const before = { ...pools };
+  const unexpected: string[] = [];
+  const pool = {
+    async connect() {
+      return {
+        async query(sql: string, params: readonly unknown[] = []) {
+          if (/^(begin|commit|rollback)/i.test(sql)) return { rows: [], rowCount: 0 };
+          try {
+            const rows = answer(sql, params);
+            return { rows, rowCount: rows.length };
+          } catch (err) {
+            unexpected.push(sql);
+            throw err;
+          }
+        },
+        release() {},
+      };
+    },
+  } as unknown as Pool;
+  pools.api = pool;
+  pools.service = pool;
+  try { await run(); } finally {
+    Object.assign(pools, before);
+    assert.deepEqual(unexpected, [], "unexpected database operations");
+  }
+}
+
+const notFound = (err: unknown) => err instanceof ProblemError && err.status === 404;
+const message = (overrides: Partial<Parameters<typeof botJoinMessage>[0]> = {}) => botJoinMessage({
+  sessionId: SESSION, language: "en", displayName: "Wiss Notetaker (recording)",
+  appUrl: "https://wiss.example.com", announceRecording: true, ...overrides,
+});
+
+test("admission message includes an owner-only assistant destination without a bearer token", () => {
+  const text = message()!;
+  assert.match(text, /recording and transcribing/);
+  assert.ok(text.includes(INVITE));
+  assert.match(text, /Only the person who added this notetaker/);
+  const url = new URL(text.match(/https:\/\/\S+/)![0]);
+  assert.equal(url.search, "");
+  assert.equal(url.hash, "");
+});
+
+test("turning off the recording notice does not remove the assistant invitation", () => {
+  const text = message({ announceRecording: false })!;
+  assert.equal(text.includes("recording and transcribing"), false);
+  assert.ok(text.startsWith(`Open the live assistant: ${INVITE}`));
+});
+
+test("the invitation follows the meeting language and keeps its URL intact", () => {
+  const text = message({ language: "he", announceRecording: false })!;
+  assert.ok(text.includes(INVITE));
+  assert.match(text, /[\u0590-\u05ff]/);
+  assert.equal(text.includes("Open the live assistant"), false);
+});
+
+test("a local, malformed or credential-bearing app URL is never posted in meeting chat", () => {
+  for (const appUrl of ["http://localhost:3000", "not-a-url", "https://user:secret@wiss.example.com"]) {
+    assert.equal(message({ appUrl, announceRecording: false }), null);
+    assert.match(message({ appUrl })!, /recording and transcribing/);
+    assert.equal(message({ appUrl })!.includes("secret"), false);
+  }
+});
+
+test("the bot posts exactly once after admission, not while joining or waiting", async () => {
+  let status = row.status;
+  await withDatabase((sql, params) => {
+    if (sql.startsWith("update app.sessions")) {
+      if (!(params[1] as string[]).includes(status)) return [];
+      status = params[2] as SessionRow["status"];
+      return [{ ...row, status }];
+    }
+    if (sql.includes("from app.users u")) return [];
+    if (sql.includes("announce_on_join")) return [{ announce: true }];
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([
+      { method: "POST", url: `${BOT_URL}/send_message`, response: { json: { status: "accepted" } } },
+      { method: "POST", url: `${BOT_URL}/send_image`, response: { json: { status: "accepted" } } },
+    ], async (mock) => {
+      await applyBotState(row, { state: "joining" });
+      await applyBotState(row, { state: "waiting_room" });
+      assert.equal(mock.calls.length, 0);
+      await applyBotState({ ...row, status }, { state: "capturing" });
+      assert.equal(mock.calls[0].url, `${BOT_URL}/send_message`);
+      assert.ok(String(jsonBody(mock.calls[0]).message).includes(INVITE));
+      await applyBotState(row, { state: "capturing" });
+      await applyBotState({ ...row, status }, { state: "capturing" });
+      assert.equal(mock.calls.filter(call => call.url.endsWith("/send_message")).length, 1);
+    });
+  });
+});
+
+function assistantRows(sql: string) {
+  if (sql.includes("from app.sessions")) return [{ ...row, status: "capturing", can_write: true, writable: true }];
+  if (sql.includes("from app.assistant_profiles")) return [];
+  if (sql.includes("from app.users")) return [{ display_name: "Owner" }];
+  if (sql.startsWith("update app.suggestions")) return [{ id: "suggestion" }];
+  throw new Error(`Unexpected query: ${sql}`);
+}
+
+test("the owner can load the assistant and its live session", async () => {
+  await withDatabase(assistantRows, async () => {
+    const ctx = await loadContext(principal(OWNER), SESSION);
+    assert.equal(ctx.canWrite, true);
+    assert.equal(ctx.session.id, SESSION);
+    assert.equal(ctx.entitled.assistant, true);
+    assert.equal((await withUser(OWNER, db => readOwnedSession(db, SESSION, OWNER))).id, SESSION);
+    assert.deepEqual(await handleMute(principal(OWNER), SESSION, false), { muted: false });
+    assert.deepEqual(await handleFeedback(principal(OWNER), SESSION, "suggestion", 1), { ok: true });
+  });
+});
+
+test("shared users and workspace admins cannot load somebody else's assistant or live transcript", async () => {
+  await withDatabase(assistantRows, async () => {
+    for (const role of ["viewer", "member", "admin"] as const) {
+      await assert.rejects(loadContext(principal(OTHER, role), SESSION), notFound);
+      await assert.rejects(withUser(OTHER, db => readOwnedSession(db, SESSION, OTHER)), notFound);
+    }
+  });
+});
+
+test("an admin cannot bypass owner checks through SSE, feedback, mute, speech or generation", async () => {
+  await withDatabase(assistantRows, async () => {
+    await withFetch([], async () => {
+      const admin = principal(OTHER, "admin");
+      await assert.rejects(openAssistantStream(admin, SESSION, new Request(`https://wiss.example.com/api/v1/sessions/${SESSION}/assistant/stream`)), notFound);
+      await assert.rejects(handleFeedback(admin, SESSION, "suggestion", 1), notFound);
+      await assert.rejects(handleMute(admin, SESSION, true), notFound);
+      await assert.rejects(handleSpeaking(admin, SESSION, 1000), notFound);
+      await assert.rejects(handleWindow(admin, SESSION, { segments: [] }), notFound);
+      await assert.rejects(handleHelpNow(admin, SESSION, { segments: [] }), notFound);
+      await assert.rejects(handleInterim(admin, SESSION, { segments: [] }), notFound);
+    });
+  });
+});
+
+test("a missing session and somebody else's session give the same not-found result", async () => {
+  await withDatabase(() => [], async () => {
+    await assert.rejects(loadContext(principal(OWNER), SESSION), notFound);
+    await assert.rejects(withUser(OWNER, db => readOwnedSession(db, SESSION, OWNER)), notFound);
+  });
+});

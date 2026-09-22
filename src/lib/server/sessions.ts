@@ -456,6 +456,17 @@ export async function readSession(db: Db, sessionId: string): Promise<SessionRow
   return row;
 }
 
+/** Live assistance is personal, even when an admin or recipient can read the meeting. */
+export function assertSessionOwner(session: Pick<SessionRow, "owner_user_id">, userId: string): void {
+  if (session.owner_user_id !== userId) throw problem.notFound("session");
+}
+
+export async function readOwnedSession(db: Db, sessionId: string, userId: string): Promise<SessionRow> {
+  const session = await readSession(db, sessionId);
+  assertSessionOwner(session, userId);
+  return session;
+}
+
 /** The next job for a session that has just become durable. */
 export async function advanceAfterCapture(db: Db, session: SessionRow): Promise<void> {
   await enqueue(

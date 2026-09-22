@@ -6,7 +6,7 @@ import { requireWriter, requireVerifiedEmail } from "../auth";
 import { audit } from "../audit";
 import { drainSoon, enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { hold as holdQuota, readPlan, readQuota, requireFeature, requireSeconds } from "../quota";
-import { cancelSession, CANCELLABLE, estimateSeconds, readSession, type SessionRow } from "../sessions";
+import { cancelSession, CANCELLABLE, estimateSeconds, readOwnedSession, type SessionRow } from "../sessions";
 import { BUCKETS, objectKey, signUpload } from "../storage";
 import { asr, AsrError } from "../adapters/asr";
 import { bot } from "../adapters/bot";
@@ -603,7 +603,7 @@ async function botSegments(session: SessionRow): Promise<LiveSegment[]> {
 export const GET_live = route(async ({ principal, params, url }) => {
   const raw = Number(url.searchParams.get("after_ms") ?? 0);
   const after = Number.isFinite(raw) ? Math.max(0, raw) : 0;
-  const session = await withUser(principal.userId, (db) => readSession(db, params.id));
+  const session = await withUser(principal.userId, (db) => readOwnedSession(db, params.id, principal.userId));
 
   let segments: LiveSegment[] = [];
   if (session.source === "bot") {

@@ -17,7 +17,7 @@ export const captureHe = {
     comparePlans: "השוואת חבילות",
     toMeeting: "מעבר לפגישה",
     notFound: "הפגישה לא נמצאה, או שאין לכם גישה אליה.",
-    ownersOnly: "העוזר זמין רק לבעלי הפגישה ולמנהלי סביבת העבודה.",
+    ownersOnly: "העוזר זמין רק לבעלי הפגישה.",
     assistantTitle: "העוזר בזמן אמת",
     liveTranscript: "תמלול חי",
     source: "מקור: {name}",
@@ -1020,7 +1020,7 @@ export const captureHe = {
       description: "המערכת תזהה מי אמר מה ותסמן כל דובר בצבע שונה בתמלול",
     },
     announce: {
-      title: "הודעה בצ׳אט הפגישה",
+      title: "הודעת הקלטה בצ׳אט הפגישה",
       unsupported:
         "ספק הבוטים הנוכחי לא מאפשר לכתוב בצ׳אט של הפגישה, ולכן ההודעה לא תישלח. שם הבוט ברשימת המשתתפים מציין בכל מקרה שהוא מקליט",
       description: "כשהבוט נכנס, הוא כותב בצ׳אט שהפגישה מוקלטת ומתומללת, כדי שכל המשתתפים יידעו",
@@ -1212,7 +1212,7 @@ export const captureEn: Mirror<typeof captureHe> = {
     comparePlans: "Compare plans",
     toMeeting: "Go to the meeting",
     notFound: "We couldn't find this meeting, or you don't have access to it.",
-    ownersOnly: "The assistant is available only to the meeting's owner and workspace admins.",
+    ownersOnly: "The assistant is available only to the meeting's owner.",
     assistantTitle: "Live assistant",
     liveTranscript: "Live transcript",
     source: "Source: {name}",
@@ -2214,7 +2214,7 @@ export const captureEn: Mirror<typeof captureHe> = {
       description: "The system detects who said what and marks each speaker in a different colour in the transcript",
     },
     announce: {
-      title: "Message in the meeting chat",
+      title: "Recording notice in the meeting chat",
       unsupported:
         "The current notetaker provider can't post in the meeting chat, so no message will be sent. The notetaker's name in the participant list says it's recording either way",
       description: "When the notetaker joins, it posts in the chat that the meeting is being recorded and transcribed, so everyone knows",

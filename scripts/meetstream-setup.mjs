@@ -19,7 +19,7 @@ const values = {
   MEETSTREAM_API_URL: production.MEETSTREAM_API_URL || "https://api.meetstream.ai/api/v1",
   MEETSTREAM_API_KEY: production.MEETSTREAM_API_KEY,
   MEETSTREAM_CALLBACK_SECRET: production.MEETSTREAM_CALLBACK_SECRET || randomBytes(32).toString("hex"),
-  BOT_IMAGE_URL: production.BOT_IMAGE_URL || new URL("/brand/wiss-meeting-cover-2k.png", appUrl).href,
+  BOT_IMAGE_URL: production.BOT_IMAGE_URL || new URL("/brand/wiss-meeting-cover-video.png", appUrl).href,
 };
 
 function update(text, settings) {

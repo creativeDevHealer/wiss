@@ -97,7 +97,33 @@ const dispatchBot: Handler = async (payload) => {
 // Applying the provider's state
 // ---------------------------------------------------------------------------
 
-/** FR-CAP-042: the in-meeting announcement, when the account wants it and the provider can. */
+/** A public chat link is a destination, never an authorization token. */
+export function botJoinMessage(input: {
+  sessionId: string;
+  language: "he" | "en";
+  displayName: string;
+  appUrl: string;
+  announceRecording: boolean;
+}): string | null {
+  const parts: string[] = [];
+  if (input.announceRecording) {
+    parts.push(input.language === "en"
+      ? `${input.displayName} is recording and transcribing this meeting. Participants who do not consent can ask for it to be stopped.`
+      : `${input.displayName} מקליט ומתמלל את הפגישה הזו. מי שאינו מסכים יכול לבקש לעצור את ההקלטה.`);
+  }
+  try {
+    const url = new URL(`/live/${encodeURIComponent(input.sessionId)}/float`, input.appUrl);
+    // Local development URLs are not reachable by meeting participants.
+    if (url.protocol === "https:" && !url.username && !url.password) {
+      parts.push(input.language === "en"
+        ? `Open the live assistant: ${url.href}\nOnly the person who added this notetaker can access it. Sign in with the same Wiss account.`
+        : `פתיחת העוזר בזמן אמת: ${url.href}\nהגישה זמינה רק למי שהוסיף את הבוט לפגישה. יש להתחבר עם אותו חשבון Wiss.`);
+    }
+  } catch { /* A bad APP_URL must not interrupt the recording. */ }
+  return parts.join("\n\n") || null;
+}
+
+/** Post the assistant invitation on admission; the recording notice remains optional. */
 async function announceJoin(session: SessionRow): Promise<string> {
   if (!bot(session.external_bot_id).supportsAnnounce || !session.external_bot_id) return "unsupported";
   const pref = await withService((db) =>
@@ -107,12 +133,14 @@ async function announceJoin(session: SessionRow): Promise<string> {
       [session.owner_user_id],
     ),
   );
-  if (pref?.announce === false) return "declined";
-  const name = env.botDisplayName;
-  const text =
-    session.language === "en"
-      ? `${name} is recording and transcribing this meeting. Participants who do not consent can ask for it to be stopped.`
-      : `${name} מקליט ומתמלל את הפגישה הזו. מי שאינו מסכים יכול לבקש לעצור את ההקלטה.`;
+  const text = botJoinMessage({
+    sessionId: session.id,
+    language: session.language,
+    displayName: env.botDisplayName,
+    appUrl: env.appUrl,
+    announceRecording: pref?.announce !== false,
+  });
+  if (!text) return "no_public_link";
   const result = await bot(session.external_bot_id).announce(session.external_bot_id, text);
   return result.sent ? "sent" : (result.reason ?? "failed");
 }
@@ -160,6 +188,7 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
           sessionId: session.id,
           workspaceId: session.workspace_id,
         });
+        await announceJoin(moved).catch((err) => console.warn(`[capture] announce ${session.id}:`, (err as Error).message));
         // A bot avatar and its camera frame are separate provider features.
         const adapter = bot(moved.external_bot_id);
         if (adapter.showImage && moved.external_bot_id) {
@@ -167,7 +196,6 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
             console.warn(`[capture] image ${session.id}:`, (err as Error).message),
           );
         }
-        await announceJoin(moved).catch((err) => console.warn(`[capture] announce ${session.id}:`, (err as Error).message));
       }
       return "capturing";
     }

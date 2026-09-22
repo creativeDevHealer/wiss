@@ -210,16 +210,33 @@ provider string.
 **Meeting bots use MeetStream.** Dispatch sends a stable session deduplication
 key so sequential retries return the same bot. The provider does not serialize
 simultaneous first requests; dispatch must remain on the job queue.
-Bots use `BOT_IMAGE_URL` (the Wiss meeting cover at
-`/brand/wiss-meeting-cover-2k.png` by default) as their avatar and send it to their
-camera tile on admission. Deploy the public image before starting a bot so
-MeetStream can fetch it without authentication. They use audio-only recording
+Bots send `BOT_IMAGE_URL` (the Wiss meeting cover at
+`/brand/wiss-meeting-cover-video.png` by default) to their camera tile on admission.
+This opaque 1920x1080 PNG is lightly denoised and sharpened for video encoding;
+the original 3840x2160 artwork remains at `/brand/wiss-meeting-cover-2k.png`.
+Deploy the public image before starting a bot so MeetStream can fetch it without
+authentication. The same URL is supplied as `bot_image_url`, but it does not
+replace Google Meet's small participant-list avatar for guest bots. Google Meet
+continues to use the participant's initial; a real photo requires a signed-in
+Google account. Guest joining remains enabled. See
+[MeetStream's Google Meet guide](https://docs.meetstream.ai/guides/platforms/google-meet).
+An HD source image does not guarantee an HD camera stream: sender encoding,
+network adaptation and the viewer's receive-resolution setting still apply.
+The bots use audio-only recording
 and MeetStream post-call transcription in the session's language. The adapter
 waits for processing before downloading audio and the formatted transcript.
 No live bot transcript is available with this integration; browser live
 transcription is unchanged. MeetStream enforces silence timeouts, while Wiss
 enforces the plan's session cap on every platform.
 Existing Vexa handles retain their provider for polling, stopping and retrieval.
+
+On admission the bot posts an `/live/<session-id>/float` link in the meeting chat,
+opening the compact assistant directly. The link contains no access token:
+sign-in and session ownership are enforced on assistant context, streaming,
+actions and live transcript endpoints, including for workspace admins. Other
+participants may see the chat link but cannot access the owner's assistant.
+The recording-notice preference controls only the notice text, not the invitation.
+The meeting detail page no longer offers a separate live-transcript button.
 
 Set `MEETSTREAM_API_KEY` in `.env.production`, then run
 `node scripts/meetstream-setup.mjs --apply --local`. This selects the provider,

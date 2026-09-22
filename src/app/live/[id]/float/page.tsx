@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { LiveAssistant } from "@/components/record/LiveAssistant";
 import { Spinner } from "@/components/ui/Spinner";
@@ -10,7 +10,8 @@ import { useLiveMeeting } from "@/lib/useLiveMeeting";
 /**
  * /live/[id]/float — the live assistant alone, sized for a small popup.
  *
- * Opened by /live/[id] in browsers without Document Picture-in-Picture, where
+ * Linked directly from the bot's admission chat message, or opened by
+ * /live/[id] in browsers without Document Picture-in-Picture, where
  * the floating window cannot stay on top and so is an ordinary popup placed
  * beside the meeting. It reads the meeting through the same hook as the live
  * page and runs the one assistant while it is open; the live page holds its own
@@ -18,9 +19,10 @@ import { useLiveMeeting } from "@/lib/useLiveMeeting";
  */
 export default function FloatingAssistantPage() {
   const t = useT();
+  const router = useRouter();
   const params = useParams<{ id: string }>();
   const id = params?.id ?? "";
-  const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, `/live/${id}`);
+  const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, `/live/${id}/float`);
 
   useEffect(() => {
     document.title = info?.title || t("cap.common.assistantTitle");
@@ -41,7 +43,7 @@ export default function FloatingAssistantPage() {
               : null;
 
   return (
-    <main id="main" className="min-h-dvh bg-[var(--surface)]">
+    <main id="main" className="mx-auto min-h-dvh w-full max-w-md bg-[var(--surface)]">
       {message ? (
         <p role="status" className="p-5 text-[0.875rem] leading-6 text-[var(--ink-2)]">
           {message}
@@ -57,7 +59,10 @@ export default function FloatingAssistantPage() {
           liveState={liveState}
           floating
           showTranscript={false}
-          onClose={() => window.close()}
+          onClose={() => {
+            if (window.opener) window.close();
+            else router.push(`/meetings/${encodeURIComponent(id)}`);
+          }}
         />
       )}
     </main>

@@ -40,11 +40,17 @@ export function useLiveMeeting(id: string, returnTo: string) {
       setInfo(await api<AssistantInfo>(`/sessions/${encodeURIComponent(id)}/assistant`));
       setLoadError(null);
     } catch (err) {
+      if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+        setInfo(null);
+        setLines([]);
+        afterMs.current = 0;
+        setLiveState("off");
+      }
       if (err instanceof ApiError && err.status === 401) {
         router.replace(`/login?next=${encodeURIComponent(returnTo)}`);
         return;
       }
-      setLoadError(err instanceof ApiError && err.status === 404 ? "not_found" : "error");
+      setLoadError(err instanceof ApiError && [403, 404].includes(err.status) ? "not_found" : "error");
     }
   }, [id, router, returnTo]);
 

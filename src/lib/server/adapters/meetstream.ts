@@ -62,7 +62,7 @@ export function parseMeetstreamTranscript(payload: unknown): ProviderTranscript 
 }
 
 export function meetstreamAdapter(): BotAdapter {
-  const imageUrl = () => env.botImageUrl ?? (env.appUrl.startsWith("https://") ? `${env.appUrl.replace(/\/+$/, "")}/brand/wiss-meeting-cover-2k.png` : undefined);
+  const imageUrl = () => env.botImageUrl ?? (env.appUrl.startsWith("https://") ? `${env.appUrl.replace(/\/+$/, "")}/brand/wiss-meeting-cover-video.png` : undefined);
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
     if (!env.meetstreamApiKey) throw problem.notConfigured("Meeting bots (MEETSTREAM_API_KEY)");
     const headers = new Headers(init.headers);
@@ -153,6 +153,7 @@ export function meetstreamAdapter(): BotAdapter {
         body: JSON.stringify({
           meeting_link: target.meetingUrl,
           bot_name: input.displayName,
+          // This does not override Google Meet's participant-list avatar for guests.
           bot_image_url: image,
           video_required: false,
           // Stable for the lifetime of this session, including worker retries.

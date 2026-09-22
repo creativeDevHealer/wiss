@@ -7,7 +7,7 @@ setEnv({
   MEETSTREAM_API_URL: "https://api.meetstream.ai/api/v1",
   MEETSTREAM_API_KEY: "test-meetstream-key",
   MEETSTREAM_CALLBACK_SECRET: "test-callback-secret",
-  BOT_IMAGE_URL: "https://wiss.example.com/brand/wiss-meeting-cover-2k.png",
+  BOT_IMAGE_URL: "https://wiss.example.com/brand/wiss-meeting-cover-video.png",
   BOT_IDLE_LEAVE_SECONDS: "300",
   VEXA_API_KEY: "legacy-key",
   VEXA_API_URL: "https://api.cloud.vexa.ai",

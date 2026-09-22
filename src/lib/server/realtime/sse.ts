@@ -44,7 +44,7 @@ interface SuggestionRow {
 export async function openAssistantStream(principal: Principal, sessionId: string, request: Request): Promise<Response> {
   const ctx = await loadContext(principal, sessionId);
   if (!ctx.canWrite) {
-    throw problem.forbidden("Only the meeting's owner or an admin of its workspace can use the assistant for it.");
+    throw problem.forbidden("Only the meeting's owner can use its private assistant.");
   }
   if (!ctx.entitled.assistant) throw problem.planRequired("assistant");
 
@@ -94,13 +94,13 @@ export async function openAssistantStream(principal: Principal, sessionId: strin
       async function poll() {
         try {
           const state = await withUser(principal.userId, async (db) => {
-            const s = await db.maybe<{ status: string; assistant_enabled: boolean; writable: boolean }>(
-              `select status::text as status, assistant_enabled,
+            const s = await db.maybe<{ status: string; assistant_enabled: boolean; writable: boolean; owner_user_id: string }>(
+              `select status::text as status, assistant_enabled, owner_user_id,
                       id in (select app.writable_session_ids()) as writable
                  from app.sessions where id = $1`,
               [sessionId],
             );
-            if (!s || !s.writable) return null;
+            if (!s || s.owner_user_id !== principal.userId || !s.writable) return null;
             const rows = await db.query<SuggestionRow>(
               `select g.id, g.trigger::text as trigger, g.text, g.rationale, d.filename as source_document,
                       g.latency_ms, g.window_start_ms, g.window_end_ms, g.shown_at

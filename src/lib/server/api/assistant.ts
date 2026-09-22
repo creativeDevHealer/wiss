@@ -293,23 +293,22 @@ export const GET_sessionAssistant = route(async ({ principal, params }) => {
 
 /**
  * PATCH /sessions/:id/assistant {enabled} — switches the assistant on or off
- * for one meeting. A bot meeting is created with it off; the live page offers
- * the switch. FR-RTA-001, FR-RTA-016
+ * for the owner's meeting. FR-RTA-001, FR-RTA-016
  */
 export const PATCH_sessionAssistant = route(async ({ principal, params, request }) => {
   const body = await readJson(request);
   if (typeof body.enabled !== "boolean") throw problem.validation("enabled must be true or false.", { field: "enabled" });
   const ctx = await loadContext(principal, params.id);
-  if (!ctx.canWrite) throw problem.forbidden("Only the meeting's owner or an admin can change this.");
+  if (!ctx.canWrite) throw problem.forbidden("Only the meeting's owner can change this.");
   if (body.enabled && !ctx.entitled.assistant) throw problem.planRequired("assistant");
 
   const row = await withUser(principal.userId, (db) =>
     db.maybe<{ assistant_enabled: boolean }>(
-      "update app.sessions set assistant_enabled = $2 where id = $1 returning assistant_enabled",
-      [params.id, body.enabled],
+      "update app.sessions set assistant_enabled = $2 where id = $1 and owner_user_id = $3 returning assistant_enabled",
+      [params.id, body.enabled, principal.userId],
     ),
   );
-  if (!row) throw problem.forbidden("Only the meeting's owner or an admin can change this.");
+  if (!row) throw problem.notFound("session");
   publish(params.id, { type: "state", data: { assistant_enabled: row.assistant_enabled } });
   return { assistant_enabled: row.assistant_enabled };
 });
@@ -412,10 +411,12 @@ export const POST_suggestionFeedback = route(async ({ principal, params, request
   if (value === 0) throw problem.validation("feedback must be -1 or 1.");
 
   return withUser(principal.userId, async (db) => {
-    const row = await db.maybe("update app.suggestions set feedback = $2 where id = $1 returning id", [
-      params.id,
-      value,
-    ]);
+    const row = await db.maybe(
+      `update app.suggestions set feedback = $2 where id = $1
+         and session_id in (select id from app.sessions where owner_user_id = $3)
+       returning id`,
+      [params.id, value, principal.userId],
+    );
     if (!row) throw problem.notFound("suggestion");
     return { ok: true };
   });

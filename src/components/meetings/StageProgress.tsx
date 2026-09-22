@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Spinner } from "@/components/ui/Spinner";
 import { IconBadge } from "@/components/ui/primitives";
 import { formatLongDateTime, statusLabel } from "@/lib/format";
@@ -89,14 +88,6 @@ export function StageProgress({
             {status === "scheduled" && scheduledAt ? <> {formatLongDateTime(scheduledAt, t.locale)}</> : null}
           </p>
         </div>
-        {status === "capturing" ? (
-          <Link
-            href={`/live/${sessionId}`}
-            className="inline-flex h-8 shrink-0 items-center rounded-lg bg-[var(--color-brand-600)] px-3 text-[0.75rem] font-medium text-white transition hover:bg-[var(--color-brand-700)]"
-          >
-            {t("mtg.progress.goLive")}
-          </Link>
-        ) : null}
         {stop}
         {steps("w-full sm:w-56", "text-[0.6875rem]")}
       </div>
@@ -122,16 +113,9 @@ export function StageProgress({
         </p>
       </div>
 
-      {status === "capturing" ? (
-        <Link
-          href={`/live/${sessionId}`}
-          className="mt-4 inline-flex h-9 items-center rounded-xl bg-[var(--color-brand-600)] px-4 text-[0.8125rem] font-medium text-white transition hover:bg-[var(--color-brand-700)]"
-        >
-          {t("mtg.progress.goLive")}
-        </Link>
-      ) : (
+      {status !== "capturing" ? (
         <p className="mt-2 text-[0.8125rem] text-[var(--muted)]">{t("mtg.progress.canClose")}</p>
-      )}
+      ) : null}
       {stop ? <div className="mt-3 flex justify-center">{stop}</div> : null}
 
       {steps("mx-auto mt-7 max-w-md", "text-[0.75rem]")}

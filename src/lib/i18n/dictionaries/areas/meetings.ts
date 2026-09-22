@@ -208,7 +208,6 @@ export const meetingsHe = {
   // StageProgress
   progress: {
     processing: "הפגישה בעיבוד.",
-    goLive: "מעבר לתמלול החי",
     canClose: "אפשר לסגור את הדף — נודיע לכם כשהסיכום יהיה מוכן.",
     stagesLabel: "שלבי העיבוד",
     stepDone: " — הושלם",
@@ -995,7 +994,6 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
 
   progress: {
     processing: "The meeting is being processed.",
-    goLive: "Open the live transcript",
     canClose: "You can close this page — we'll let you know when the summary is ready.",
     stagesLabel: "Processing stages",
     stepDone: " — done",

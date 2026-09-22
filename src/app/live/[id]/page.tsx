@@ -18,7 +18,7 @@ import { LiveRouteLoading } from "./LiveRouteLoading";
 /**
  * /live/[id] — a meeting in progress, bot or browser. FR-RTA-001.
  *
- * The live transcript and, for whoever can write the meeting on a plan that
+ * The live transcript and, for the meeting's owner on a plan that
  * includes it, the assistant panel. The bot.joined notification links here.
  *
  * The assistant can leave the page for a small window over the meeting, which
