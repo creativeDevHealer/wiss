@@ -1,0 +1,264 @@
+import "server-only";
+import { env } from "../env";
+import { hmacHex } from "../crypto";
+import { parseMeetingUrl } from "../meetingLinks";
+import { problem } from "../problem";
+import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotState, type ProviderTranscript } from "./bot";
+import { providerErrorCode, transportKind } from "./failure";
+
+interface MeetstreamDetails {
+  BotID: string;
+  Status: string;
+  StartTime?: string | null;
+  EndTime?: string | null;
+  StatusTimeline?: Record<string, unknown>;
+}
+
+const BOT_ID = /^[\w-]{1,128}$/;
+const EMPTY_TRANSCRIPT: ProviderTranscript = { segments: [], startedAt: null, endedAt: null };
+const ENDED = new Set(["stopped", "mediaprocessing", "done", "mediaexpired"]);
+
+function date(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+/** Leaving and media processing must never be treated as an available recording. */
+export function mapMeetstreamBot(value: MeetstreamDetails): BotState {
+  const status = value.Status.toLowerCase();
+  if (status === "inwaitingroom") return { state: "waiting_room" };
+  if (["inmeeting", "recording", "recordingpermissionallowed", "leaving"].includes(status)) {
+    return { state: "capturing", startedAt: date(value.StartTime), ending: status === "leaving" };
+  }
+  if (ENDED.has(status)) return { state: "done", endedAt: date(value.EndTime), provenance: { status: value.Status } };
+  if (["denied", "notallowed", "recordingpermissiondenied"].includes(status)) {
+    return { state: "failed", code: "not_admitted", detail: `meeting bot ${status}` };
+  }
+  if (status === "error") return { state: "failed", code: "internal_error", detail: "meeting bot reported an error" };
+  return { state: "joining" };
+}
+
+/** The formatted transcript uses seconds, unlike some providers' raw word payloads. */
+export function parseMeetstreamTranscript(payload: unknown): ProviderTranscript {
+  if (!Array.isArray(payload)) throw new BotError("internal_error", "meetstream transcript returned a malformed payload", true);
+  const segments: ProviderTranscript["segments"] = [];
+  for (const value of payload) {
+    if (!value || typeof value !== "object") continue;
+    const s = value as Record<string, unknown>;
+    if (typeof s.transcript !== "string" || !s.transcript.trim()) continue;
+    if (typeof s.start_time !== "number" || typeof s.end_time !== "number" || !Number.isFinite(s.start_time) || !Number.isFinite(s.end_time)) continue;
+    const start = Math.max(0, Math.round(s.start_time * 1000));
+    segments.push({
+      start_ms: start,
+      end_ms: Math.max(start, Math.round(s.end_time * 1000)),
+      text: s.transcript.trim(),
+      speaker: typeof s.speaker === "string" ? s.speaker.trim() || null : null,
+      confidence: null,
+      language: null,
+    });
+  }
+  return { ...EMPTY_TRANSCRIPT, segments: segments.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms) };
+}
+
+export function meetstreamAdapter(): BotAdapter {
+  const imageUrl = () => env.botImageUrl ?? (env.appUrl.startsWith("https://") ? `${env.appUrl.replace(/\/+$/, "")}/brand/wiss-meeting-cover-2k.png` : undefined);
+  async function request(path: string, init: RequestInit = {}): Promise<Response> {
+    if (!env.meetstreamApiKey) throw problem.notConfigured("Meeting bots (MEETSTREAM_API_KEY)");
+    const headers = new Headers(init.headers);
+    headers.set("authorization", `Token ${env.meetstreamApiKey}`);
+    headers.set("accept", "application/json");
+    if (init.body) headers.set("content-type", "application/json");
+    try {
+      return await fetch(`${env.meetstreamApiUrl}${path}`, { ...init, headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000) });
+    } catch (err) {
+      throw new BotError("internal_error", `provider unreachable (${transportKind(err)})`, true);
+    }
+  }
+
+  async function refusal(res: Response, action: string): Promise<BotError> {
+    // Validation responses can echo callback tokens. Keep only status and machine code.
+    const code = providerErrorCode(await res.text().catch(() => ""));
+    const retryable = res.status === 408 || res.status === 429 || res.status >= 500;
+    if (res.status === 401 || res.status === 403) return new BotError("internal_error", `provider refused the credentials (${res.status})`, false);
+    return new BotError(code ? mapFailure(code) : "internal_error", `meetstream ${action} ${res.status}${code ? ` (${code})` : ""}`, retryable);
+  }
+
+  async function json(res: Response): Promise<unknown> {
+    try { return await res.json(); } catch {
+      throw new BotError("internal_error", "meetstream returned a malformed payload", true);
+    }
+  }
+
+  async function object(res: Response): Promise<Record<string, unknown>> {
+    const value = await json(res);
+    if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+    throw new BotError("internal_error", "meetstream returned a malformed payload", true);
+  }
+
+  function pathFor(externalBotId: string): string {
+    const handle = decodeBotId(externalBotId);
+    if (handle?.provider !== "meetstream" || !BOT_ID.test(handle.meetingId)) throw new BotError("internal_error", "not a MeetStream bot id", false);
+    return `/bots/${handle.meetingId}`;
+  }
+
+  async function details(externalBotId: string): Promise<MeetstreamDetails> {
+    const res = await request(`${pathFor(externalBotId)}/detail`);
+    if (!res.ok) throw await refusal(res, "details");
+    const body = await object(res);
+    const data = body.bot_details as MeetstreamDetails | undefined;
+    if (!data || data.BotID !== decodeBotId(externalBotId)?.meetingId || typeof data.Status !== "string") {
+      throw new BotError("internal_error", "meetstream details returned a malformed payload", true);
+    }
+    return data;
+  }
+
+  async function download(url: string): Promise<Response> {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { throw new BotError("internal_error", "invalid artifact URL", false); }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new BotError("internal_error", "invalid artifact URL", false);
+    try {
+      // Storage URLs authenticate themselves. Never send the API key to S3.
+      const res = await fetch(parsed.href, { signal: AbortSignal.timeout(120_000) });
+      if (!res.ok) throw new BotError("internal_error", `artifact download ${res.status}`, true);
+      return res;
+    } catch (err) {
+      if (err instanceof BotError) throw err;
+      throw new BotError("internal_error", `artifact download failed (${transportKind(err)})`, true);
+    }
+  }
+
+  return {
+    name: "meetstream",
+    supportsLiveTranscript: false,
+    supportsAnnounce: true,
+
+    async dispatch(input) {
+      const parsed = parseMeetingUrl(input.joinUrl);
+      if (!parsed.ok) throw new BotError(parsed.code, "invalid meeting URL", false);
+      const target = parsed.target;
+      if (!target.meetingUrl.startsWith("https://")) throw new BotError("invalid_join_url", "meeting URL must be HTTPS", false);
+      const image = imageUrl();
+      if (image && !/^https:\/\//i.test(image)) throw problem.notConfigured("Meeting bot image (BOT_IMAGE_URL must be HTTPS)");
+      let callback: string | undefined;
+      if (env.meetstreamCallbackSecret && env.appUrl.startsWith("https://")) {
+        const url = new URL("/api/v1/webhooks/bots", env.appUrl);
+        url.searchParams.set("provider", "meetstream");
+        url.searchParams.set("session_id", input.sessionId);
+        url.searchParams.set("token", hmacHex(env.meetstreamCallbackSecret, input.sessionId));
+        callback = url.href;
+      }
+      const res = await request("/bots/create_bot", {
+        method: "POST",
+        body: JSON.stringify({
+          meeting_link: target.meetingUrl,
+          bot_name: input.displayName,
+          bot_image_url: image,
+          video_required: false,
+          // Stable for the lifetime of this session, including worker retries.
+          deduplication_key: `wiss:${input.sessionId}`,
+          custom_attributes: { session_id: input.sessionId },
+          callback_url: callback,
+          recording_config: { transcript: { provider: { meetstream: { language: input.language || "auto", translate: false } } } },
+          automatic_leave: {
+            waiting_room_timeout: 600,
+            no_one_joined_timeout: 600,
+            everyone_left_timeout: env.botIdleLeaveSeconds,
+            voice_inactivity_timeout: env.botIdleLeaveSeconds,
+          },
+        }),
+      });
+      if (!res.ok && res.status !== 507) throw await refusal(res, "dispatch");
+      const body = await object(res);
+      if (typeof body.bot_id !== "string" || !BOT_ID.test(body.bot_id)) throw new BotError("dispatch_timeout", "meetstream dispatch returned no bot id", true);
+      if (body.meeting_url && body.meeting_url !== target.meetingUrl) throw new BotError("dispatch_timeout", "meetstream replay belongs to a different meeting", false);
+      return {
+        externalBotId: encodeBotId({ provider: "meetstream", meetingId: body.bot_id, platform: target.platform, nativeId: target.nativeId }),
+        adopted: res.status === 200 || res.status === 507,
+      };
+    },
+
+    async status(id) { return mapMeetstreamBot(await details(id)); },
+
+    async leave(id) {
+      // MeetStream documents GET for this operation; this is not a data deletion.
+      const res = await request(`${pathFor(id)}/remove_bot`);
+      if (res.ok || res.status === 404 || res.status === 410) return;
+      if (res.status === 409 && ENDED.has((await details(id)).Status.toLowerCase())) return;
+      throw await refusal(res, "leave");
+    },
+
+    async fetchRecording(id) {
+      const value = await details(id);
+      if (value.Status === "MediaExpired") return { state: "none" };
+      // bot.stopped precedes audio upload and transcription. Only Done finishes processing.
+      if (value.Status !== "Done") return { state: "pending", detail: "provider processing" };
+      const audio = await request(`${pathFor(id)}/get_audio`);
+      if (audio.status === 404 || audio.status === 410) return { state: "none" };
+      if (audio.status === 202) return { state: "pending" };
+      if (!audio.ok) throw await refusal(audio, "audio");
+      const data = await object(audio);
+      if (typeof data.audio_url !== "string" || !data.audio_url) return { state: "none" };
+      const res = await download(data.audio_url);
+      const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+      const ext = new URL(data.audio_url).pathname.split(".").pop()?.toLowerCase();
+      const fallback = ({ wav: "audio/wav", mp3: "audio/mpeg", flac: "audio/flac", m4a: "audio/mp4", webm: "audio/webm" } as Record<string, string>)[ext ?? ""];
+      try {
+        const body = Buffer.from(await res.arrayBuffer());
+        if (!body.length) throw new BotError("internal_error", "empty recording download", true);
+        return { state: "ready", body, mime: mime && !mime.includes("octet-stream") ? mime : fallback ?? "audio/wav", recordingId: value.BotID };
+      } catch (err) {
+        if (err instanceof BotError) throw err;
+        throw new BotError("internal_error", `recording download failed (${transportKind(err)})`, true);
+      }
+    },
+
+    async transcript(id) {
+      const value = await details(id);
+      if (value.Status === "MediaExpired") return { ...EMPTY_TRANSCRIPT, segments: [] };
+      const res = await request(`${pathFor(id)}/transcriptions`);
+      if (res.status === 404 || res.status === 410) return { ...EMPTY_TRANSCRIPT, segments: [] };
+      if (!res.ok) throw await refusal(res, "transcriptions");
+      const body = await object(res);
+      if (!Array.isArray(body.transcriptions)) throw new BotError("internal_error", "meetstream transcriptions returned a malformed payload", true);
+      const runs = body.transcriptions as { transcript_id?: string; status?: string; created_at?: string }[];
+      const ready = runs.filter((run) => run.status === "Success" && typeof run.transcript_id === "string" && BOT_ID.test(run.transcript_id))
+        .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0];
+      if (!ready) return { ...EMPTY_TRANSCRIPT, segments: [] };
+      const transcript = await request(`/transcript/${encodeURIComponent(ready.transcript_id!)}/get_transcript`);
+      if (!transcript.ok) throw await refusal(transcript, "transcript");
+      return { ...parseMeetstreamTranscript(await json(transcript)), startedAt: date(value.StartTime), endedAt: date(value.EndTime) };
+    },
+
+    async participants(id) {
+      const res = await request(`${pathFor(id)}/get_participants`);
+      if (res.status === 404 || res.status === 410) return [];
+      if (!res.ok) throw await refusal(res, "participants");
+      const body = await json(res);
+      if (!Array.isArray(body)) throw new BotError("internal_error", "meetstream participants returned a malformed payload", true);
+      const names = new Set<string>();
+      for (const p of body) {
+        const name = typeof p?.fullName === "string" && p.fullName.trim() ? p.fullName : p?.displayName;
+        if (typeof name === "string" && name.trim()) names.add(name.trim());
+      }
+      return [...names].map((name) => ({ name, email: null, source: null, response: null }));
+    },
+
+    async showImage(id, durationSeconds) {
+      const image = imageUrl();
+      if (!image) return;
+      const res = await request(`${pathFor(id)}/send_image`, {
+        method: "POST",
+        body: JSON.stringify({ img_url: image, display_duration: Math.max(1, Math.ceil(durationSeconds)) }),
+      });
+      if (!res.ok) throw await refusal(res, "image");
+    },
+
+    async announce(id, message) {
+      try {
+        const res = await request(`${pathFor(id)}/send_message`, { method: "POST", body: JSON.stringify({ message }) });
+        return res.ok ? { sent: true } : { sent: false, reason: [405, 422, 501].includes(res.status) ? "unsupported" : "failed" };
+      } catch { return { sent: false, reason: "failed" }; }
+    },
+  };
+}

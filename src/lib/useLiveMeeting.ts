@@ -66,10 +66,15 @@ export function useLiveMeeting(id: string, returnTo: string) {
 
     async function poll() {
       try {
-        const res = await api<{ status: string; segments: LiveSegment[] }>(
+        const res = await api<{ status: string; live_available?: boolean; segments: LiveSegment[] }>(
           `/sessions/${encodeURIComponent(id)}/live?after_ms=${afterMs.current}`,
         );
         if (stopped) return;
+        if (res.live_available === false) {
+          stopped = true;
+          setLiveState("unavailable");
+          return;
+        }
         const fresh = (res.segments ?? []).filter((s) => typeof s.text === "string" && s.text.trim());
         if (fresh.length) {
           afterMs.current = Math.max(afterMs.current, ...fresh.map((s) => s.end_ms ?? s.start_ms));

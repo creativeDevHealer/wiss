@@ -579,10 +579,11 @@ function rememberBrowserSegments(sessionId: string, segments: LiveSegment[]) {
 
 /** The bot's running transcript, cached for a few seconds so several viewers cost one provider call. */
 async function botSegments(session: SessionRow): Promise<LiveSegment[]> {
+  if (!bot(session.external_bot_id).supportsLiveTranscript) return [];
   const cached = botLive.get(session.id);
   if (cached && Date.now() - cached.at < 3000) return cached.segments;
   try {
-    const transcript = await bot().transcript(session.external_bot_id!);
+    const transcript = await bot(session.external_bot_id).transcript(session.external_bot_id!);
     const segments = transcript.segments.slice(-LIVE_KEEP).map((s) => ({
       start_ms: s.start_ms,
       end_ms: s.end_ms,
@@ -615,6 +616,7 @@ export const GET_live = route(async ({ principal, params, url }) => {
   return {
     status: session.status,
     source: session.source,
+    live_available: session.source !== "bot" || bot(session.external_bot_id).supportsLiveTranscript,
     segments: segments.filter((s) => s.end_ms > after),
   };
 });
@@ -701,7 +703,7 @@ export const POST_cancel = route(
     }
 
     if (session.status === "capturing" && session.external_bot_id) {
-      await bot().leave(session.external_bot_id);
+      await bot(session.external_bot_id).leave(session.external_bot_id);
       // Tenant predicate: the session id, authorised writable through RLS above.
       await withServiceTx((db) =>
         db.query(

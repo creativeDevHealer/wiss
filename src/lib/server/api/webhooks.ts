@@ -7,6 +7,7 @@ import { env } from "../env";
 import { drainSoon, enqueue, idempotencyKey, QUEUES, type QueueName } from "../jobs";
 import { phoneLookupHash } from "../phone";
 import { isStopReply } from "../optout";
+import { meetstreamEvent } from "../adapters/meetstream-webhook";
 
 /**
  * Inbound webhooks from the meeting, delivery and conferencing platforms. §13.4, §15.4
@@ -70,7 +71,7 @@ function withinWindow(at: Date): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Meeting bots (Vexa) — §8.2
+// Meeting bots (MeetStream and legacy Vexa) — §8.2
 // ---------------------------------------------------------------------------
 
 /**
@@ -85,6 +86,27 @@ function withinWindow(at: Date): boolean {
  * out-of-order or replayed delivery cannot move a session backwards.
  */
 export async function POST_botEvents(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.searchParams.get("provider") === "meetstream" || request.headers.has("x-meetstream-signature") ||
+      (env.botProvider === "meetstream" && !request.headers.has("x-webhook-signature") && !request.headers.has("authorization"))) {
+    const event = meetstreamEvent(await request.text(), request.headers, url, {
+      callbackSecret: env.meetstreamCallbackSecret,
+      webhookSecret: env.meetstreamWebhookSecret,
+    });
+    if ("error" in event) return NextResponse.json({ error: event.error }, { status: event.status });
+    if ("ignored" in event) return NextResponse.json({ received: true });
+    // Tenant predicate: verified provider event id; the worker resolves and validates its session binding.
+    await withServiceTx((db) => recordAndEnqueue(db, {
+      provider: "meetstream",
+      externalEventId: event.eventId,
+      eventType: event.eventType,
+      occurredAt: event.occurredAt,
+      payload: event.payload,
+      queue: QUEUES.captureBotEvent,
+    }));
+    drainSoon([QUEUES.captureBotEvent]);
+    return NextResponse.json({ received: true });
+  }
   const secret = env.vexaWebhookSecret;
   if (!secret) return NextResponse.json({ error: "not_configured" }, { status: 503 });
 

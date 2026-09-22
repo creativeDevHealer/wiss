@@ -87,7 +87,7 @@ const dispatchBot: Handler = async (payload) => {
   );
   if (!joined) {
     // Cancelled while the request was in flight. The bot must not stay behind.
-    await bot().leave(dispatched.externalBotId).catch(() => {});
+    await bot(dispatched.externalBotId).leave(dispatched.externalBotId).catch(() => {});
     return { skipped: "cancelled_during_dispatch" };
   }
   return { external_bot_id: dispatched.externalBotId, adopted: dispatched.adopted };
@@ -99,7 +99,7 @@ const dispatchBot: Handler = async (payload) => {
 
 /** FR-CAP-042: the in-meeting announcement, when the account wants it and the provider can. */
 async function announceJoin(session: SessionRow): Promise<string> {
-  if (!bot().supportsAnnounce || !session.external_bot_id) return "unsupported";
+  if (!bot(session.external_bot_id).supportsAnnounce || !session.external_bot_id) return "unsupported";
   const pref = await withService((db) =>
     // Tenant predicate: the session owner's own preferences row.
     db.maybe<{ announce: boolean | null }>(
@@ -113,7 +113,7 @@ async function announceJoin(session: SessionRow): Promise<string> {
     session.language === "en"
       ? `${name} is recording and transcribing this meeting. Participants who do not consent can ask for it to be stopped.`
       : `${name} מקליט ומתמלל את הפגישה הזו. מי שאינו מסכים יכול לבקש לעצור את ההקלטה.`;
-  const result = await bot().announce(session.external_bot_id, text);
+  const result = await bot(session.external_bot_id).announce(session.external_bot_id, text);
   return result.sent ? "sent" : (result.reason ?? "failed");
 }
 
@@ -160,6 +160,13 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
           sessionId: session.id,
           workspaceId: session.workspace_id,
         });
+        // A bot avatar and its camera frame are separate provider features.
+        const adapter = bot(moved.external_bot_id);
+        if (adapter.showImage && moved.external_bot_id) {
+          await adapter.showImage(moved.external_bot_id, session.plan_cap).catch((err) =>
+            console.warn(`[capture] image ${session.id}:`, (err as Error).message),
+          );
+        }
         await announceJoin(moved).catch((err) => console.warn(`[capture] announce ${session.id}:`, (err as Error).message));
       }
       return "capturing";
@@ -203,7 +210,7 @@ async function writeProviderSnapshot(
   if (!transcript?.segments.length && !participants.length) return null;
   const body = Buffer.from(
     JSON.stringify({
-      provider: bot().name,
+      provider: bot(session.external_bot_id).name,
       fetched_at: new Date().toISOString(),
       provenance,
       started_at: transcript?.startedAt ?? null,
@@ -237,13 +244,13 @@ async function snapshotProvider(
 ): Promise<{ key: string; segments: number } | null> {
   const id = session.external_bot_id!;
   const [transcript, participants] = await Promise.all([
-    bot()
+    bot(id)
       .transcript(id)
       .catch((err) => {
         console.warn(`[capture] transcript ${session.id}:`, (err as Error).message);
         return null;
       }),
-    bot()
+    bot(id)
       .participants(id)
       .catch(() => []),
   ]);
@@ -277,7 +284,7 @@ export async function finalizeBotCapture(
     );
   }
 
-  const recording = await bot().fetchRecording(session.external_bot_id);
+  const recording = await bot(session.external_bot_id).fetchRecording(session.external_bot_id);
   const graceOver = options.force || Date.now() - completedAt.getTime() > env.botRecordingGraceSeconds * 1000;
   if (recording.state !== "ready" && !graceOver) return `awaiting_recording:${recording.state}`;
 
@@ -285,7 +292,7 @@ export async function finalizeBotCapture(
     console.warn(`[capture] snapshot ${session.id}:`, (err as Error).message);
     return null;
   });
-  const provider = bot().name;
+  const provider = bot(session.external_bot_id).name;
 
   if (recording.state === "ready") {
     // Media first, state second. Principle 1: nothing advances past capture
@@ -355,7 +362,7 @@ export async function finalizeBotCapture(
 
 /** Asks the bot to leave, once. The recording grace window then runs from the provider's "done". */
 async function requestLeave(session: SessionRow, reason: string): Promise<string> {
-  await bot().leave(session.external_bot_id!);
+  await bot(session.external_bot_id).leave(session.external_bot_id!);
   await withService((db) =>
     // Tenant predicate: the session's primary key.
     db.query("update app.sessions set leave_requested_at = coalesce(leave_requested_at, now()) where id = $1", [session.id]),
@@ -375,7 +382,11 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   const started = new Date(session.started_at ?? session.status_changed_at).getTime();
   if (now - started > session.plan_cap * 1000) return requestLeave(session, "hard_cap");
 
-  const transcript = await bot()
+  // Batch transcripts do not measure silence. MeetStream enforces its own
+  // silence timeout; retain the application's plan cap on every provider.
+  if (!bot(session.external_bot_id).supportsLiveTranscript) return "capturing";
+
+  const transcript = await bot(session.external_bot_id)
     .transcript(session.external_bot_id!)
     .catch(() => null);
   if (!transcript) return "capturing";
@@ -424,7 +435,7 @@ async function scanSessions(statuses: readonly string[]) {
   const results: string[] = [];
   for (const session of active.rows) {
     try {
-      const state = await bot().status(session.external_bot_id!);
+      const state = await bot(session.external_bot_id).status(session.external_bot_id!);
       let outcome = await applyBotState(session, state);
       if (state.state === "capturing" && session.status === "capturing" && !state.ending) {
         outcome = await enforceCaptureLimits(session);
@@ -443,10 +454,10 @@ const scanCaptures: Handler = () => scanSessions(IN_MEETING);
 // ---------------------------------------------------------------------------
 // capture.bot_event — a signed provider webhook, applied. §8.2, §15.4
 // ---------------------------------------------------------------------------
-function meetingIdOf(payload: Record<string, unknown>): string | null {
+function meetingIdOf(payload: Record<string, unknown>, provider: string): string | null {
   const data = (payload.data ?? {}) as Record<string, unknown>;
   const meeting = (payload.meeting ?? data.meeting ?? {}) as Record<string, unknown>;
-  const candidate = meeting.id ?? payload.meeting_id ?? data.meeting_id ?? data.id;
+  const candidate = provider === "meetstream" ? data.bot_id : meeting.id ?? payload.meeting_id ?? data.meeting_id ?? data.id;
   if (candidate === undefined || candidate === null) return null;
   const id = String(candidate);
   return /^[\w-]{1,64}$/.test(id) ? id : null;
@@ -456,8 +467,8 @@ const handleBotEvent: Handler = async (payload) => {
   const eventId = String(payload.webhook_event_id ?? "");
   const event = await withService((db) =>
     // Tenant predicate: the webhook event's primary key; it names no tenant until resolved below.
-    db.maybe<{ id: string; payload: Record<string, unknown>; applied_at: Date | null }>(
-      "select id, payload, applied_at from app.webhook_events where id = $1 and provider = 'vexa'",
+    db.maybe<{ id: string; provider: string; payload: Record<string, unknown>; applied_at: Date | null }>(
+      "select id, provider, payload, applied_at from app.webhook_events where id = $1 and provider in ('vexa', 'meetstream')",
       [eventId],
     ),
   );
@@ -470,8 +481,12 @@ const handleBotEvent: Handler = async (payload) => {
       db.query("update app.webhook_events set applied_at = now(), apply_error = $2 where id = $1", [event.id, error]),
     );
 
-  const meetingId = meetingIdOf(event.payload);
+  const meetingId = meetingIdOf(event.payload, event.provider);
   if (!meetingId) {
+    if (event.provider === "meetstream") {
+      await markApplied("missing bot id");
+      return { skipped: "missing_bot_id" };
+    }
     // The hosted API's meeting.status_change names only a connection id, which
     // no session stores — yet it is the event that says the bot was admitted.
     // Nothing in it is trusted for state anyway, so ask about the bots it could
@@ -497,16 +512,20 @@ const handleBotEvent: Handler = async (payload) => {
          join app.plans p on p.code = w.plan_code
         where s.external_bot_id like $1 and s.deleted_at is null
         order by s.created_at desc limit 1`,
-      [`vexa:${meetingId.replace(/[_%\\]/g, "\\$&")}:%`],
+      [`${event.provider}:${meetingId.replace(/[_%\\]/g, "\\$&")}:%`],
     ),
   );
   if (!session) {
     await markApplied("no session for meeting");
     return { skipped: "no_session" };
   }
+  if (event.provider === "meetstream" && event.payload.session_id && event.payload.session_id !== session.id) {
+    await markApplied("callback session mismatch");
+    return { skipped: "session_mismatch" };
+  }
 
   // The event says something changed; the provider says what is true now.
-  const state = await bot().status(session.external_bot_id!);
+  const state = await bot(session.external_bot_id).status(session.external_bot_id!);
   const data = (event.payload.data ?? {}) as Record<string, unknown>;
   const meeting = (event.payload.meeting ?? data.meeting ?? {}) as Record<string, unknown>;
   const eventProvenance = (meeting.service_provenance ?? data.service_provenance ?? null) as Record<string, unknown> | null;

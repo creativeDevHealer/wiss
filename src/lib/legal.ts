@@ -150,6 +150,16 @@ export function subprocessors(facts: DeploymentFacts, locale: Locale = "he"): Su
       active: lower(facts.botProvider) === "vexa",
     },
     {
+      key: "meetstream",
+      name: "MeetStream.ai",
+      role: tr("vexa.role"),
+      data: tr("vexa.data"),
+      location: where("meetstream", null),
+      when: tr("vexa.when"),
+      category: "processor",
+      active: lower(facts.botProvider) === "meetstream",
+    },
+    {
       key: "openai",
       name: "OpenAI",
       role: tr("openai.role"),

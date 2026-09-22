@@ -27,27 +27,29 @@ drops; `ops.mjs dead --queue capture.dispatch` fills.
 
 **Response.** Page.
 
-The bot provider is Vexa (`BOT_PROVIDER=vexa`): `VEXA_API_URL` (the hosted
-`https://api.cloud.vexa.ai`, or a self-hosted deployment), `VEXA_API_KEY`, and
-`VEXA_WEBHOOK_SECRET` for its signed status webhooks to `/api/v1/webhooks/bots`
-(registered once per deployment with `node scripts/vexa-webhook.mjs --apply`).
-Without the webhook secret the pipeline polls every 30 s instead.
+The bot provider is MeetStream (`BOT_PROVIDER=meetstream`), configured with
+`MEETSTREAM_API_KEY`. `MEETSTREAM_CALLBACK_SECRET` signs a session-bound token
+in each bot's callback URL at `/api/v1/webhooks/bots`, registered on dispatch
+on HTTPS deployments. Optional workspace webhooks use a separate
+`MEETSTREAM_WEBHOOK_SECRET` (HMAC). Polling every 30 seconds remains the fallback.
+`BOT_IMAGE_URL` must be public HTTPS. Run `node scripts/meetstream-setup.mjs --check`
+for a read-only authentication check; no bot is created or billed.
 
 1. Confirm it is the provider: `ops.mjs dead --queue capture.dispatch` — the
    `last_error` column carries the provider's status and message — and
-   `GET /api/v1/health` (`bots`, `botWebhooks`). For a self-hosted Vexa, check
-   that deployment's own health before anything here.
+   `GET /api/v1/health` (`bots`, `botWebhooks`). HTTP 402 means insufficient
+   MeetStream credit; 401/403 means the API credential needs attention.
 2. Stop useless holds: set `BOT_PROVIDER=none` and redeploy. Dispatch then fails
    fast with `not_configured` instead of holding quota against meetings the bot
    cannot join.
 3. Tell affected users that scheduled capture is down and that browser recording
    and upload still work.
 4. Backfill nothing — those meetings are gone. When the provider recovers,
-   restore `BOT_PROVIDER=vexa` and redeploy; do not replay old
+   restore `BOT_PROVIDER=meetstream` and redeploy; do not replay old
    `capture.dispatch` dead letters for meetings that have already ended.
 5. Meetings that ended during the outage but whose bot was in the call: the
    capture path waits `BOT_RECORDING_GRACE_SECONDS` (20 minutes by default) for
-   Vexa's recording, then falls back to Vexa's own transcript — check those
+   the provider's recording and final transcript — check those
    sessions reached `captured` before closing the incident.
 
 ## ASR provider outage

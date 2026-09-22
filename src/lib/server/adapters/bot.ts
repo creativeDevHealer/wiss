@@ -4,16 +4,16 @@ import { log, redactString } from "../log";
 import { problem, ProblemError, type FailureCode } from "../problem";
 import { parseMeetingUrl } from "../meetingLinks";
 import { noteRefusal, readRefusal, transportKind } from "./failure";
+import { meetstreamAdapter } from "./meetstream";
 
 /**
  * Meeting bot adapter. §8.2, [ADR-02], [ADR-09]
  *
- * A bot joins Zoom, Meet or Teams on the user's behalf. The provider is Vexa
- * (docs.vexa.ai, open core), by the product owner's decision. It replaced an
- * earlier managed-bot adapter that treated "call ended" as "recording ready"
- * and so lost most meetings — which is why "done" below never means that.
+ * A bot joins Zoom, Meet or Teams on the user's behalf. MeetStream is
+ * the current provider; Vexa handles remain readable during migration.
+ * "Call ended" must never be confused with "recording ready".
  *
- * Everything provider-specific stops at this file. The provider's status
+ * Everything provider-specific stops at the adapters. The provider's status
  * vocabulary is mapped into the closed failure set of appendix 25.1 here, and
  * never surfaced raw — a provider string on a user's screen is untranslatable
  * and leaks vendor identity into the interface.
@@ -100,6 +100,8 @@ export type RecordingFetch =
 
 export interface BotAdapter {
   readonly name: string;
+  /** False for providers that publish transcripts only after the meeting. */
+  readonly supportsLiveTranscript: boolean;
   /** FR-CAP-042: whether an in-meeting chat announcement can be sent at all. */
   readonly supportsAnnounce: boolean;
   dispatch(input: BotDispatchInput): Promise<BotDispatch>;
@@ -109,6 +111,8 @@ export interface BotAdapter {
   fetchRecording(externalBotId: string): Promise<RecordingFetch>;
   transcript(externalBotId: string): Promise<ProviderTranscript>;
   participants(externalBotId: string): Promise<ProviderParticipant[]>;
+  /** Display the configured branding in the bot's camera tile, where supported. */
+  showImage?(externalBotId: string, durationSeconds: number): Promise<void>;
   announce(externalBotId: string, text: string): Promise<{ sent: boolean; reason?: "unsupported" | "failed" }>;
 }
 
@@ -506,6 +510,7 @@ function vexaAdapter(): BotAdapter {
 
   return {
     name: "vexa",
+    supportsLiveTranscript: true,
     supportsAnnounce: env.vexaChatEnabled,
 
     async dispatch(input) {
@@ -734,6 +739,7 @@ function vexaAdapter(): BotAdapter {
 function noneAdapter(): BotAdapter {
   return {
     name: "none",
+    supportsLiveTranscript: false,
     supportsAnnounce: false,
     async dispatch() {
       throw problem.notConfigured("Meeting bots (BOT_PROVIDER)");
@@ -782,6 +788,7 @@ function stubAdapter(): BotAdapter {
   const age = (id: string) => Date.now() - (started.get(id) ?? Date.now() - 60_000);
   return {
     name: "stub/bot-v2",
+    supportsLiveTranscript: true,
     supportsAnnounce: false,
     async dispatch(input) {
       const id = encodeBotId({ provider: "stub", meetingId: input.sessionId, platform: "google_meet", nativeId: "stub-meet-001" });
@@ -822,10 +829,17 @@ function stubAdapter(): BotAdapter {
   };
 }
 
-let cached: BotAdapter | null = null;
+const cached = new Map<string, BotAdapter>();
 
-export function bot(): BotAdapter {
-  if (cached) return cached;
-  cached = env.useStubProviders ? stubAdapter() : env.botProvider === "vexa" ? vexaAdapter() : noneAdapter();
-  return cached;
+/** Stored handles retain their provider when the deployment switches suppliers. */
+export function bot(externalBotId?: string | null): BotAdapter {
+  const provider = env.useStubProviders ? "stub" : externalBotId ? decodeBotId(externalBotId)?.provider ?? "none" : env.botProvider;
+  const existing = cached.get(provider);
+  if (existing) return existing;
+  const adapter = provider === "stub" ? stubAdapter()
+    : provider === "meetstream" ? meetstreamAdapter()
+    : provider === "vexa" ? vexaAdapter()
+    : noneAdapter();
+  cached.set(provider, adapter);
+  return adapter;
 }

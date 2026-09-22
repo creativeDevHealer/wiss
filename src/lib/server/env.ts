@@ -120,11 +120,15 @@ export const env = {
   signedUrlTtlSeconds: int("SIGNED_URL_TTL_SECONDS", 900), // 15 min, §6.3
 
   // --- meeting bots [pipeline] ---------------------------------------------
-  // Vexa (docs.vexa.ai, open core v0.12): hosted at api.cloud.vexa.ai, or
-  // self-hosted (default http://localhost:18056). `none` makes dispatch a 503
-  // rather than a session stalling until the sweeper times it out. The stub is
-  // selected only by USE_STUB_PROVIDERS, never by an absent key.
+  // MeetStream for new meetings; Vexa remains available for older sessions.
+  // The stub is selected only by USE_STUB_PROVIDERS, never by an absent key.
   botProvider: (read("BOT_PROVIDER") ?? "none").toLowerCase(),
+  meetstreamApiUrl: (read("MEETSTREAM_API_URL") ?? "https://api.meetstream.ai/api/v1").replace(/\/+$/, ""),
+  meetstreamApiKey: read("MEETSTREAM_API_KEY"),
+  /** Signs session-bound tokens in per-bot callback URLs (those callbacks have no provider signature). */
+  meetstreamCallbackSecret: read("MEETSTREAM_CALLBACK_SECRET"),
+  /** Optional signing secret from a workspace webhook in the MeetStream dashboard. */
+  meetstreamWebhookSecret: read("MEETSTREAM_WEBHOOK_SECRET"),
   vexaApiUrl: (read("VEXA_API_URL") ?? "https://api.cloud.vexa.ai").replace(/\/+$/, ""),
   /**
    * Vexa's hosted keys are scoped, and a hosted account gets two. The Bot key
@@ -144,6 +148,8 @@ export const env = {
   vexaChatEnabled: bool("VEXA_CHAT_ENABLED", false),
   /** Shown to every meeting participant, and must say it records (FR-CAP-040). */
   botDisplayName: read("BOT_DISPLAY_NAME") ?? "Wiss Notetaker (recording)",
+  /** Public HTTPS image shown in the meeting. */
+  botImageUrl: read("BOT_IMAGE_URL"),
   botJoinLeadSeconds: int("BOT_JOIN_LEAD_SECONDS", 90),
   botIdleLeaveSeconds: int("BOT_IDLE_LEAVE_SECONDS", 300),
   /** "Done" is not "recording ready": how long to wait for the recording after the meeting ends. */
@@ -335,7 +341,7 @@ export function capabilities() {
       (env.asrProvider === "deepgram" ? !!env.deepgramApiKey : env.asrApiKey !== undefined),
     summarisation: env.useStubProviders || env.llmApiKey !== undefined,
     retrieval: env.useStubProviders || env.llmApiKey !== undefined,
-    // [pipeline] Vexa is the one managed provider; a key is what makes it usable.
+    // A provider key is what makes meeting bots usable.
     // A hosted Bot-scoped key ("vxa_bot_…") cannot read the meeting it starts,
     // so without the Transcription key beside it every bot would be created,
     // fail its first status read with 403 and be stopped a second later. That
@@ -343,13 +349,20 @@ export function capabilities() {
     // a bot has joined someone's call.
     bots:
       env.useStubProviders ||
+      (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
       (env.botProvider === "vexa" &&
         !!env.vexaApiKey &&
         (!env.vexaApiKey.startsWith("vxa_bot_") || !!env.vexaTranscriptionApiKey)),
     /** [pipeline] signed status webhooks; without them capture_scan polling is the only path. */
-    botWebhooks: env.useStubProviders || (env.botProvider === "vexa" && !!env.vexaWebhookSecret),
+    botWebhooks:
+      env.useStubProviders ||
+      (env.botProvider === "meetstream" &&
+        (!!env.meetstreamWebhookSecret || (!!env.meetstreamCallbackSecret && env.appUrl.startsWith("https://")))) ||
+      (env.botProvider === "vexa" && !!env.vexaWebhookSecret),
     /** [pipeline] FR-CAP-042: an in-meeting chat announcement is only possible where the provider exposes chat. */
-    botAnnouncements: env.botProvider === "vexa" && !!env.vexaApiKey && env.vexaChatEnabled,
+    botAnnouncements:
+      (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
+      (env.botProvider === "vexa" && !!env.vexaApiKey && env.vexaChatEnabled),
     /** [pipeline] §24: a secondary recogniser is configured for ASR outages. */
     transcriptionFallback:
       (env.asrFallbackProvider === "deepgram" && !!env.deepgramApiKey) ||

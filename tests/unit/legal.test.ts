@@ -52,7 +52,7 @@ test("the sign-in cookie is named from the configured project, as @supabase/ssr 
 
 test("the sub-processor list is complete (NFR-041)", () => {
   const keys = subprocessors({}).map((s) => s.key);
-  for (const required of ["hosting", "supabase", "vexa", "openai", "deepgram", "resend", "meta", "stripe"]) {
+  for (const required of ["hosting", "supabase", "vexa", "meetstream", "openai", "deepgram", "resend", "meta", "stripe"]) {
     assert.ok(keys.includes(required), required);
   }
   assert.equal(keys[0], "hosting", "the application's own host comes first");
@@ -80,4 +80,11 @@ test("configuration decides locations and which providers are active", () => {
   // Not configured means stated as missing, never guessed.
   assert.equal(subprocessors({}).find((s) => s.key === "vexa")?.location, null);
   assert.deepEqual([...parseRegions("a=x, b = y ,bad,=z")], [["a", "x"], ["b", "y"]]);
+});
+
+test("MeetStream replaces Vexa in the active processor disclosure", () => {
+  const list = subprocessors({ botProvider: "meetstream", regions: "meetstream=EU" });
+  assert.equal(list.find((s) => s.key === "meetstream")?.active, true);
+  assert.equal(list.find((s) => s.key === "meetstream")?.location, "EU");
+  assert.equal(list.find((s) => s.key === "vexa")?.active, false);
 });

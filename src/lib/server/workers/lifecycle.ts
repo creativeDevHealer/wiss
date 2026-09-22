@@ -128,7 +128,7 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
       return "failed:internal_error";
     }
     if (!session.leave_requested_at) {
-      await bot().leave(session.external_bot_id);
+      await bot(session.external_bot_id).leave(session.external_bot_id);
       await withService((db) =>
         // Tenant predicate: the session id from the sweep row.
         db.query("update app.sessions set leave_requested_at = coalesce(leave_requested_at, now()) where id = $1", [session.id]),

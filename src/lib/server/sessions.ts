@@ -249,7 +249,7 @@ export async function failSession(
   // A bot left in a meeting whose session has failed would keep recording for
   // nobody — visible to every participant and billed by the provider.
   if (session.external_bot_id && BOT_LIVE.includes(session.prior_status)) {
-    await bot()
+    await bot(session.external_bot_id)
       .leave(session.external_bot_id)
       .catch((err) => console.warn(`[session] leave after failure ${sessionId}:`, (err as Error).message));
   }
@@ -287,7 +287,7 @@ export async function cancelSession(
   if (!row) return null;
 
   if (row.external_bot_id) {
-    await bot()
+    await bot(row.external_bot_id)
       .leave(row.external_bot_id)
       .catch((err) => console.warn(`[session] leave after cancel ${sessionId}:`, (err as Error).message));
   }

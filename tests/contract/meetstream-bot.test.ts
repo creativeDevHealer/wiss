@@ -1,0 +1,242 @@
+import "./env/meetstream-bot";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
+import { mapMeetstreamBot, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
+import { meetstreamEvent } from "../../src/lib/server/adapters/meetstream-webhook";
+import { capabilities } from "../../src/lib/server/env";
+import { hmacHex } from "../../src/lib/server/crypto";
+import { jsonBody, rejection, withFetch, type Route } from "./harness";
+
+const BASE = "https://api.meetstream.ai/api/v1";
+const UUID = "604c0a0b-973d-4eb1-a5bf-2c7513f6bbe0";
+const ID = `meetstream:${UUID}:meet:abc-defg-hij`;
+const INPUT = { joinUrl: "https://meet.google.com/abc-defg-hij", displayName: "Wiss Notetaker (recording)", sessionId: "session-one", language: "he" };
+const CREATED: Route = { method: "POST", url: `${BASE}/bots/create_bot`, response: { status: 201, json: { bot_id: UUID, transcript_id: "transcript-1", status: "Active", meeting_url: INPUT.joinUrl } } };
+const details = (data: Record<string, unknown> = {}): Route => ({
+  method: "GET", url: `${BASE}/bots/${UUID}/detail`, response: { json: { bot_details: { BotID: UUID, Status: "Done", StartTime: "2026-09-23T00:00:00Z", EndTime: "2026-09-23T01:00:00Z", ...data } } },
+});
+
+test("MeetStream is configured with announcements and post-call transcription", () => {
+  assert.equal(bot().name, "meetstream");
+  assert.equal(bot().supportsLiveTranscript, false);
+  assert.equal(capabilities().bots, true);
+  assert.equal(capabilities().botWebhooks, true);
+  assert.equal(capabilities().botAnnouncements, true);
+});
+
+test("dispatch sends Token authentication, bot image, language and session-bound callback", async () => {
+  await withFetch([CREATED], async (mock) => {
+    assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: false });
+    const call = mock.calls[0];
+    assert.equal(call.headers.authorization, "Token test-meetstream-key");
+    assert.equal(call.headers["content-type"], "application/json");
+    assert.ok(call.signal);
+    const body = jsonBody(call);
+    assert.equal(body.meeting_link, INPUT.joinUrl);
+    assert.equal(body.bot_name, INPUT.displayName);
+    assert.equal(body.bot_image_url, "https://wiss.example.com/brand/wiss-meeting-cover-2k.png");
+    assert.equal(body.video_required, false);
+    assert.equal(body.deduplication_key, "wiss:session-one");
+    assert.deepEqual(body.recording_config, { transcript: { provider: { meetstream: { language: "he", translate: false } } } });
+    assert.deepEqual(body.automatic_leave, { waiting_room_timeout: 600, no_one_joined_timeout: 600, everyone_left_timeout: 300, voice_inactivity_timeout: 300 });
+    const callback = new URL(String(body.callback_url));
+    assert.equal(callback.origin, "https://wiss.example.com");
+    assert.equal(callback.searchParams.get("session_id"), INPUT.sessionId);
+    assert.equal(callback.searchParams.get("token"), hmacHex("test-callback-secret", INPUT.sessionId));
+    assert.deepEqual(body.custom_attributes, { session_id: INPUT.sessionId });
+  });
+});
+
+test("Zoom passcodes and Teams links reach MeetStream intact", async () => {
+  for (const url of ["https://us05web.zoom.us/j/81234567890?pwd=AbCdEf12", "https://teams.microsoft.com/l/meetup-join/19%3ameeting_123%40thread.v2/0?context=%7B%22Tid%22%3A%22123%22%7D"]) {
+    await withFetch([{ ...CREATED, response: { status: 201, json: { bot_id: UUID, meeting_url: url } } }], async (mock) => {
+      const result = await bot().dispatch({ ...INPUT, joinUrl: url, language: null });
+      assert.equal(jsonBody(mock.calls[0]).meeting_link, new URL(url).toString());
+      assert.equal(decodeBotId(result.externalBotId)?.provider, "meetstream");
+    });
+  }
+});
+
+test("invalid, insecure and unsupported links make no provider request", async () => {
+  await withFetch([], async () => {
+    for (const url of ["invalid", "https://example.com/meet", "http://meet.google.com/abc-defg-hij"]) {
+      const err = await rejection(bot().dispatch({ ...INPUT, joinUrl: url }));
+      assert.ok(err instanceof BotError);
+      assert.equal(err.retryable, false);
+    }
+  });
+});
+
+test("replays retain the session deduplication key and adopt the returned bot", async () => {
+  for (const status of [200, 507]) {
+    await withFetch([{ ...CREATED, response: { status, json: { bot_id: UUID, meeting_url: INPUT.joinUrl } } }], async (mock) => {
+      assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: true });
+      assert.equal(jsonBody(mock.calls[0]).deduplication_key, "wiss:session-one");
+    });
+  }
+});
+
+test("a replay for a different meeting is refused", async () => {
+  await withFetch([{ ...CREATED, response: { status: 200, json: { bot_id: UUID, meeting_url: "https://meet.google.com/xyz-abcd-efg" } } }], async () => {
+    const err = await rejection(bot().dispatch(INPUT));
+    assert.ok(err instanceof BotError);
+    assert.equal(err.retryable, false);
+  });
+});
+
+test("credential, credit and conflict errors are terminal; temporary errors retry", async () => {
+  for (const status of [401, 402, 403, 409, 408, 429, 500]) {
+    await withFetch([{ ...CREATED, response: { status, json: { message: "private provider detail" } } }], async () => {
+      const err = await rejection(bot().dispatch(INPUT));
+      assert.ok(err instanceof BotError);
+      assert.equal(err.retryable, [408, 429, 500].includes(status));
+      assert.equal(err.message.includes("private provider detail"), false);
+    });
+  }
+});
+
+test("transport errors and malformed responses retry instead of losing the meeting", async () => {
+  for (const response of [{ timeout: true as const }, { json: { bot_details: null } }]) {
+    await withFetch([{ ...details(), response }], async () => {
+      const err = await rejection(bot().status(ID));
+      assert.ok(err instanceof BotError);
+      assert.equal(err.retryable, true);
+    });
+  }
+});
+
+test("lifecycle mapping separates waiting, capture, processing and denied admission", () => {
+  for (const [Status, expected] of Object.entries({
+    Joining: "joining", InWaitingRoom: "waiting_room", InMeeting: "capturing", Recording: "capturing",
+    Leaving: "capturing", Stopped: "done", MediaProcessing: "done", Done: "done", MediaExpired: "done",
+  })) assert.equal(mapMeetstreamBot({ BotID: UUID, Status }).state, expected, Status);
+  for (const Status of ["Denied", "NotAllowed", "RecordingPermissionDenied"]) {
+    const state = mapMeetstreamBot({ BotID: UUID, Status });
+    assert.equal(state.state === "failed" && state.code, "not_admitted");
+  }
+  assert.equal(mapMeetstreamBot({ BotID: UUID, Status: "Error" }).state, "failed");
+});
+
+test("stopped and processing bots do not download recordings prematurely", async () => {
+  for (const Status of ["Stopped", "MediaProcessing"]) {
+    await withFetch([details({ Status })], async (mock) => {
+      assert.equal((await bot().fetchRecording(ID)).state, "pending");
+      assert.equal(mock.calls.length, 1);
+    });
+  }
+});
+
+test("recording downloads use signed audio URLs without forwarding credentials", async () => {
+  const url = "https://storage.example.com/audio.wav?signature=private";
+  await withFetch([
+    details(),
+    { method: "GET", url: `${BASE}/bots/${UUID}/get_audio`, response: { json: { audio_url: url } } },
+    { method: "GET", url, response: { body: Buffer.from("RIFF-recording"), headers: { "content-type": "application/octet-stream" } } },
+  ], async (mock) => {
+    const recording = await bot().fetchRecording(ID);
+    assert.equal(recording.state, "ready");
+    if (recording.state === "ready") {
+      assert.equal(recording.mime, "audio/wav");
+      assert.equal(recording.recordingId, UUID);
+    }
+    assert.equal(mock.calls[2].headers.authorization, undefined);
+  });
+});
+
+test("expired media is absent; an expired signed URL is retried with a fresh lookup", async () => {
+  await withFetch([details({ Status: "MediaExpired" })], async () => assert.equal((await bot().fetchRecording(ID)).state, "none"));
+  await withFetch([
+    details(),
+    { method: "GET", url: `${BASE}/bots/${UUID}/get_audio`, response: { json: { audio_url: "https://storage.example.com/audio.wav" } } },
+    { method: "GET", url: "https://storage.example.com/audio.wav", response: { status: 403 } },
+  ], async () => {
+    const err = await rejection(bot().fetchRecording(ID));
+    assert.ok(err instanceof BotError);
+    assert.equal(err.retryable, true);
+  });
+});
+
+test("formatted transcripts keep speaker names and convert seconds to milliseconds", () => {
+  const result = parseMeetstreamTranscript([
+    { start_time: 4, end_time: 5, transcript: " Later ", speaker: 1 },
+    { start_time: 0.5, end_time: 2.1, transcript: " Hello ", speaker: " Alice " },
+    { start_time: 0, end_time: 1, transcript: " " },
+  ]);
+  assert.deepEqual(result.segments[0], { start_ms: 500, end_ms: 2100, text: "Hello", speaker: "Alice", language: null, confidence: null });
+  assert.equal(result.segments.length, 2);
+  assert.equal(result.segments[1].speaker, null);
+  assert.throws(() => parseMeetstreamTranscript({}), BotError);
+});
+
+test("transcript retrieval resolves persisted transcription runs after a process restart", async () => {
+  await withFetch([
+    details(),
+    { method: "GET", url: `${BASE}/bots/${UUID}/transcriptions`, response: { json: { transcriptions: [{ transcript_id: "tx-1", status: "Success", created_at: "2026-09-23T01:00:00Z" }] } } },
+    { method: "GET", url: `${BASE}/transcript/tx-1/get_transcript`, response: { json: [{ start_time: 0, end_time: 2, transcript: "Hello", speaker: "Alice" }] } },
+  ], async () => {
+    const transcript = await bot().transcript(ID);
+    assert.equal(transcript.startedAt, "2026-09-23T00:00:00.000Z");
+    assert.equal(transcript.segments[0].speaker, "Alice");
+  });
+});
+
+test("participant names deduplicate without invented contact details", async () => {
+  await withFetch([{ method: "GET", url: `${BASE}/bots/${UUID}/get_participants`, response: { json: [{ fullName: "Alice", displayName: "A" }, { displayName: "Bob" }, { fullName: "Alice" }] } }], async () => {
+    assert.deepEqual(await bot().participants(ID), ["Alice", "Bob"].map((name) => ({ name, email: null, source: null, response: null })));
+  });
+});
+
+test("stop uses remove_bot, and announcements use send_message", async () => {
+  await withFetch([
+    { method: "GET", url: `${BASE}/bots/${UUID}/remove_bot`, response: { json: { message: "removed" } } },
+    { method: "POST", url: `${BASE}/bots/${UUID}/send_message`, response: { json: { status: "accepted" } } },
+  ], async (mock) => {
+    await bot().leave(ID);
+    assert.deepEqual(await bot().announce(ID, "Recording this meeting"), { sent: true });
+    assert.deepEqual(jsonBody(mock.calls[1]), { message: "Recording this meeting" });
+  });
+});
+
+test("the meeting cover is also sent to the bot camera for the session cap", async () => {
+  await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_image`, response: { json: { status: "accepted" } } }], async (mock) => {
+    await bot().showImage!(ID, 3600);
+    assert.deepEqual(jsonBody(mock.calls[0]), { img_url: "https://wiss.example.com/brand/wiss-meeting-cover-2k.png", display_duration: 3600 });
+    assert.equal(mock.calls[0].headers.authorization, "Token test-meetstream-key");
+  });
+});
+
+test("legacy Vexa sessions still use Vexa after the provider switch", async () => {
+  const id = "vexa:42:google_meet:abc-defg-hij";
+  await withFetch([{ method: "GET", url: "https://api.cloud.vexa.ai/meetings/42", response: { json: { id: 42, status: "active" } } }], async (mock) => {
+    assert.equal(bot(id).name, "vexa");
+    assert.equal((await bot(id).status(id)).state, "capturing");
+    assert.equal(mock.calls[0].headers["x-api-key"], "legacy-key");
+    assert.equal(bot().name, "meetstream");
+  });
+});
+
+const EVENT = JSON.stringify({ bot_event: "bot.done", bot_id: UUID, timestamp: "2026-09-23T00:00:00Z", custom_attributes: { private: "discard" } });
+const CALLBACK = new URL(`https://wiss.example.com/api/v1/webhooks/bots?provider=meetstream&session_id=session-one&token=${hmacHex("secret", "session-one")}`);
+test("callbacks require a session-bound token and retain only correlation fields", () => {
+  const event = meetstreamEvent(EVENT, new Headers(), CALLBACK, { callbackSecret: "secret" });
+  assert.ok("eventId" in event);
+  if ("eventId" in event) {
+    assert.deepEqual(event.payload, { event: "bot.done", session_id: "session-one", data: { bot_id: UUID } });
+    assert.equal(event.eventId, (meetstreamEvent(EVENT, new Headers(), CALLBACK, { callbackSecret: "secret" }) as typeof event).eventId);
+  }
+  const changed = new URL(CALLBACK);
+  changed.searchParams.set("session_id", "other-session");
+  assert.deepEqual(meetstreamEvent(EVENT, new Headers(), changed, { callbackSecret: "secret" }), { error: "bad_signature", status: 401 });
+  assert.deepEqual(meetstreamEvent(EVENT, new Headers(), CALLBACK, {}), { error: "not_configured", status: 503 });
+  assert.deepEqual(meetstreamEvent("null", new Headers(), CALLBACK, { callbackSecret: "secret" }), { error: "bad_payload", status: 400 });
+});
+
+test("workspace webhooks verify HMAC, reject tampering and stale timestamps without downgrading", () => {
+  const headers = new Headers({ "x-meetstream-timestamp": new Date().toISOString(), "x-meetstream-signature": `sha256=${hmacHex("signing-secret", EVENT)}` });
+  const config = { webhookSecret: "signing-secret", callbackSecret: "secret" };
+  assert.ok("eventId" in meetstreamEvent(EVENT, headers, CALLBACK, config));
+  assert.deepEqual(meetstreamEvent(`${EVENT} `, headers, CALLBACK, config), { error: "bad_signature", status: 401 });
+  headers.set("x-meetstream-timestamp", new Date(Date.now() - 600_000).toISOString());
+  assert.deepEqual(meetstreamEvent(EVENT, headers, CALLBACK, config), { error: "bad_signature", status: 401 });
+});

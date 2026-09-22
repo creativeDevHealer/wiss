@@ -10,7 +10,7 @@ requirements). Section references in the code (`§7.1`) point at the first;
 `FR-`/`NFR-` identifiers at the second.
 
 Next.js 16 · React 19 · Tailwind 4 · Postgres 17 (Supabase) · TypeScript ·
-Vexa meeting bots · ffmpeg.
+MeetStream meeting bots · ffmpeg.
 
 The interface is Hebrew (right-to-left) by default and fully available in
 English (left-to-right), chosen per user in Settings → General and independent
@@ -50,7 +50,7 @@ opt-ins — see [Configuration fails loudly](#configuration-fails-loudly).
 | `npm run migrate` | apply pending migrations · `migrate:status` to list them |
 | `npm run psql "…"` | one-off query, as the owner |
 | `node scripts/ops.mjs …` | operator commands for the runbooks — see [docs/runbooks.md](docs/runbooks.md) |
-| `node scripts/vexa-webhook.mjs [--apply]` | registers the bot-provider webhook once (dry run by default) |
+| `node scripts/meetstream-setup.mjs [--apply] [--local] [--check]` | configures MeetStream from `.env.production`; optional local copy and read-only API check |
 | `node scripts/eval-asr.mjs <corpus>` | WER / CER / entity WER per segment, Hebrew-normalised (§23.6) |
 | `node scripts/eval-summaries.mjs …` | schema, citation and action-item metrics against their gates (§23.5) |
 
@@ -73,7 +73,7 @@ browser ──▶ /api/v1/*  ─── withUser() ──▶ Postgres         RLS
 scheduler ─▶ /api/v1/jobs/run ─ workers ──────┘            RLS bypassed,
                                   │                         tenant-scoped by
                                   ▼                         payload, §5.3
-             Vexa bots · ffmpeg · ASR (Deepgram / OpenAI) · LLM · embeddings ·
+             MeetStream bots · ffmpeg · ASR (Deepgram / OpenAI) · LLM · embeddings ·
              email (Resend) · WhatsApp (Meta / Twilio) · PSP (Stripe)
 ```
 
@@ -115,7 +115,7 @@ src/lib/server/
   notify.ts       in-app + email notifications, per-event per-channel preferences
   realtime/       the live assistant: trigger pipeline, rate limits, SSE hub (§12)
   workers/        every queue handler, one module per area, merged by index.ts
-  adapters/       bot (Vexa), ASR, LLM, embeddings, delivery, PSP — each behind an interface
+  adapters/       bot (MeetStream; legacy Vexa), ASR, LLM, embeddings, delivery, PSP — each behind an interface
   api/            route handlers, bound to paths by scripts/gen-routes.mjs
 
 src/lib/
@@ -207,12 +207,31 @@ stage past its §5.3 ceiling is marked delayed and the workspace says so.
 Failures carry a code from the closed set in appendix 25.1 — never a raw
 provider string.
 
-**Meeting bots are Vexa.** Dispatch is idempotent (a second dispatch adopts the
-existing bot). "Meeting ended" never means "recording ready": the recording is
-waited for, and if none arrives the bot's own live transcript — with speaker
-names — becomes the record, so a completed meeting is never lost. Speaker names
-come from the meeting itself (calendar invitations add emails, never names); the bot leaves when idle or at the
-plan's session cap.
+**Meeting bots use MeetStream.** Dispatch sends a stable session deduplication
+key so sequential retries return the same bot. The provider does not serialize
+simultaneous first requests; dispatch must remain on the job queue.
+Bots use `BOT_IMAGE_URL` (the Wiss meeting cover at
+`/brand/wiss-meeting-cover-2k.png` by default) as their avatar and send it to their
+camera tile on admission. Deploy the public image before starting a bot so
+MeetStream can fetch it without authentication. They use audio-only recording
+and MeetStream post-call transcription in the session's language. The adapter
+waits for processing before downloading audio and the formatted transcript.
+No live bot transcript is available with this integration; browser live
+transcription is unchanged. MeetStream enforces silence timeouts, while Wiss
+enforces the plan's session cap on every platform.
+Existing Vexa handles retain their provider for polling, stopping and retrieval.
+
+Set `MEETSTREAM_API_KEY` in `.env.production`, then run
+`node scripts/meetstream-setup.mjs --apply --local`. This selects the provider,
+generates a callback secret and configures the public image in production and
+local env files without printing credentials. Production deployment settings
+must also receive these variables. Per-bot lifecycle callbacks are configured
+automatically on HTTPS deployments, with a session-bound URL token because
+MeetStream does not sign per-bot callbacks. Local HTTP development uses polling.
+Optional workspace webhooks use `/api/v1/webhooks/bots?provider=meetstream` and
+`MEETSTREAM_WEBHOOK_SECRET` from the dashboard. Their HMAC signature is verified
+over the raw body. Events trigger an API status check; event data never sets
+session state directly. Polling covers missed callbacks.
 
 **Ingest** probes the real duration with ffmpeg (quota is held against it, not
 the client's claim), stores the raw capture with its SHA-256, and writes a
@@ -294,9 +313,10 @@ These are decisions or external constraints, not missing code:
 
 - **Live assistant transport is SSE + POST, not a WebSocket** (§12.1). Next.js
   route handlers cannot upgrade connections; the protocol messages are the same.
-- **Meeting-chat announcement on join** (FR-CAP-042) needs Vexa's chat endpoint,
-  which the open-core release does not have. The preference and send path exist
-  and switch on with `VEXA_CHAT_ENABLED=true`.
+- **Meeting-chat announcement on join** (FR-CAP-042) uses MeetStream's chat
+  endpoint and respects the user's announcement preference and host chat permissions.
+- **Bot transcript previews** are unavailable with the MeetStream batch
+  integration. The transcript with speaker names arrives after the meeting.
 - **Password hashing** is Supabase's bcrypt at cost 10; FR-AUTH-003 asks for ≥ 12
   and hosted Supabase does not expose the cost. See `supabase/README.md`.
 - **Payments run on Stripe** behind `adapters/psp.ts`. FR-BIL-014 asks for an
@@ -322,7 +342,7 @@ Code paths exist for all of these; set them and the capability turns on
 
 | Capability | Variables |
 |---|---|
-| Meeting bots | `BOT_PROVIDER=vexa`, `VEXA_API_URL`, `VEXA_API_KEY` (hosted: the Bot key) + `VEXA_TRANSCRIPTION_API_KEY` (hosted: the Transcription key — Vexa scopes its keys and a Bot key cannot read meetings), `VEXA_WEBHOOK_SECRET` — then `node scripts/vexa-webhook.mjs --apply` once |
+| Meeting bots | `BOT_PROVIDER=meetstream`, `MEETSTREAM_API_KEY`, `MEETSTREAM_CALLBACK_SECRET`, public HTTPS `BOT_IMAGE_URL`; optional `MEETSTREAM_WEBHOOK_SECRET` for workspace webhooks |
 | Transcription | `ASR_BATCH_PROVIDER` (`deepgram`/`openai`), `DEEPGRAM_API_KEY` and/or `ASR_API_KEY`, optional `ASR_FALLBACK_PROVIDER` |
 | Summaries, chat, assistant | `LLM_API_KEY` (+ model variables) |
 | Object storage | `SUPABASE_SERVICE_ROLE_KEY` |
@@ -374,8 +394,8 @@ The repository is ready for Vercel with the project's **Root Directory set to
 - **Callbacks to register** with the new address: Supabase → Authentication →
   URL Configuration (`https://<app>/**`); Google and Zoom OAuth redirect URIs
   (`/api/v1/oauth/google_calendar/callback`, `/api/v1/oauth/zoom/callback`, and
-  the matching `GOOGLE_REDIRECT_URI` / `ZOOM_REDIRECT_URI`); webhooks for Vexa
-  (`node scripts/vexa-webhook.mjs --apply`), Stripe (`/api/v1/webhooks/psp`),
+  the matching `GOOGLE_REDIRECT_URI` / `ZOOM_REDIRECT_URI`); MeetStream callbacks
+  (`/api/v1/webhooks/bots`, configured per dispatch), Stripe (`/api/v1/webhooks/psp`),
   Resend (`/api/v1/webhooks/email`), Zoom (`/api/v1/webhooks/zoom`) and
   WhatsApp (`/api/v1/webhooks/whatsapp`).
 

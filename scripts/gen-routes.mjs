@@ -144,7 +144,7 @@ const ROUTES = {
   // parallel edits never touch the same lines.
   // ------------------------------------------------------------------------
   // --- [pipeline] capture, bots, calendar, integrations --------------------
-  // C1: the live transcript — GET for bot (Vexa) and browser sessions, POST for browser slices.
+  // C1: live transcripts for supported bot providers and browser sessions.
   "sessions/[id]/live":                ["api/capture", { GET: "GET_live", POST: "POST_live" }],
   // FR-CAP-024 incremental browser upload: signed PUT URLs per (session, chunk_seq).
   "sessions/[id]/chunks":              ["api/capture", { POST: "POST_chunks" }],
@@ -159,7 +159,7 @@ const ROUTES = {
   "vocabulary/[id]":                   ["api/vocabulary", { DELETE: "DELETE_vocabulary" }],
   "vocabulary/suggestions/[id]/accept": ["api/vocabulary", { POST: "POST_acceptSuggestion" }],
   "vocabulary/suggestions/[id]/dismiss": ["api/vocabulary", { POST: "POST_dismissSuggestion" }],
-  // §8.2, §15.4: signed Vexa status webhooks (register with scripts/vexa-webhook.mjs).
+  // §8.2, §15.4: authenticated MeetStream callbacks and legacy Vexa webhooks.
   "webhooks/bots":                     ["api/webhooks", { POST: "POST_botEvents" }],
   // Meetings added, edited and deleted in Wiss only — never written to the
   // provider (FR-INT-002) — and "sync now" for the caller's own calendars.
