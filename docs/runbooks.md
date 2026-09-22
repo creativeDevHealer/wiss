@@ -83,6 +83,42 @@ MeetStream if a configured native message still does not appear.
    the provider's recording and final transcript — check those
    sessions reached `captured` before closing the incident.
 
+## Bot live transcript missing
+
+Migration `0049_live_transcripts.sql` is required before deploying the live feed.
+New English bots use `deepgram_streaming` (Nova-2, sentence mode) by default.
+`MEETSTREAM_LIVE_TRANSCRIPTION=false` disables it. Dispatch also requires a
+public HTTPS `APP_URL` and `MEETSTREAM_CALLBACK_SECRET`; no separate streaming
+credential is sent to MeetStream. Hebrew remains on post-call transcription
+because the documented Nova-2 streaming path does not support it. See
+[MeetStream streaming](https://docs.meetstream.ai/guides/transcription-recordings/providers/deepgram-streaming)
+and [Deepgram languages](https://developers.deepgram.com/docs/models-languages-overview).
+
+1. Redeploy both app and worker, then create a new bot. Running bots keep their
+   original provider configuration. Inspect the bot detail's `RequestPayload`
+   for `recording_config.transcript.provider.deepgram_streaming` and
+   `live_transcription_required.webhook_url`. Treat the full callback URL as a
+   secret; do not paste its query token into logs or tickets.
+2. Check `app.sessions.live_transcript_enabled` for that bot's session. The
+   transcript callback is `/api/v1/webhooks/meetstream/transcript`, with a
+   session-bound HMAC token distinct from the lifecycle callback token. The
+   callback additionally checks the stored bot id and active session state.
+   Missing/bad tokens return 401; malformed payloads return 400, oversized
+   payloads 413, and database failures 503 (`live transcript storage failed`).
+3. Only committed phrases are stored in `app.live_transcript_segments`.
+   Interim words are acknowledged without storage. Check segment counts and
+   timestamps, not transcript text. MeetStream's webhook delivery is
+   best-effort, so failed deliveries may leave gaps in the live preview.
+4. The owner's assistant polls every three seconds and replaces its bounded
+   snapshot, preserving late phrases and corrections. Other users, including
+   workspace admins, cannot read this feed. The compact view stacks transcript
+   and suggestions with independent scrolling.
+5. Streaming does not produce a provider post-call transcript or `bot.done`.
+   Audio retrieval after stopping checks `get_audio` readiness instead. Wiss
+   keeps the full-recording transcription flow and snapshots the committed
+   feed for speaker attribution. Housekeeping removes preview rows older than
+   one day only after the session is ready, failed, cancelled or deleted.
+
 ## ASR provider outage
 
 **Presentation.** Sessions pile up in `transcribing`. `ops.mjs stuck` shows them;

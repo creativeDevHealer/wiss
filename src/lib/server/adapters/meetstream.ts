@@ -4,6 +4,7 @@ import { hmacHex } from "../crypto";
 import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
 import { log } from "../log";
+import { meetstreamLiveToken } from "./meetstream-live";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotState, type ProviderTranscript } from "./bot";
 import { providerErrorCode, transportKind } from "./failure";
 
@@ -11,6 +12,7 @@ interface MeetstreamDetails {
   BotID: string;
   Status: string;
   BotMessage?: string | null;
+  RequestPayload?: unknown;
   StartTime?: string | null;
   EndTime?: string | null;
   StatusTimeline?: Record<string, unknown>;
@@ -19,6 +21,15 @@ interface MeetstreamDetails {
 const BOT_ID = /^[\w-]{1,128}$/;
 const EMPTY_TRANSCRIPT: ProviderTranscript = { segments: [], startedAt: null, endedAt: null };
 const ENDED = new Set(["stopped", "mediaprocessing", "done", "mediaexpired"]);
+
+function usesStreaming(value: MeetstreamDetails): boolean {
+  let payload = value.RequestPayload;
+  if (typeof payload === "string") {
+    try { payload = JSON.parse(payload); } catch { return false; }
+  }
+  const config = payload as { recording_config?: { transcript?: { provider?: Record<string, unknown> } } } | null;
+  return !!config?.recording_config?.transcript?.provider?.deepgram_streaming;
+}
 
 function date(value: unknown): string | null {
   if (typeof value !== "string" || !value) return null;
@@ -154,6 +165,13 @@ export function meetstreamAdapter(): BotAdapter {
         url.searchParams.set("token", hmacHex(env.meetstreamCallbackSecret, input.sessionId));
         callback = url.href;
       }
+      // MeetStream currently documents Nova-2 streaming, which does not support Hebrew.
+      const live = env.meetstreamLiveTranscript && input.language === "en" && !!callback;
+      const liveUrl = new URL("/api/v1/webhooks/meetstream/transcript", env.appUrl);
+      if (live) {
+        liveUrl.searchParams.set("session_id", input.sessionId);
+        liveUrl.searchParams.set("token", meetstreamLiveToken(env.meetstreamCallbackSecret!, input.sessionId));
+      }
       const res = await request("/bots/create_bot", {
         method: "POST",
         body: JSON.stringify({
@@ -167,7 +185,10 @@ export function meetstreamAdapter(): BotAdapter {
           deduplication_key: `wiss:${input.sessionId}`,
           custom_attributes: { session_id: input.sessionId },
           callback_url: callback,
-          recording_config: { transcript: { provider: { meetstream: { language: input.language || "auto", translate: false } } } },
+          live_transcription_required: live ? { webhook_url: liveUrl.href } : undefined,
+          recording_config: { transcript: { provider: live
+            ? { deepgram_streaming: { transcription_mode: "sentence", model: "nova-2", language: "en", punctuate: true, smart_format: true } }
+            : { meetstream: { language: input.language || "auto", translate: false } } } },
           automatic_leave: {
             waiting_room_timeout: 600,
             no_one_joined_timeout: 600,
@@ -180,9 +201,13 @@ export function meetstreamAdapter(): BotAdapter {
       const body = await object(res);
       if (typeof body.bot_id !== "string" || !BOT_ID.test(body.bot_id)) throw new BotError("dispatch_timeout", "meetstream dispatch returned no bot id", true);
       if (body.meeting_url && body.meeting_url !== target.meetingUrl) throw new BotError("dispatch_timeout", "meetstream replay belongs to a different meeting", false);
+      const externalBotId = encodeBotId({ provider: "meetstream", meetingId: body.bot_id, platform: target.platform, nativeId: target.nativeId });
+      const adopted = res.status === 200 || res.status === 507;
+      // A dispatch retry can adopt a bot created by an older deployment.
+      const liveEnabled = live && (!adopted || usesStreaming(await details(externalBotId)));
       return {
-        externalBotId: encodeBotId({ provider: "meetstream", meetingId: body.bot_id, platform: target.platform, nativeId: target.nativeId }),
-        adopted: res.status === 200 || res.status === 507,
+        externalBotId, adopted,
+        ...(liveEnabled ? { liveTranscriptEnabled: true } : {}),
       };
     },
 
@@ -199,14 +224,16 @@ export function meetstreamAdapter(): BotAdapter {
     async fetchRecording(id) {
       const value = await details(id);
       if (value.Status === "MediaExpired") return { state: "none" };
-      // bot.stopped precedes audio upload and transcription. Only Done finishes processing.
-      if (value.Status !== "Done") return { state: "pending", detail: "provider processing" };
+      // Streaming bots do not emit bot.done. After leaving, get_audio is the
+      // readiness authority; a 202/missing artifact still means processing.
+      const streaming = usesStreaming(value);
+      if (value.Status !== "Done" && !(streaming && ENDED.has(value.Status.toLowerCase()))) return { state: "pending", detail: "provider processing" };
       const audio = await request(`${pathFor(id)}/get_audio`);
-      if (audio.status === 404 || audio.status === 410) return { state: "none" };
+      if (audio.status === 404 || audio.status === 410) return { state: value.Status === "Done" ? "none" : "pending" };
       if (audio.status === 202) return { state: "pending" };
       if (!audio.ok) throw await refusal(audio, "audio");
       const data = await object(audio);
-      if (typeof data.audio_url !== "string" || !data.audio_url) return { state: "none" };
+      if (typeof data.audio_url !== "string" || !data.audio_url) return { state: value.Status === "Done" ? "none" : "pending" };
       const res = await download(data.audio_url);
       const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       const ext = new URL(data.audio_url).pathname.split(".").pop()?.toLowerCase();
@@ -223,6 +250,7 @@ export function meetstreamAdapter(): BotAdapter {
 
     async transcript(id) {
       const value = await details(id);
+      if (usesStreaming(value)) return { ...EMPTY_TRANSCRIPT, segments: [] };
       if (value.Status === "MediaExpired") return { ...EMPTY_TRANSCRIPT, segments: [] };
       const res = await request(`${pathFor(id)}/transcriptions`);
       if (res.status === 404 || res.status === 410) return { ...EMPTY_TRANSCRIPT, segments: [] };

@@ -351,11 +351,19 @@ const housekeeping: Handler = async () => {
   const samples = await withService((db) =>
     db.query("delete from app.sli_samples where recorded_at < now() - interval '35 days'"),
   );
+  // tenancy: exempt -- transient transcript cleanup; only settled/deleted sessions, joined by workspace and session.
+  const live = await withService(db => db.query(
+    `delete from app.live_transcript_segments l using app.sessions s
+      where l.session_id = s.id and l.workspace_id = s.workspace_id
+        and (s.status in ('ready','failed','cancelled') or s.deleted_at is not null)
+        and l.updated_at < now() - interval '1 day'`,
+  ));
   return {
     idempotency_keys: keys.rowCount,
     rate_limit_windows: windows.rowCount,
     webhook_events: webhooks.rowCount,
     sli_samples: samples.rowCount,
+    live_transcript_segments: live.rowCount,
   };
 };
 

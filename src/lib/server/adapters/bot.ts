@@ -60,6 +60,7 @@ export interface BotDispatchInput {
 
 export interface BotDispatch {
   externalBotId: string;
+  liveTranscriptEnabled?: boolean;
   /** True when the provider already had a bot there and we adopted it. */
   adopted: boolean;
 }
@@ -102,7 +103,7 @@ export type RecordingFetch =
 
 export interface BotAdapter {
   readonly name: string;
-  /** False for providers that publish transcripts only after the meeting. */
+  /** Whether transcript() can poll a running feed (push feeds are stored separately). */
   readonly supportsLiveTranscript: boolean;
   /** FR-CAP-042: whether an in-meeting chat announcement can be sent at all. */
   readonly supportsAnnounce: boolean;

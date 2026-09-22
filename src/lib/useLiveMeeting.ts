@@ -21,6 +21,7 @@ import type { LiveState } from "@/lib/useLiveTranscript";
 export const LIVE_STATUSES = new Set(["scheduled", "dispatching", "joining", "waiting_room", "capturing"]);
 
 interface LiveSegment {
+  id?: string;
   start_ms: number;
   end_ms?: number;
   text: string;
@@ -68,20 +69,33 @@ export function useLiveMeeting(id: string, returnTo: string) {
   useEffect(() => {
     if (!id || !live) return;
     let stopped = false;
+    let polling = false;
     setLiveState((s) => (s === "off" ? "listening" : s));
 
     async function poll() {
+      if (stopped || polling) return;
+      polling = true;
       try {
-        const res = await api<{ status: string; live_available?: boolean; segments: LiveSegment[] }>(
+        const res = await api<{ status: string; live_available?: boolean; replace?: boolean; segments: LiveSegment[] }>(
           `/sessions/${encodeURIComponent(id)}/live?after_ms=${afterMs.current}`,
         );
         if (stopped) return;
         if (res.live_available === false) {
-          stopped = true;
-          setLiveState("unavailable");
+          const pending = ["scheduled", "dispatching", "joining", "waiting_room"].includes(res.status);
+          stopped = !pending;
+          setLiveState(pending ? "listening" : "unavailable");
           return;
         }
         const fresh = (res.segments ?? []).filter((s) => typeof s.text === "string" && s.text.trim());
+        if (res.replace) {
+          setLines(fresh.map((s) => ({
+            id: s.id ?? `${s.start_ms}|${s.speaker ?? ""}`,
+            startMs: s.start_ms, endMs: s.end_ms ?? s.start_ms,
+            text: s.text.trim(), speaker: s.speaker ?? null,
+          })).slice(-400));
+          setLiveState("listening");
+          return;
+        }
         if (fresh.length) {
           afterMs.current = Math.max(afterMs.current, ...fresh.map((s) => s.end_ms ?? s.start_ms));
           setLines((prev) => {
@@ -109,6 +123,8 @@ export function useLiveMeeting(id: string, returnTo: string) {
           setLiveState("unavailable");
         }
         // 409 (not capturing yet) and transient failures: keep polling.
+      } finally {
+        polling = false;
       }
     }
 
@@ -120,7 +136,7 @@ export function useLiveMeeting(id: string, returnTo: string) {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [id, live]);
+  }, [id, live, info?.status]);
 
   const usable = live && !!info && info.can_write && info.entitled.assistant;
 

@@ -22,6 +22,7 @@ const INVITE = `https://wiss.example.com/live/${SESSION}/float`;
 const row: SessionRow & { plan_cap: number; features: Record<string, boolean> } = {
   id: SESSION, owner_user_id: OWNER, workspace_id: WORKSPACE, status: "joining",
   source: "bot", language: "en", title: "Private meeting", assistant_enabled: true,
+  live_transcript_enabled: false,
   external_bot_id: `meetstream:${BOT_ID}:meet:abc-defg-hij`,
   plan_cap: 3600, features: { assistant: true, live_interim: true },
   platform: "meet", failure_code: null, failure_detail: null, scheduled_at: null,

@@ -58,7 +58,7 @@ export default function FloatingAssistantPage() {
           lines={lines}
           liveState={liveState}
           floating
-          showTranscript={false}
+          showTranscript
           onClose={() => {
             if (window.opener) window.close();
             else router.push(`/meetings/${encodeURIComponent(id)}`);

@@ -125,6 +125,7 @@ export const env = {
   botProvider: (read("BOT_PROVIDER") ?? "none").toLowerCase(),
   meetstreamApiUrl: (read("MEETSTREAM_API_URL") ?? "https://api.meetstream.ai/api/v1").replace(/\/+$/, ""),
   meetstreamApiKey: read("MEETSTREAM_API_KEY"),
+  meetstreamLiveTranscript: bool("MEETSTREAM_LIVE_TRANSCRIPTION", true),
   /** Signs session-bound tokens in per-bot callback URLs (those callbacks have no provider signature). */
   meetstreamCallbackSecret: read("MEETSTREAM_CALLBACK_SECRET"),
   /** Optional signing secret from a workspace webhook in the MeetStream dashboard. */

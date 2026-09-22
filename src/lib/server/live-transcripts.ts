@@ -1,0 +1,59 @@
+import "server-only";
+import type { Db } from "./db";
+import { decodeBotId, type ProviderTranscript } from "./adapters/bot";
+import type { MeetstreamLivePhrase } from "./adapters/meetstream-live";
+import { normaliseForStorage } from "./hebrew";
+import type { SessionRow } from "./sessions";
+
+export interface StoredLiveSegment {
+  id: string;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  speaker: string | null;
+}
+
+export async function storeLivePhrase(db: Db, sessionId: string, phrase: MeetstreamLivePhrase): Promise<boolean> {
+  const session = await db.maybe<SessionRow>(
+    "select * from app.sessions where id = $1 and deleted_at is null for share", [sessionId],
+  );
+  const handle = session?.external_bot_id ? decodeBotId(session.external_bot_id) : null;
+  if (!session || !session.live_transcript_enabled || handle?.provider !== "meetstream" ||
+      handle.meetingId !== phrase.botId || !["joining", "waiting_room", "capturing"].includes(session.status)) return false;
+  const origin = new Date(session.started_at ?? session.created_at).getTime();
+  const start = phrase.startMs ?? Math.max(0, (phrase.atMs ?? origin) - origin);
+  const end = phrase.endMs ?? start + 1;
+  if (start < 0 || end <= start || end > 86400000) return false;
+  await db.query(
+    `insert into app.live_transcript_segments
+       (session_id, workspace_id, bot_id, event_key, start_ms, end_ms, speaker, text)
+     values ($1,$2,$3,$4,$5,$6,$7,$8)
+     on conflict (session_id, bot_id, event_key) do update
+       set text = excluded.text, updated_at = now()
+       where live_transcript_segments.text is distinct from excluded.text`,
+    [session.id, session.workspace_id, phrase.botId, phrase.key, start, end, phrase.speaker, normaliseForStorage(phrase.text)],
+  );
+  return true;
+}
+
+export async function readLiveSegments(db: Db, session: SessionRow, limit = 400): Promise<StoredLiveSegment[]> {
+  const botId = session.external_bot_id ? decodeBotId(session.external_bot_id)?.meetingId : null;
+  if (!botId) return [];
+  const result = await db.query<StoredLiveSegment>(
+    `select event_key as id, start_ms, end_ms, text, speaker from app.live_transcript_segments
+      where session_id = $1 and workspace_id = $2 and bot_id = $3
+      order by start_ms desc, end_ms desc, event_key desc limit $4`,
+    [session.id, session.workspace_id, botId, limit],
+  );
+  return result.rows.reverse();
+}
+
+/** The full committed feed also supplies speaker attribution for batch transcription. */
+export async function readLiveSnapshot(db: Db, session: SessionRow): Promise<ProviderTranscript> {
+  const rows = await readLiveSegments(db, session, 100000);
+  return {
+    segments: rows.map(row => ({ ...row, confidence: null, language: session.language })),
+    startedAt: session.started_at ? new Date(session.started_at).toISOString() : null,
+    endedAt: session.ended_at ? new Date(session.ended_at).toISOString() : null,
+  };
+}

@@ -222,11 +222,19 @@ Google account. Guest joining remains enabled. See
 [MeetStream's Google Meet guide](https://docs.meetstream.ai/guides/platforms/google-meet).
 An HD source image does not guarantee an HD camera stream: sender encoding,
 network adaptation and the viewer's receive-resolution setting still apply.
-The bots use audio-only recording
-and MeetStream post-call transcription in the session's language. The adapter
-waits for processing before downloading audio and the formatted transcript.
-No live bot transcript is available with this integration; browser live
-transcription is unchanged. MeetStream enforces silence timeouts, while Wiss
+The bots use audio-only recording. English meetings enable MeetStream's
+Deepgram Nova-2 streaming when `MEETSTREAM_LIVE_TRANSCRIPTION=true` (default),
+`APP_URL` is public HTTPS and `MEETSTREAM_CALLBACK_SECRET` is configured.
+Apply migration `0049_live_transcripts.sql` before deploying this path.
+Committed phrases are stored behind owner-only RLS and polled every three
+seconds by the live assistant, including its compact window. Hebrew retains
+MeetStream post-call transcription: the documented streaming model does not
+support Hebrew. Browser live transcription is unchanged. See
+[MeetStream streaming](https://docs.meetstream.ai/guides/transcription-recordings/providers/deepgram-streaming)
+and [Deepgram languages](https://developers.deepgram.com/docs/models-languages-overview).
+Streaming bots do not emit `bot.done`; the adapter checks audio readiness after
+they stop, and Wiss still produces its final transcript from the full recording.
+MeetStream enforces silence timeouts, while Wiss
 enforces the plan's session cap on every platform.
 Existing Vexa handles retain their provider for polling, stopping and retrieval.
 
@@ -338,8 +346,9 @@ These are decisions or external constraints, not missing code:
 - **Meeting-chat announcement on join** (FR-CAP-042) uses MeetStream's native
   `bot_message` field and respects host chat permissions. The user's announcement
   preference controls the recording notice; the assistant invitation remains.
-- **Bot transcript previews** are unavailable with the MeetStream batch
-  integration. The transcript with speaker names arrives after the meeting.
+- **Bot transcript previews** support English through MeetStream's Nova-2
+  streaming path. Hebrew and bots created in batch mode remain post-meeting only.
+  Live webhooks are best-effort; final transcription uses the full recording.
 - **Password hashing** is Supabase's bcrypt at cost 10; FR-AUTH-003 asks for ≥ 12
   and hosted Supabase does not expose the cost. See `supabase/README.md`.
 - **Payments run on Stripe** behind `adapters/psp.ts`. FR-BIL-014 asks for an

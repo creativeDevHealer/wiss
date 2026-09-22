@@ -477,12 +477,12 @@ export function LiveAssistant({
         {t("cap.liveAssistant.privacy")}
       </p>
 
-      <div className={`grid min-h-0 flex-1 ${showTranscript ? "sm:grid-cols-2" : ""}`}>
+      <div className={`grid min-h-0 flex-1 ${showTranscript ? floating ? "grid-rows-[minmax(0,2fr)_minmax(0,3fr)]" : "sm:grid-cols-2" : ""}`}>
         {showTranscript ? (
           <LiveTranscriptPanel
             lines={lines}
             liveState={liveState}
-            className="border-b border-[var(--line)] sm:border-b-0 sm:border-e"
+            className={`border-b border-[var(--line)] ${floating ? "" : "sm:border-b-0 sm:border-e"}`}
           />
         ) : null}
 
@@ -709,26 +709,26 @@ export function LiveTranscriptPanel({
   const end = useRef<HTMLLIElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
-  }, [lines.length]);
+  }, [lines.length, lines.at(-1)?.id, lines.at(-1)?.text]);
 
   return (
-    <section aria-label={t("cap.common.liveTranscript")} className={`min-h-0 overflow-y-auto scroll-thin p-3 ${className}`}>
-      <div className="mb-2">
-        <h3 className="text-[0.6875rem] font-bold uppercase tracking-wide text-[var(--muted)]">
+    <section aria-label={t("cap.common.liveTranscript")} className={`min-h-0 min-w-0 overflow-y-auto scroll-thin break-words ${className}`}>
+      <div className="sticky top-0 z-10 bg-[var(--surface)] px-3 pb-2 pt-3">
+        <h3 className="text-[0.6875rem] font-bold uppercase text-[var(--muted)]">
           {t("cap.common.liveTranscript")}
         </h3>
         <p className="text-[0.6875rem] leading-4 text-[var(--faint)]">{t("cap.liveAssistant.transcript.provisional")}</p>
       </div>
       {liveState === "not_in_plan" ? (
-        <p className="text-[0.75rem] text-[var(--muted)]">{t("cap.liveAssistant.transcript.notInPlan")}</p>
+        <p className="px-3 pb-3 text-[0.75rem] text-[var(--muted)]">{t("cap.liveAssistant.transcript.notInPlan")}</p>
       ) : liveState === "unavailable" ? (
-        <p className="text-[0.75rem] text-[var(--muted)]">{t("cap.liveAssistant.transcript.unavailable")}</p>
+        <p className="px-3 pb-3 text-[0.75rem] text-[var(--muted)]">{t("cap.liveAssistant.transcript.unavailable")}</p>
       ) : lines.length === 0 ? (
-        <p role="status" className="flex items-center gap-2 text-[0.75rem] text-[var(--muted)]">
+        <p role="status" className="flex items-center gap-2 px-3 pb-3 text-[0.75rem] text-[var(--muted)]">
           <Spinner size={12} /> {t("cap.liveAssistant.transcript.listening")}
         </p>
       ) : (
-        <ol role="log" aria-label={t("cap.liveAssistant.transcript.linesAria")} className="space-y-1.5">
+        <ol role="log" aria-label={t("cap.liveAssistant.transcript.linesAria")} className="space-y-1.5 px-3 pb-3">
           {lines.slice(-60).map((l) => (
             <li key={l.id} className="text-[0.8125rem] leading-6 text-[var(--ink)]" dir="auto">
               <span className="me-1.5 text-[0.6875rem] text-[var(--faint)]" dir="ltr">

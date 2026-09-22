@@ -1,4 +1,5 @@
 import "server-only";
+import { readLiveSegments } from "../live-transcripts";
 import { withUser, withServiceTx, type Db } from "../db";
 import { route, readJson, field, clientIp } from "../http";
 import { problem, ProblemError } from "../problem";
@@ -543,9 +544,8 @@ export const POST_uploadComplete = route(async ({ principal, params, request }) 
 // clock. GET: the recent live segments — the bot provider's running transcript
 // for a bot session, the browser's recent slices for a browser session.
 //
-// Nothing here is stored: live text is a preview, held in memory, and replaced
-// wholesale by the batch transcript (§9.5). A process restart loses the preview
-// and nothing else.
+// Browser/polled previews are cached in memory. MeetStream pushes committed
+// phrases to the database so separate serverless instances share the feed.
 // ---------------------------------------------------------------------------
 interface LiveSegment {
   start_ms: number;
@@ -604,6 +604,13 @@ export const GET_live = route(async ({ principal, params, url }) => {
   const raw = Number(url.searchParams.get("after_ms") ?? 0);
   const after = Number.isFinite(raw) ? Math.max(0, raw) : 0;
   const session = await withUser(principal.userId, (db) => readOwnedSession(db, params.id, principal.userId));
+
+  if (session.source === "bot" && session.live_transcript_enabled) {
+    const segments = await withUser(principal.userId, db => readLiveSegments(db, session));
+    // A bounded snapshot includes late, out-of-order phrases and corrections;
+    // a timestamp watermark would permanently skip those updates.
+    return { status: session.status, source: session.source, live_available: true, replace: true, segments };
+  }
 
   let segments: LiveSegment[] = [];
   if (session.source === "bot") {

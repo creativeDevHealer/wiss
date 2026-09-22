@@ -9,6 +9,7 @@ import { MediaError, processForIngest } from "../media";
 import { notify } from "../notify";
 import { env } from "../env";
 import { log } from "../log";
+import { readLiveSnapshot } from "../live-transcripts";
 import { sha256 } from "../crypto";
 import { ProblemError } from "../problem";
 import { chunkKey, MAX_UPLOAD_BYTES } from "../api/capture";
@@ -85,7 +86,10 @@ const dispatchBot: Handler = async (payload) => {
 
   // Tenant predicate: the session's primary key from the job payload.
   const joined = await withServiceTx((db) =>
-    transition(db, sessionId, "dispatching", "joining", { external_bot_id: dispatched.externalBotId }),
+    transition(db, sessionId, "dispatching", "joining", {
+      external_bot_id: dispatched.externalBotId,
+      live_transcript_enabled: dispatched.liveTranscriptEnabled ?? false,
+    }),
   );
   if (!joined) {
     // Cancelled while the request was in flight. The bot must not stay behind.
@@ -285,8 +289,10 @@ async function snapshotProvider(
 ): Promise<{ key: string; segments: number } | null> {
   const id = session.external_bot_id!;
   const [transcript, participants] = await Promise.all([
-    bot(id)
-      .transcript(id)
+    (session.live_transcript_enabled
+      // Tenant predicate: the session and workspace of the bot being finalized.
+      ? withService(db => readLiveSnapshot(db, session))
+      : bot(id).transcript(id))
       .catch((err) => {
         console.warn(`[capture] transcript ${session.id}:`, (err as Error).message);
         return null;

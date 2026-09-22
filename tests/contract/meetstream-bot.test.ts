@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
 import { mapMeetstreamBot, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
 import { meetstreamEvent } from "../../src/lib/server/adapters/meetstream-webhook";
+import { meetstreamLiveToken } from "../../src/lib/server/adapters/meetstream-live";
 import { capabilities } from "../../src/lib/server/env";
 import { hmacHex } from "../../src/lib/server/crypto";
 import { jsonBody, rejection, withFetch, type Route } from "./harness";
@@ -58,6 +59,53 @@ test("the assistant invitation is configured as MeetStream's native join message
     assert.equal(jsonBody(mock.calls[0]).bot_message, joinMessage);
     assert.equal(mock.calls.length, 1, "no early chat command before admission");
   });
+});
+
+test("English bots enable sentence streaming with a purpose-bound webhook token", async () => {
+  await withFetch([CREATED], async (mock) => {
+    const result = await bot().dispatch({ ...INPUT, language: "en" });
+    assert.equal(result.liveTranscriptEnabled, true);
+    const body = jsonBody(mock.calls[0]);
+    const live = body.live_transcription_required as { webhook_url: string };
+    const callback = new URL(live.webhook_url);
+    assert.equal(callback.pathname, "/api/v1/webhooks/meetstream/transcript");
+    assert.equal(callback.searchParams.get("session_id"), INPUT.sessionId);
+    assert.equal(callback.searchParams.get("token"), meetstreamLiveToken("test-callback-secret", INPUT.sessionId));
+    assert.notEqual(callback.searchParams.get("token"), hmacHex("test-callback-secret", INPUT.sessionId));
+    assert.deepEqual(body.recording_config, { transcript: { provider: { deepgram_streaming: {
+      transcription_mode: "sentence", model: "nova-2", language: "en", punctuate: true, smart_format: true,
+    } } } });
+  });
+});
+
+test("Hebrew bots retain post-call transcription instead of selecting an unsupported streaming language", async () => {
+  await withFetch([CREATED], async (mock) => {
+    assert.equal((await bot().dispatch(INPUT)).liveTranscriptEnabled, undefined);
+    assert.equal(jsonBody(mock.calls[0]).live_transcription_required, undefined);
+  });
+});
+
+test("adopting an older batch bot does not falsely enable the live feed", async () => {
+  await withFetch([{ ...CREATED, response: { status: 200, json: { bot_id: UUID } } }, details()], async () => {
+    assert.equal((await bot().dispatch({ ...INPUT, language: "en" })).liveTranscriptEnabled, undefined);
+  });
+});
+
+test("a streaming recording is downloadable without a Done status", async () => {
+  await withFetch([
+    details({ Status: "MediaProcessing", RequestPayload: { recording_config: { transcript: { provider: { deepgram_streaming: {} } } } } }),
+    { method: "GET", url: `${BASE}/bots/${UUID}/get_audio`, response: { json: { audio_url: "https://storage.example.com/audio.wav" } } },
+    { method: "GET", url: "https://storage.example.com/audio.wav", response: { body: Buffer.from("RIFF-audio"), headers: { "content-type": "audio/wav" } } },
+  ], async () => assert.equal((await bot().fetchRecording(ID)).state, "ready"));
+});
+
+test("streaming audio still processing remains pending, never an empty recording", async () => {
+  for (const status of [202, 404, 410]) {
+    await withFetch([
+      details({ Status: "Stopped", RequestPayload: JSON.stringify({ recording_config: { transcript: { provider: { deepgram_streaming: {} } } } }) }),
+      { method: "GET", url: `${BASE}/bots/${UUID}/get_audio`, response: { status } },
+    ], async () => assert.equal((await bot().fetchRecording(ID)).state, "pending"));
+  }
 });
 
 test("native join-message configuration survives status polling after a restart", async () => {

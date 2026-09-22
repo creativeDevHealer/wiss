@@ -215,7 +215,7 @@ export default function LivePage() {
               lines={lines}
               liveState={liveState}
               floating={!!floating.win}
-              showTranscript={!floating.win}
+              showTranscript
               onClose={floating.win ? bringBack : () => setPanelOpen(false)}
               onPopOut={floating.win ? undefined : () => void popOut()}
             />,

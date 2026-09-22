@@ -90,6 +90,7 @@ export interface SessionRow {
   canonical_key: string | null;
   playback_key: string | null;
   external_bot_id: string | null;
+  live_transcript_enabled: boolean;
   join_url: string | null;
   folder_id: string | null;
   calendar_event_id: string | null;
@@ -115,6 +116,7 @@ export interface SessionRow {
 }
 
 export interface TransitionPatch {
+  live_transcript_enabled: boolean;
   failure_code: FailureCode;
   failure_detail: string | null;
   started_at: Date;
@@ -348,6 +350,7 @@ export async function retrySession(sessionId: string): Promise<SessionStatus | n
       // A fresh bot: the old handle belongs to a meeting that is over.
       await transition(db, sessionId, "failed", "dispatching", {
         external_bot_id: null,
+        live_transcript_enabled: false,
         leave_requested_at: null,
         provider_completed_at: null,
       });
