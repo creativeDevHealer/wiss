@@ -237,6 +237,11 @@ actions and live transcript endpoints, including for workspace admins. Other
 participants may see the chat link but cannot access the owner's assistant.
 The recording-notice preference controls only the notice text, not the invitation.
 The meeting detail page no longer offers a separate live-transcript button.
+MeetStream receives this text in `create_bot.bot_message`, so it posts at join
+time without waiting for Wiss's callback worker or a `send_message` command.
+Polling reads the persisted `BotMessage` setting to avoid a second announcement.
+Bots created before this change retain the best-effort admission-time fallback;
+failed live chat commands are logged and do not stop recording.
 
 Set `MEETSTREAM_API_KEY` in `.env.production`, then run
 `node scripts/meetstream-setup.mjs --apply --local`. This selects the provider,
@@ -330,8 +335,9 @@ These are decisions or external constraints, not missing code:
 
 - **Live assistant transport is SSE + POST, not a WebSocket** (§12.1). Next.js
   route handlers cannot upgrade connections; the protocol messages are the same.
-- **Meeting-chat announcement on join** (FR-CAP-042) uses MeetStream's chat
-  endpoint and respects the user's announcement preference and host chat permissions.
+- **Meeting-chat announcement on join** (FR-CAP-042) uses MeetStream's native
+  `bot_message` field and respects host chat permissions. The user's announcement
+  preference controls the recording notice; the assistant invitation remains.
 - **Bot transcript previews** are unavailable with the MeetStream batch
   integration. The transcript with speaker names arrives after the meeting.
 - **Password hashing** is Supabase's bcrypt at cost 10; FR-AUTH-003 asks for ≥ 12

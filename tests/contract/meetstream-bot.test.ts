@@ -36,6 +36,7 @@ test("dispatch sends Token authentication, bot image, language and session-bound
     const body = jsonBody(call);
     assert.equal(body.meeting_link, INPUT.joinUrl);
     assert.equal(body.bot_name, INPUT.displayName);
+    assert.equal(body.bot_message, undefined);
     assert.equal(body.bot_image_url, "https://wiss.example.com/brand/wiss-meeting-cover-video.png");
     assert.equal(body.google_meet, undefined, "Google Meet must continue to join as a guest");
     assert.equal(body.video_required, false);
@@ -48,6 +49,27 @@ test("dispatch sends Token authentication, bot image, language and session-bound
     assert.equal(callback.searchParams.get("token"), hmacHex("test-callback-secret", INPUT.sessionId));
     assert.deepEqual(body.custom_attributes, { session_id: INPUT.sessionId });
   });
+});
+
+test("the assistant invitation is configured as MeetStream's native join message", async () => {
+  const joinMessage = "Open the live assistant: https://wiss.example.com/live/session-one/float";
+  await withFetch([CREATED], async (mock) => {
+    await bot().dispatch({ ...INPUT, joinMessage });
+    assert.equal(jsonBody(mock.calls[0]).bot_message, joinMessage);
+    assert.equal(mock.calls.length, 1, "no early chat command before admission");
+  });
+});
+
+test("native join-message configuration survives status polling after a restart", async () => {
+  await withFetch([details({ Status: "InMeeting", BotMessage: "Open the live assistant: https://wiss.example.com/live/session-one/float" })], async () => {
+    const state = await bot().status(ID);
+    assert.equal(state.state, "capturing");
+    if (state.state === "capturing") assert.equal(state.joinMessageConfigured, true);
+  });
+  for (const BotMessage of [undefined, null, "", "   "]) {
+    const state = mapMeetstreamBot({ BotID: UUID, Status: "InMeeting", BotMessage });
+    if (state.state === "capturing") assert.equal(state.joinMessageConfigured, undefined);
+  }
 });
 
 test("Zoom passcodes and Teams links reach MeetStream intact", async () => {
@@ -198,6 +220,23 @@ test("stop uses remove_bot, and announcements use send_message", async () => {
     assert.deepEqual(await bot().announce(ID, "Recording this meeting"), { sent: true });
     assert.deepEqual(jsonBody(mock.calls[1]), { message: "Recording this meeting" });
   });
+});
+
+test("chat command failures are reported without logging message content or credentials", async (t) => {
+  const logs: string[] = [];
+  t.mock.method(console, "error", (line: string) => logs.push(line));
+  for (const response of [
+    { status: 503, json: { error: "Delivery failed.", detail: "timed out" } },
+    { timeout: true as const },
+  ]) {
+    await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_message`, response }], async () => {
+      assert.deepEqual(await bot().announce(ID, "private invitation content"), { sent: false, reason: "failed" });
+    });
+  }
+  assert.equal(JSON.parse(logs[0]).status, 503);
+  assert.equal(logs.length, 2);
+  assert.equal(logs.join(" ").includes("private invitation content"), false);
+  assert.equal(logs.join(" ").includes("test-meetstream-key"), false);
 });
 
 test("the video-optimized meeting cover is sent to the bot camera for the session cap", async () => {

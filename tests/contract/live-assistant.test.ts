@@ -6,7 +6,8 @@ import type { Principal } from "../../src/lib/server/auth";
 import { withUser } from "../../src/lib/server/db";
 import { readOwnedSession, type SessionRow } from "../../src/lib/server/sessions";
 import { ProblemError } from "../../src/lib/server/problem";
-import { applyBotState, botJoinMessage } from "../../src/lib/server/workers/capture";
+import { applyBotState, botJoinMessage, captureHandlers } from "../../src/lib/server/workers/capture";
+import { QUEUES, type JobRow } from "../../src/lib/server/jobs";
 import { handleFeedback, handleHelpNow, handleInterim, handleMute, handleSpeaking, handleWindow, loadContext } from "../../src/lib/server/realtime/pipeline";
 import { openAssistantStream } from "../../src/lib/server/realtime/sse";
 import { jsonBody, withFetch } from "./harness";
@@ -105,7 +106,54 @@ test("a local, malformed or credential-bearing app URL is never posted in meetin
   }
 });
 
-test("the bot posts exactly once after admission, not while joining or waiting", async () => {
+test("dispatch includes the owner-only join message even with the recording notice off", async () => {
+  const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
+  for (const announce of [true, false]) {
+    await withDatabase((sql, params) => {
+      if (sql.startsWith("select * from app.sessions")) return [{ ...row, status: "dispatching" }];
+      if (sql.includes("announce_on_join")) {
+        assert.deepEqual(params, [OWNER]);
+        return [{ announce }];
+      }
+      if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
+      throw new Error(`Unexpected query: ${sql}`);
+    }, async () => {
+      await withFetch([
+        { method: "POST", url: "https://api.meetstream.ai/api/v1/bots/create_bot", response: { status: 201, json: { bot_id: BOT_ID, meeting_url: row.join_url } } },
+      ], async (mock) => {
+        await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
+        const body = jsonBody(mock.calls[0]);
+        assert.ok(String(body.bot_message).includes(INVITE));
+        assert.equal(String(body.bot_message).includes("recording and transcribing"), announce);
+        assert.equal(mock.calls.length, 1);
+      });
+    });
+  }
+});
+
+test("native join messages do not trigger a duplicate live chat command on admission", async () => {
+  let status = row.status;
+  await withDatabase((sql, params) => {
+    if (sql.startsWith("update app.sessions")) {
+      if (!(params[1] as string[]).includes(status)) return [];
+      status = params[2] as SessionRow["status"];
+      return [{ ...row, status }];
+    }
+    if (sql.includes("from app.users u")) return [];
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([
+      { method: "POST", url: `${BOT_URL}/send_image`, response: { json: { status: "accepted" } } },
+    ], async (mock) => {
+      await applyBotState(row, { state: "capturing", joinMessageConfigured: true });
+      await applyBotState(row, { state: "capturing", joinMessageConfigured: true });
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].url, `${BOT_URL}/send_image`);
+    });
+  });
+});
+
+test("bots without a native join message post once after admission, not while joining or waiting", async () => {
   let status = row.status;
   await withDatabase((sql, params) => {
     if (sql.startsWith("update app.sessions")) {

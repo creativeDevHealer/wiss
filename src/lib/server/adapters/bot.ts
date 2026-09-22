@@ -54,6 +54,8 @@ export interface BotDispatchInput {
   sessionId: string;
   /** ISO language; omitted lets the provider auto-detect. */
   language?: string | null;
+  /** Providers with native join messages post this after admission. */
+  joinMessage?: string | null;
 }
 
 export interface BotDispatch {
@@ -65,7 +67,7 @@ export interface BotDispatch {
 export type BotState =
   | { state: "joining" }
   | { state: "waiting_room"; needsHelp?: boolean }
-  | { state: "capturing"; startedAt?: string | null; ending?: boolean }
+  | { state: "capturing"; startedAt?: string | null; ending?: boolean; joinMessageConfigured?: boolean }
   | { state: "done"; endedAt?: string | null; provenance?: Record<string, unknown> | null }
   | { state: "failed"; code: FailureCode; detail?: string };
 

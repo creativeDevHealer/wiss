@@ -3,12 +3,14 @@ import { env } from "../env";
 import { hmacHex } from "../crypto";
 import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
+import { log } from "../log";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotState, type ProviderTranscript } from "./bot";
 import { providerErrorCode, transportKind } from "./failure";
 
 interface MeetstreamDetails {
   BotID: string;
   Status: string;
+  BotMessage?: string | null;
   StartTime?: string | null;
   EndTime?: string | null;
   StatusTimeline?: Record<string, unknown>;
@@ -29,7 +31,11 @@ export function mapMeetstreamBot(value: MeetstreamDetails): BotState {
   const status = value.Status.toLowerCase();
   if (status === "inwaitingroom") return { state: "waiting_room" };
   if (["inmeeting", "recording", "recordingpermissionallowed", "leaving"].includes(status)) {
-    return { state: "capturing", startedAt: date(value.StartTime), ending: status === "leaving" };
+    return {
+      state: "capturing", startedAt: date(value.StartTime), ending: status === "leaving",
+      // Persisted provider configuration, not a chat-delivery receipt.
+      ...(typeof value.BotMessage === "string" && value.BotMessage.trim() ? { joinMessageConfigured: true } : {}),
+    };
   }
   if (ENDED.has(status)) return { state: "done", endedAt: date(value.EndTime), provenance: { status: value.Status } };
   if (["denied", "notallowed", "recordingpermissiondenied"].includes(status)) {
@@ -153,6 +159,7 @@ export function meetstreamAdapter(): BotAdapter {
         body: JSON.stringify({
           meeting_link: target.meetingUrl,
           bot_name: input.displayName,
+          bot_message: input.joinMessage || undefined,
           // This does not override Google Meet's participant-list avatar for guests.
           bot_image_url: image,
           video_required: false,
@@ -258,8 +265,13 @@ export function meetstreamAdapter(): BotAdapter {
     async announce(id, message) {
       try {
         const res = await request(`${pathFor(id)}/send_message`, { method: "POST", body: JSON.stringify({ message }) });
-        return res.ok ? { sent: true } : { sent: false, reason: [405, 422, 501].includes(res.status) ? "unsupported" : "failed" };
-      } catch { return { sent: false, reason: "failed" }; }
+        if (res.ok) return { sent: true };
+        log.warn("meeting chat command refused", { provider: "meetstream", bot_id: id, status: res.status });
+        return { sent: false, reason: [405, 422, 501].includes(res.status) ? "unsupported" : "failed" };
+      } catch {
+        log.warn("meeting chat command failed", { provider: "meetstream", bot_id: id });
+        return { sent: false, reason: "failed" };
+      }
     },
   };
 }

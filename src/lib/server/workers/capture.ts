@@ -8,6 +8,7 @@ import { bot, BotError, type BotState } from "../adapters/bot";
 import { MediaError, processForIngest } from "../media";
 import { notify } from "../notify";
 import { env } from "../env";
+import { log } from "../log";
 import { sha256 } from "../crypto";
 import { ProblemError } from "../problem";
 import { chunkKey, MAX_UPLOAD_BYTES } from "../api/capture";
@@ -65,6 +66,7 @@ const dispatchBot: Handler = async (payload) => {
       displayName: env.botDisplayName,
       sessionId,
       language: session.language,
+      joinMessage: await joinMessageForSession(session),
     });
   } catch (err) {
     if (err instanceof BotError && !err.retryable) {
@@ -123,9 +125,7 @@ export function botJoinMessage(input: {
   return parts.join("\n\n") || null;
 }
 
-/** Post the assistant invitation on admission; the recording notice remains optional. */
-async function announceJoin(session: SessionRow): Promise<string> {
-  if (!bot(session.external_bot_id).supportsAnnounce || !session.external_bot_id) return "unsupported";
+async function joinMessageForSession(session: SessionRow): Promise<string | null> {
   const pref = await withService((db) =>
     // Tenant predicate: the session owner's own preferences row.
     db.maybe<{ announce: boolean | null }>(
@@ -133,15 +133,24 @@ async function announceJoin(session: SessionRow): Promise<string> {
       [session.owner_user_id],
     ),
   );
-  const text = botJoinMessage({
+  return botJoinMessage({
     sessionId: session.id,
     language: session.language,
     displayName: env.botDisplayName,
     appUrl: env.appUrl,
     announceRecording: pref?.announce !== false,
   });
+}
+
+/** Fallback for bots created without a native join message. */
+async function announceJoin(session: SessionRow): Promise<string> {
+  if (!bot(session.external_bot_id).supportsAnnounce || !session.external_bot_id) return "unsupported";
+  const text = await joinMessageForSession(session);
   if (!text) return "no_public_link";
   const result = await bot(session.external_bot_id).announce(session.external_bot_id, text);
+  if (!result.sent) {
+    log.warn("bot join announcement was not sent", { session_id: session.id, reason: result.reason ?? "failed" });
+  }
   return result.sent ? "sent" : (result.reason ?? "failed");
 }
 
@@ -188,7 +197,11 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
           sessionId: session.id,
           workspaceId: session.workspace_id,
         });
-        await announceJoin(moved).catch((err) => console.warn(`[capture] announce ${session.id}:`, (err as Error).message));
+        // MeetStream posts bot_message itself on admission, independent of the
+        // callback worker and its separate live-command transport.
+        if (!state.joinMessageConfigured) {
+          await announceJoin(moved).catch(() => log.warn("bot join announcement failed", { session_id: session.id }));
+        }
         // A bot avatar and its camera frame are separate provider features.
         const adapter = bot(moved.external_bot_id);
         if (adapter.showImage && moved.external_bot_id) {
