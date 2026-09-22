@@ -8,7 +8,7 @@
 import "./env/schedule-ask";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignSpeakersByOverlap, assignSpeakersByText } from "../../src/lib/server/adapters/asr";
+import { assignSpeakersByOverlap, assignSpeakersByText, mergeProviderTranscript } from "../../src/lib/server/adapters/asr";
 
 const seg = (start_ms: number, end_ms: number, text: string) => ({ start_ms, end_ms, text, speaker_label: null, confidence: null });
 const named = (start_ms: number, end_ms: number, speaker: string) => ({ start_ms, end_ms, speaker });
@@ -115,4 +115,108 @@ test("unmatched segments between one person's matched lines take that person", (
 test("with no provider names at all, nothing is attributed", () => {
   const { mapped } = assignSpeakersByText([seg(0, 3000, "hello there everyone")], [{ start_ms: 0, end_ms: 3000, speaker: null, text: "hello there everyone" }]);
   assert.equal(mapped, 0);
+});
+
+// ---------------------------------------------------------------------------
+// The live transcript as the record, on the recording's clock.
+// ---------------------------------------------------------------------------
+const pl = (speaker: string | null, text: string) => ({ speaker, text });
+
+test("live lines take the time of the recogniser segment they were spoken in, and keep their own words and names", () => {
+  const merged = mergeProviderTranscript(
+    [
+      seg(10_000, 14_000, "so the plan is the following one"),
+      seg(20_000, 25_000, "we ship the update on monday morning"),
+      seg(30_000, 33_000, "okay that works for me"),
+    ],
+    [
+      pl("Adir Cohen", "so the plan is the following one"),
+      pl("Adir Cohen", "we ship the update on Monday morning"),
+      pl("Aiden Lee", "okay, that works for me"),
+    ],
+  );
+  assert.ok(merged);
+  assert.equal(merged.matched, 3);
+  assert.deepEqual(
+    merged.segments.map((s) => [s.start_ms, s.speaker_label, s.text]),
+    [
+      [10_000, "Adir Cohen", "so the plan is the following one"],
+      [20_000, "Adir Cohen", "we ship the update on Monday morning"],
+      [30_000, "Aiden Lee", "okay, that works for me"],
+    ],
+  );
+});
+
+test("two live lines spoken in one recogniser segment share its span by length, in order", () => {
+  const merged = mergeProviderTranscript(
+    [seg(0, 10_000, "we ship on monday and then we review on friday afternoon"), seg(12_000, 14_000, "fine by me then"), seg(15_000, 17_000, "good so that is settled")],
+    [pl("Adir Cohen", "we ship on Monday"), pl("Adir Cohen", "and then we review on Friday afternoon"), pl("Aiden Lee", "fine by me then"), pl("Adir Cohen", "good so that is settled")],
+  );
+  assert.ok(merged);
+  const [a, b] = merged.segments;
+  assert.equal(a.start_ms, 0);
+  assert.ok(a.end_ms > 0 && a.end_ms < 10_000, "the first line ends inside the segment");
+  assert.equal(b.start_ms, a.end_ms);
+  assert.equal(b.end_ms, 10_000);
+});
+
+test("a stretch the live transcript dropped is kept from the recogniser, named from the nearest live line", () => {
+  const merged = mergeProviderTranscript(
+    [
+      seg(0, 3000, "let me share my screen now"),
+      seg(20_000, 30_000, "by the way it is working in hebrew also"),
+      seg(31_000, 40_000, "and it joins automatically yes"),
+      seg(60_000, 63_000, "okay I will check tomorrow"),
+      seg(64_000, 66_000, "and the credentials as well"),
+    ],
+    [
+      pl("Adir Cohen", "let me share my screen now"),
+      pl("Aiden Lee", "okay I will check tomorrow"),
+      pl("Aiden Lee", "and the credentials as well"),
+      pl("Aiden Lee", "and send you the link"),
+    ],
+  );
+  assert.ok(merged);
+  assert.equal(merged.filled, 2);
+  const texts = merged.segments.map((s) => s.text);
+  assert.ok(texts.includes("by the way it is working in hebrew also"));
+  assert.ok(texts.includes("and it joins automatically yes"));
+  assert.equal(merged.segments.find((s) => s.text.startsWith("by the way"))!.speaker_label, "Adir Cohen");
+  // The unmatched live line after the last match still has a place and a name.
+  const tail = merged.segments.at(-1)!;
+  assert.equal(tail.text, "and send you the link");
+  assert.equal(tail.speaker_label, "Aiden Lee");
+});
+
+test("a live line that matches keeps its own wording, even where the recogniser heard it differently", () => {
+  const merged = mergeProviderTranscript(
+    [seg(0, 3000, "let me share my screen now"), seg(20_000, 30_000, "by the way it is working in hebrew also"), seg(60_000, 63_000, "okay I will check tomorrow")],
+    [pl("Adir Cohen", "let me share my screen now"), pl("Adir Cohen", "by the way it is working in ebook also"), pl("Aiden Lee", "okay I will check tomorrow")],
+  );
+  assert.ok(merged);
+  const texts = merged.segments.map((s) => s.text);
+  assert.ok(texts.includes("by the way it is working in ebook also"));
+  assert.ok(!texts.includes("by the way it is working in hebrew also"));
+});
+
+test("in a stretch the recogniser fills, a live line that could not be matched is not also kept", () => {
+  const merged = mergeProviderTranscript(
+    [seg(0, 3000, "let me share my screen now"), seg(20_000, 30_000, "by the way it is working in hebrew also"), seg(60_000, 63_000, "okay I will check tomorrow"), seg(64_000, 66_000, "and the credentials as well")],
+    [
+      pl("Adir Cohen", "let me share my screen now"),
+      pl("Adir Cohen", "yes the hebrew support is there too I believe"),
+      pl("Aiden Lee", "okay I will check tomorrow"),
+      pl("Aiden Lee", "and the credentials as well"),
+    ],
+  );
+  assert.ok(merged);
+  assert.equal(merged.filled, 1);
+  const texts = merged.segments.map((s) => s.text);
+  assert.ok(texts.includes("by the way it is working in hebrew also"));
+  assert.ok(!texts.includes("yes the hebrew support is there too I believe"));
+});
+
+test("with too little aligned there is no merge, and the caller keeps the recogniser's transcript", () => {
+  assert.equal(mergeProviderTranscript([seg(0, 3000, "hello there everyone")], [pl("A", "something else entirely"), pl("B", "and again"), pl("A", "nothing alike")]), null);
+  assert.equal(mergeProviderTranscript([seg(0, 3000, "hello there everyone")], [pl("A", "hello there everyone")]), null);
 });

@@ -186,23 +186,20 @@ const MIME_EXT: Record<string, string> = {
   "audio/flac": "flac",
 };
 
-/** Snapshots the provider's transcript and participants into media-raw, durable before the provider purges them. */
-async function snapshotProvider(
+/**
+ * The provider's transcript and participants, written to media-raw as one
+ * JSON object at a fixed key — overwritten by every later, fuller fetch, so the
+ * newest copy is always the one on disk. The transcript is the record of a bot
+ * meeting (transcribe.ts), so it is written while the meeting runs, not only at
+ * its end: a provider that fails or purges at the end still leaves the meeting
+ * its transcript up to the last scan.
+ */
+async function writeProviderSnapshot(
   session: SessionRow,
+  transcript: Awaited<ReturnType<ReturnType<typeof bot>["transcript"]>> | null,
+  participants: Awaited<ReturnType<ReturnType<typeof bot>["participants"]>>,
   provenance: Record<string, unknown> | null,
 ): Promise<{ key: string; segments: number } | null> {
-  const id = session.external_bot_id!;
-  const [transcript, participants] = await Promise.all([
-    bot()
-      .transcript(id)
-      .catch((err) => {
-        console.warn(`[capture] transcript ${session.id}:`, (err as Error).message);
-        return null;
-      }),
-    bot()
-      .participants(id)
-      .catch(() => []),
-  ]);
   if (!transcript?.segments.length && !participants.length) return null;
   const body = Buffer.from(
     JSON.stringify({
@@ -221,7 +218,36 @@ async function snapshotProvider(
     body,
     "application/json",
   );
+  if (!session.provider_transcript_key) {
+    // Tenant predicate: the session's primary key.
+    await withService((db) =>
+      db.query("update app.sessions set provider_transcript_key = coalesce(provider_transcript_key, $2) where id = $1", [
+        session.id,
+        stored.key,
+      ]),
+    );
+  }
   return { key: stored.key, segments: transcript?.segments.length ?? 0 };
+}
+
+/** The final snapshot, at capture end: transcript and participants together. */
+async function snapshotProvider(
+  session: SessionRow,
+  provenance: Record<string, unknown> | null,
+): Promise<{ key: string; segments: number } | null> {
+  const id = session.external_bot_id!;
+  const [transcript, participants] = await Promise.all([
+    bot()
+      .transcript(id)
+      .catch((err) => {
+        console.warn(`[capture] transcript ${session.id}:`, (err as Error).message);
+        return null;
+      }),
+    bot()
+      .participants(id)
+      .catch(() => []),
+  ]);
+  return writeProviderSnapshot(session, transcript, participants, provenance);
 }
 
 /**
@@ -275,7 +301,8 @@ export async function finalizeBotCapture(
         media_sha256: stored.sha256,
         ended_at: new Date(),
         has_video: mime.startsWith("video/"),
-        provider_transcript_key: snapshot?.key,
+        // The interim snapshot stands when the final fetch returned nothing.
+        provider_transcript_key: snapshot?.key ?? session.provider_transcript_key ?? undefined,
         transcript_provenance: {
           source: "asr",
           provider,
@@ -352,6 +379,12 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
     .transcript(session.external_bot_id!)
     .catch(() => null);
   if (!transcript) return "capturing";
+  // Saved as it grows: the meeting's transcript so far, every scan.
+  if (transcript.segments.length) {
+    await writeProviderSnapshot(session, transcript, [], null).catch((err) =>
+      console.warn(`[capture] interim snapshot ${session.id}:`, (err as Error).message),
+    );
+  }
   const lastEnd = transcript.segments.reduce((max, s) => Math.max(max, s.end_ms), 0);
   if (lastEnd > (session.provider_last_segment_end_ms ?? -1)) {
     await withService((db) =>

@@ -153,6 +153,12 @@ export const env = {
   // [ADR-09] keeps the recogniser behind an interface precisely because this is
   // the choice most likely to change.
   asrProvider: read("ASR_BATCH_PROVIDER") ?? read("ASR_PROVIDER") ?? "openai",
+  /**
+   * A bot meeting's transcript of record: the provider's live transcript, on
+   * the recording's clock ("provider", the owner's choice of 22 September 2026;
+   * see mergeProviderTranscript), or the recogniser's own ("recogniser").
+   */
+  transcriptSource: (read("TRANSCRIPT_SOURCE") ?? "provider").toLowerCase() === "recogniser" ? "recogniser" : "provider",
   asrStreamProvider: read("ASR_STREAM_PROVIDER") ?? "openai",
   asrApiKey: read("ASR_API_KEY") ?? read("OPENAI_API_KEY"),
   asrModel: read("ASR_MODEL") ?? read("OPENAI_TRANSCRIPTION_MODEL") ?? "whisper-1",

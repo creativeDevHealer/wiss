@@ -10,6 +10,7 @@ import {
   AsrError,
   assignSpeakersByOverlap,
   assignSpeakersByText,
+  mergeProviderTranscript,
   groupIntoUtterances,
   isFallbackWorthy,
   type AsrOptions,
@@ -18,6 +19,7 @@ import {
 } from "../adapters/asr";
 import type { ProviderParticipant, ProviderSegment } from "../adapters/bot";
 import { MediaError, toCanonical } from "../media";
+import { env } from "../env";
 import { normaliseForStorage } from "../hebrew";
 import { calendarAttendees, mergeRoster, writeParticipants } from "../participants";
 import { vocabularyForSession } from "../vocabulary";
@@ -198,6 +200,28 @@ const transcribe: Handler = async (payload, job) => {
       provenance.speaker_attribution = named.mapped > 0 ? (byText.mapped >= 3 ? "provider_text" : "provider") : result.diarized ? "recogniser" : "none";
     } else {
       provenance.speaker_attribution = result.diarized ? "recogniser" : "none";
+    }
+
+    // The live transcript as the record, timed by the recogniser (env.ts
+    // transcriptSource; mergeProviderTranscript says what is kept from each).
+    if (env.transcriptSource === "provider" && session.source === "bot" && snapshot?.segments?.length) {
+      const merged = mergeProviderTranscript(
+        result.segments,
+        snapshot.segments.map((s) => ({
+          speaker: diarize ? s.speaker : null,
+          text: normaliseForStorage(s.text),
+          confidence: s.confidence ?? null,
+        })),
+      );
+      if (merged) {
+        result = { ...result, segments: merged.segments, diarized: merged.segments.some((s) => s.speaker_label !== null) };
+        provenance.source = "provider_transcript";
+        provenance.timing = "recogniser";
+        provenance.provider_lines_matched = merged.matched;
+        provenance.filled_from_recogniser = merged.filled;
+      } else {
+        provenance.provider_transcript = "unaligned";
+      }
     }
   }
 
