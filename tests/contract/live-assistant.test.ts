@@ -25,7 +25,7 @@ const row: SessionRow & { plan_cap: number; features: Record<string, boolean> } 
   source: "bot", language: "en", title: "Private meeting", assistant_enabled: true,
   live_transcript_enabled: false,
   external_bot_id: `meetstream:${BOT_ID}:meet:abc-defg-hij`,
-  plan_cap: 3600, features: { assistant: true, live_interim: true },
+  plan_cap: 3600, features: { assistant: true, live_interim: true, video: true },
   platform: "meet", failure_code: null, failure_detail: null, scheduled_at: null,
   started_at: null, ended_at: null, duration_seconds: null, billable_seconds: null,
   has_video: false, media_key: null, media_bytes: null, media_sha256: null,
@@ -108,11 +108,11 @@ test("a local, malformed or credential-bearing app URL is never posted in meetin
   }
 });
 
-test("dispatch includes the owner-only join message even with the recording notice off", async () => {
+test("dispatch preserves the owner-only invitation and respects the plan's video entitlement", async () => {
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
-  for (const announce of [true, false]) {
+  for (const [announce, video] of [[true, true], [true, false], [false, true], [false, false]]) {
     await withDatabase((sql, params) => {
-      if (sql.startsWith("select * from app.sessions")) return [{ ...row, status: "dispatching" }];
+      if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching", features: { ...row.features, video } }];
       if (sql.includes("announce_on_join")) {
         assert.deepEqual(params, [OWNER]);
         return [{ announce }];
@@ -127,6 +127,7 @@ test("dispatch includes the owner-only join message even with the recording noti
         const body = jsonBody(mock.calls[0]);
         assert.ok(String(body.bot_message).includes(INVITE));
         assert.equal(String(body.bot_message).includes("recording and transcribing"), announce);
+        assert.equal(body.video_required, video);
         assert.equal(mock.calls.length, 1);
       });
     });
@@ -137,7 +138,7 @@ test("a rejected live configuration still transitions to joining with the live f
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
   let joined = false;
   await withDatabase((sql, params) => {
-    if (sql.startsWith("select * from app.sessions")) return [{ ...row, status: "dispatching" }];
+    if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
     if (sql.includes("announce_on_join")) return [{ announce: true }];
     if (sql.startsWith("update app.sessions")) {
       assert.deepEqual(params, [SESSION, ["dispatching"], "joining", row.external_bot_id, false]);
@@ -160,6 +161,7 @@ test("a rejected live configuration still transitions to joining with the live f
       assert.ok(String(fallback.bot_message).includes(INVITE));
       assert.ok(String(fallback.bot_message).includes("recording and transcribing"));
       assert.equal(fallback.live_transcription_required, undefined);
+      assert.equal(fallback.video_required, true);
     });
   });
   assert.equal(joined, true);
@@ -224,8 +226,10 @@ function assistantRows(sql: string) {
   throw new Error(`Unexpected query: ${sql}`);
 }
 
-test("automatic departure waits for audio, then saves it and queues processing for batch and streaming bots", async () => {
-  for (const streaming of [false, true]) {
+test("automatic departure waits for media, then saves it and queues processing for audio and video bots", async () => {
+  for (const [streaming, video] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const ext = video ? "mp4" : "wav";
+    const mime = video ? "video/mp4" : "audio/wav";
     let audioReady = false;
     let saved = false;
     let transitioned = false;
@@ -238,7 +242,8 @@ test("automatic departure waits for audio, then saves it and queues processing f
         assert.equal(saved, true, "recording must be durable before capture finishes");
         assert.equal(params[0], SESSION);
         assert.equal(params[2], "captured");
-        assert.ok(params.includes(`${WORKSPACE}/${SESSION}/capture.wav`));
+        assert.ok(params.includes(`${WORKSPACE}/${SESSION}/capture.${ext}`));
+        assert.equal(params[7], video, "has_video must reflect the saved media");
         transitioned = true;
         return [{ ...session, status: "captured" }];
       }
@@ -254,14 +259,17 @@ test("automatic departure waits for audio, then saves it and queues processing f
       await withFetch([
         { method: "GET", url: `${BOT_URL}/detail`, response: () => ({ json: { bot_details: {
           BotID: BOT_ID, Status: !audioReady ? "Stopped" : streaming ? "MediaProcessing" : "Done",
-          RequestPayload: { recording_config: { transcript: { provider: streaming ? { deepgram_streaming: {} } : { meetstream: {} } } } },
+          RequestPayload: { video_required: video, recording_config: { transcript: { provider: streaming ? { deepgram_streaming: {} } : { meetstream: {} } } } },
         } } }) },
         { method: "GET", url: `${BOT_URL}/get_audio`, response: () => audioReady
           ? { json: { audio_url: "https://media.example.test/recording.wav" } } : { status: 202 } },
+        { method: "GET", url: `${BOT_URL}/get_video`, response: () => audioReady
+          ? { json: { video_url: "https://media.example.test/recording.mp4" } } : { status: 202 } },
         { method: "GET", url: `${BOT_URL}/transcriptions`, response: { json: { transcriptions: [] } } },
         { method: "GET", url: `${BOT_URL}/get_participants`, response: { json: [] } },
-        { method: "GET", url: "https://media.example.test/recording.wav", response: { body: Buffer.from("RIFF-audio"), headers: { "content-type": "audio/wav" } } },
-        { method: "POST", url: `https://storage.example.test/storage/v1/object/media-raw/${WORKSPACE}/${SESSION}/capture.wav`, response: () => {
+        { method: "GET", url: `https://media.example.test/recording.${ext}`, response: { body: Buffer.from("media-fixture"), headers: { "content-type": mime } } },
+        { method: "POST", url: `https://storage.example.test/storage/v1/object/media-raw/${WORKSPACE}/${SESSION}/capture.${ext}`, response: call => {
+          assert.equal(call.headers["content-type"], mime);
           saved = true;
           return { json: {} };
         } },

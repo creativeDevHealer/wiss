@@ -135,6 +135,35 @@ live feed and restores post-call dispatch; it does not fix unrelated validation
 errors. Do not replay deleted or finished meetings. Re-enable streaming only
 after checking the account configuration and testing a fresh bot.
 
+## Meeting video playback
+
+New MeetStream bots request `video_required=true` when the workspace plan has
+the `video` entitlement. The setting is preserved if live transcription falls
+back to post-call mode. See [MeetStream recordings](https://docs.meetstream.ai/guides/transcription-recordings/retrieve-recordings).
+Deploy both the app and worker before adding a new notetaker. Existing bots keep
+their creation-time settings; an audio-only meeting cannot gain video retroactively.
+
+Capture reads the bot's persisted `RequestPayload`, downloads `get_video` for
+video-enabled bots and saves the MP4 in private raw storage before advancing to
+ingestion. A 202 remains pending. After `BOT_RECORDING_GRACE_SECONDS`, missing
+video can fall back to audio so post-meeting processing is not lost. Expired
+video or a completed bot with no video can also fall back to audio. Provider
+authentication and download failures remain errors, not silent fallbacks.
+
+Ingestion retains a compressed video playback copy on video-enabled plans and
+extracts a separate FLAC for transcription. The detail and share APIs sign the
+stored media using their existing access checks; no MeetStream credential or
+provider download URL is exposed in the player. A plan without video retains
+audio playback. No database migration is needed for this change.
+
+The meeting workspace exposes Play and Share in the header, a persistent player,
+video above the notes, and synchronized transcript timestamps. Mobile uses a
+notes/transcript switch. Verify the actual page with isolated fixture APIs using
+`node tests/ui/meeting-detail.mjs` while a local dev server runs; set `UI_DEV_URL`
+if it is not on port 3000. This checks media pixels/playback, sharing controls,
+read-only access, English/Hebrew layouts and narrow screens without contacting
+production. Screenshots are written under `.data/meeting-detail-ui/`.
+
 ## Bot live transcript missing
 
 Migration `0049_live_transcripts.sql` is required before deploying the live feed.

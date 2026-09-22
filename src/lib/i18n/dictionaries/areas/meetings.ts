@@ -232,6 +232,10 @@ export const meetingsHe = {
   // MediaPlayer
   player: {
     noRecording: "אין הקלטה זמינה לפגישה הזו",
+    failed: "לא ניתן לנגן את ההקלטה. נסו שוב.",
+    volume: "עוצמת קול",
+    mute: "השתקה",
+    unmute: "ביטול השתקה",
     pause: "השהיה",
     play: "ניגון",
     back10: "אחורה 10 שניות",
@@ -665,6 +669,7 @@ export const meetingsHe = {
     renameFailed: "שינוי שם הדובר נכשל.",
     editFailed: "שמירת התיקון נכשלה.",
     panelLabel: "פאנל הפגישה",
+    notes: "סיכום ומשימות",
     titleLabel: "כותרת הפגישה",
     editTitle: "עריכת הכותרת",
     languageHe: "עברית",
@@ -1016,6 +1021,10 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
 
   player: {
     noRecording: "No recording is available for this meeting",
+    failed: "The recording could not be played. Please try again.",
+    volume: "Volume",
+    mute: "Mute",
+    unmute: "Unmute",
     pause: "Pause",
     play: "Play",
     back10: "Back 10 seconds",
@@ -1436,6 +1445,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     renameFailed: "Couldn't rename the speaker.",
     editFailed: "Couldn't save the correction.",
     panelLabel: "Meeting panel",
+    notes: "Notes",
     titleLabel: "Meeting title",
     editTitle: "Edit title",
     languageHe: "Hebrew",

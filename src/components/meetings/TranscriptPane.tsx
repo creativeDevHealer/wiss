@@ -9,6 +9,7 @@ import { useT } from "@/lib/i18n/client";
 import { useStore } from "@/lib/store";
 import { speakerLookup, type WsParticipant, type WsUtterance } from "./detail";
 import { PanelEmpty } from "./PanelEmpty";
+import { SpeakerAvatar } from "./SpeakerAvatar";
 import { LOW_CONFIDENCE, findMatches, queryKey, removeFillers } from "./transcriptText";
 
 /**
@@ -232,7 +233,7 @@ export function TranscriptPane({
             }}
             placeholder={t("mtg.transcript.searchPlaceholder")}
             aria-label={t("mtg.transcript.searchLabel")}
-            className="h-10 w-full rounded-xl bg-[var(--sunken)] ps-9 pe-9 text-[0.875rem] text-[var(--ink)] outline-none transition placeholder:text-[var(--faint)] focus:ring-2 focus:ring-[var(--color-brand-300)]"
+            className="h-10 w-full rounded-lg border border-[var(--line)] bg-[var(--sunken)] ps-9 pe-9 text-[0.8125rem] text-[var(--ink)] outline-none transition placeholder:text-[var(--faint)] focus:ring-2 focus:ring-[var(--color-brand-300)]"
           />
           {query ? (
             <button
@@ -343,21 +344,22 @@ export function TranscriptPane({
                   data-utt={u.id}
                   aria-current={isCurrent ? "true" : undefined}
                   style={{ contentVisibility: "auto", containIntrinsicSize: "auto 64px" }}
-                  className={`rounded-xl border-s-2 p-2.5 transition ${
+                  className={`rounded-lg border-s-2 px-2.5 py-3 transition ${
                     isCurrent
                       ? "border-[var(--color-brand-500)] bg-[var(--tint-brand)]"
                       : "border-transparent hover:bg-[var(--sunken)]"
                   } ${flash === u.id ? "ring-2 ring-[var(--color-brand-400)]" : ""}`}
                 >
                   <div className="flex items-center gap-2">
+                    <SpeakerAvatar name={p?.displayName ?? u.speakerLabel ?? t("mtg.common.speaker")} color={p?.color ?? "var(--muted)"} />
                     {/* FR-ASR-013: rename once, everywhere this speaker appears. */}
                     <button
                       type="button"
                       onClick={() => p && canWrite && onRename(p)}
                       disabled={!p || !canWrite}
                       title={p && canWrite ? t("mtg.transcript.renameSpeaker") : undefined}
-                      className="text-[0.75rem] font-bold enabled:hover:underline"
-                      style={{ color: p?.color ?? "var(--muted)" }}
+                      className="min-w-0 break-words text-start text-[0.75rem] font-bold enabled:hover:underline"
+                      style={{ color: p ? `color-mix(in srgb, ${p.color} 75%, var(--ink))` : "var(--muted)" }}
                     >
                       <bdi>{p?.displayName ?? u.speakerLabel ?? t("mtg.common.speaker")}</bdi>
                       {p?.userId && p.userId === user.id ? (
@@ -368,7 +370,7 @@ export function TranscriptPane({
                       type="button"
                       onClick={() => onSeek(u.startMs)}
                       aria-label={t("mtg.common.playFrom", { time: formatClock(u.startMs) })}
-                      className="text-[0.6875rem] text-[var(--faint)] hover:text-[var(--accent-brand)]"
+                      className="shrink-0 text-[0.6875rem] text-[var(--accent-brand)] underline decoration-[var(--line-strong)] underline-offset-4"
                     >
                       <time dateTime={`PT${Math.round(u.startMs / 1000)}S`} dir="ltr">
                         {formatClock(u.startMs)}
@@ -421,7 +423,7 @@ export function TranscriptPane({
                   ) : (
                     <p
                       dir="auto"
-                      className={`mt-1 text-[0.875rem] leading-6 text-[var(--ink)] ${
+                      className={`mt-1 break-words text-[0.875rem] leading-6 text-[var(--ink)] ${
                         low ? "underline decoration-[var(--color-warn)] decoration-dotted underline-offset-4" : ""
                       }`}
                     >

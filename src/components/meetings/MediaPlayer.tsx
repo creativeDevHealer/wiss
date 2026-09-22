@@ -1,7 +1,8 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Download, Pause, Play } from "@/components/icons";
+import { createPortal } from "react-dom";
+import { Backward10, Download, Forward10, Pause, Play, Volume, VolumeOff } from "@/components/icons";
 import { Spinner } from "@/components/ui/Spinner";
 import { canStore } from "@/lib/consent";
 import { formatClock } from "@/lib/format";
@@ -65,9 +66,11 @@ export const MediaPlayer = forwardRef<
     className?: string;
     /** The meeting page's transcript panel: the same controls, tighter. */
     compact?: boolean;
+    /** Keeps one media element while the meeting page places video above its notes. */
+    videoTarget?: HTMLElement | null;
   }
 >(function MediaPlayer(
-  { sessionId, src, kind, durationMs, canDownload, onTime, onPlayingChange, onMediaError, className = "", compact = false },
+  { sessionId, src, kind, durationMs, canDownload, onTime, onPlayingChange, onMediaError, className = "", compact = false, videoTarget },
   ref,
 ) {
   const t = useT();
@@ -76,10 +79,14 @@ export const MediaPlayer = forwardRef<
   const [now, setNow] = useState(0);
   const [length, setLength] = useState(durationMs);
   const [rate, setRate] = useState(1);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
   const [skip, setSkip] = useState(false);
   const [silences, setSilences] = useState<SilenceState>({ status: "off" });
   const erroredFor = useRef<string | null>(null);
   const resumeAt = useRef<number | null>(null);
+  const recoveryAttempted = useRef(false);
+  const [playbackError, setPlaybackError] = useState(false);
 
   // Preferences are per browser.
   useEffect(() => {
@@ -150,7 +157,7 @@ export const MediaPlayer = forwardRef<
       onTime(bounded);
       if (!el) return;
       el.currentTime = bounded / 1000;
-      if (play) void el.play().catch(() => {});
+      if (play) void el.play().catch(() => setPlaybackError(true));
     },
     [length, onTime],
   );
@@ -158,7 +165,7 @@ export const MediaPlayer = forwardRef<
   const toggle = useCallback(() => {
     const el = media.current;
     if (!el) return;
-    if (el.paused) void el.play().catch(() => {});
+    if (el.paused) void el.play().catch(() => setPlaybackError(true));
     else el.pause();
   }, []);
 
@@ -181,23 +188,26 @@ export const MediaPlayer = forwardRef<
   const disabled = !src;
   const Tag = kind === "video" ? "video" : "audio";
 
-  return (
-    <div className={className}>
-      {src ? (
+  const mediaElement = src ? (
         <Tag
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           ref={media as any}
           src={src}
           preload="metadata"
           playsInline
-          onClick={kind === "video" ? toggle : undefined}
+          controls={kind === "video"}
+          controlsList={canDownload ? undefined : "nodownload"}
+          aria-label={kind === "video" ? t("mtg.workspace.video") : t("mtg.player.play")}
+          onLoadedData={() => { recoveryAttempted.current = false; setPlaybackError(false); }}
           onLoadedMetadata={(e) => {
             const d = e.currentTarget.duration;
             if (Number.isFinite(d) && d > 0) setLength(Math.round(d * 1000));
             e.currentTarget.playbackRate = rate;
           }}
           onTimeUpdate={(e) => onTimeUpdate(e.currentTarget)}
+          onVolumeChange={e => { setVolume(e.currentTarget.volume); setMuted(e.currentTarget.muted); }}
           onPlay={() => {
+            setPlaybackError(false);
             setPlaying(true);
             onPlayingChange?.(true);
           }}
@@ -207,19 +217,26 @@ export const MediaPlayer = forwardRef<
           }}
           onError={() => {
             // One refresh per URL: an expired signature, not a broken file.
-            if (src && erroredFor.current !== src) {
+            setPlaying(false);
+            onPlayingChange?.(false);
+            if (src && erroredFor.current !== src && !recoveryAttempted.current && onMediaError) {
+              recoveryAttempted.current = true;
               erroredFor.current = src;
               resumeAt.current = now;
               onMediaError?.();
-            }
+            } else setPlaybackError(true);
           }}
-          className={kind === "video" ? "aspect-video w-full rounded-xl bg-black" : "hidden"}
+          className={kind === "video" ? videoTarget ? "h-full w-full object-contain" : "aspect-video w-full rounded-lg bg-black" : "hidden"}
         />
       ) : kind === "video" ? (
-        <div className="grid aspect-video w-full place-items-center rounded-xl bg-[var(--sunken)] text-[0.8125rem] text-[var(--muted)]">
+        <div className="grid aspect-video w-full place-items-center rounded-lg bg-[var(--sunken)] text-[0.8125rem] text-[var(--muted)]">
           {t("mtg.player.noRecording")}
         </div>
-      ) : null}
+      ) : null;
+
+  return (
+    <div className={className}>
+      {kind === "video" && videoTarget ? createPortal(mediaElement, videoTarget) : kind === "video" && videoTarget === null ? null : mediaElement}
 
       <div className={`flex flex-wrap items-center ${compact ? "gap-x-2 gap-y-1.5 pt-2" : "gap-x-3 gap-y-2 px-4 py-3"}`}>
         <button
@@ -227,32 +244,35 @@ export const MediaPlayer = forwardRef<
           onClick={toggle}
           disabled={disabled}
           aria-label={playing ? t("mtg.player.pause") : t("mtg.player.play")}
-          title={disabled ? t("mtg.player.noRecording") : undefined}
-          className={`grid shrink-0 place-items-center rounded-full bg-[var(--color-brand-600)] text-white transition hover:bg-[var(--color-brand-700)] disabled:opacity-40 ${compact ? "size-8" : "size-9"}`}
+          title={disabled ? t("mtg.player.noRecording") : playing ? t("mtg.player.pause") : t("mtg.player.play")}
+          className={`grid shrink-0 place-items-center rounded-full bg-[var(--color-brand-600)] text-white transition hover:bg-[var(--color-brand-700)] disabled:opacity-40 ${compact ? "size-8" : "size-11"}`}
         >
-          {playing ? <Pause size={16} /> : <Play size={16} className="rtl:-scale-x-100" />}
+          {playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
         <button
           type="button"
           onClick={() => seek(now - 10_000)}
           disabled={disabled}
           aria-label={t("mtg.player.back10")}
+          title={t("mtg.player.back10")}
           className="rounded-lg px-1.5 py-1 text-[0.75rem] text-[var(--muted)] hover:bg-[var(--sunken)] disabled:opacity-40"
         >
-          <bdi dir="ltr">−10</bdi>
+          <Backward10 size={22} />
         </button>
         <button
           type="button"
           onClick={() => seek(now + 10_000)}
           disabled={disabled}
           aria-label={t("mtg.player.forward10")}
+          title={t("mtg.player.forward10")}
           className="rounded-lg px-1.5 py-1 text-[0.75rem] text-[var(--muted)] hover:bg-[var(--sunken)] disabled:opacity-40"
         >
-          <bdi dir="ltr">+10</bdi>
+          <Forward10 size={22} />
         </button>
 
         <input
           type="range"
+          dir="ltr"
           min={0}
           max={Math.max(1, length)}
           value={Math.min(now, Math.max(1, length))}
@@ -286,36 +306,37 @@ export const MediaPlayer = forwardRef<
           </select>
         </label>
 
-        <button
-          type="button"
-          aria-pressed={skip}
-          disabled={disabled}
-          onClick={() => {
-            setSkip((v) => {
-              writePref(SKIP_KEY, v ? "0" : "1");
-              return !v;
-            });
-          }}
-          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[0.75rem] transition disabled:opacity-40 ${
-            skip
-              ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
-              : "border-[var(--line-strong)] text-[var(--ink-2)]"
-          }`}
-        >
+        <button type="button" disabled={disabled} aria-label={muted ? t("mtg.player.unmute") : t("mtg.player.mute")}
+          title={muted ? t("mtg.player.unmute") : t("mtg.player.mute")}
+          onClick={() => { if (media.current) media.current.muted = !media.current.muted; }}
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] disabled:opacity-40">
+          {muted || volume === 0 ? <VolumeOff size={18} /> : <Volume size={18} />}
+        </button>
+        {!compact ? <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} disabled={disabled}
+          aria-label={t("mtg.player.volume")} className="hidden h-1.5 w-16 accent-[var(--color-brand-600)] xl:block"
+          onChange={e => { if (media.current) { media.current.volume = Number(e.target.value); media.current.muted = false; } }} /> : null}
+
+        <label className="inline-flex h-8 shrink-0 items-center gap-1.5 px-1 text-[0.75rem] text-[var(--muted)]">
+          <input type="checkbox" checked={skip} disabled={disabled} className="accent-[var(--color-brand-600)]"
+            onChange={e => { setSkip(e.target.checked); writePref(SKIP_KEY, e.target.checked ? "1" : "0"); }} />
           {silences.status === "loading" || silences.status === "pending" ? <Spinner size={12} /> : null}
           {t("mtg.player.skipSilence")}
-        </button>
+        </label>
 
         {canDownload ? (
           <a
             href={`/api/v1/sessions/${sessionId}/audio`}
             download
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[0.75rem] text-[var(--muted)] transition hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
+            title={t("mtg.player.download")}
+            aria-label={t("mtg.player.download")}
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] transition hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
           >
             <Download size={14} />
-            {t("mtg.player.download")}
           </a>
         ) : null}
+        {playbackError ? <p role="alert" className="basis-full text-[0.75rem] text-[var(--color-danger)]">
+          {t("mtg.player.failed")}{onMediaError ? <button type="button" className="ms-2 underline" onClick={() => { recoveryAttempted.current = false; erroredFor.current = null; setPlaybackError(false); onMediaError(); }}>{t("mtg.common.retry")}</button> : null}
+        </p> : null}
 
         <p aria-live="polite" className="basis-full text-[0.6875rem] text-[var(--muted)] empty:hidden">
           {silences.status === "pending" || silences.status === "loading"

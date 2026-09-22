@@ -68,12 +68,12 @@ function Line({ block, onCite, renderText }: { block: Block; onCite: (uid: strin
   );
 }
 
-function Section({ label, items, onCite, renderText }: { label: string; items: Block[]; onCite: (uid: string) => void; renderText: (text: string) => ReactNode }) {
+function Section({ label, items, onCite, renderText, tone = "var(--accent-brand)" }: { label: string; items: Block[]; onCite: (uid: string) => void; renderText: (text: string) => ReactNode; tone?: string }) {
   if (!items.length) return null;
   return (
     <section>
-      <h3 className="mb-1.5 text-[0.8125rem] font-bold text-[var(--muted)]">{label}</h3>
-      <ul className="space-y-2">
+      <h3 className="mb-3 flex items-center gap-2 text-[0.875rem] font-bold text-[var(--ink)]"><span aria-hidden className="h-4 w-1 rounded-full" style={{ background: tone }} />{label}</h3>
+      <ul className="list-disc space-y-3 ps-4 marker:text-[var(--faint)]">
         {items.map((b, i) => (
           <Line key={i} block={b} onCite={onCite} renderText={renderText} />
         ))}
@@ -96,16 +96,16 @@ export function SummaryBody({ summary, onCite, participants = [], viewerUserId =
     </Fragment>
   ));
   return (
-    <div className="space-y-5">
+    <div className="space-y-7">
       <section>
-        <h3 className="mb-1.5 text-[0.8125rem] font-bold text-[var(--muted)]">{t("mtg.parts.overview")}</h3>
+        <h3 className="mb-3 flex items-center gap-2 text-[0.875rem] font-bold text-[var(--accent-brand)]"><ClipboardText size={17} />{t("mtg.parts.overview")}</h3>
         <ul>
           <Line block={summary.overview} onCite={onCite} renderText={renderText} />
         </ul>
       </section>
       <Section label={t("mtg.parts.keyPoints")} items={summary.keyPoints} onCite={onCite} renderText={renderText} />
-      <Section label={t("mtg.parts.decisions")} items={summary.decisions} onCite={onCite} renderText={renderText} />
-      <Section label={t("mtg.parts.openQuestions")} items={summary.openQuestions} onCite={onCite} renderText={renderText} />
+      <Section label={t("mtg.parts.decisions")} items={summary.decisions} onCite={onCite} renderText={renderText} tone="#16856c" />
+      <Section label={t("mtg.parts.openQuestions")} items={summary.openQuestions} onCite={onCite} renderText={renderText} tone="#c02678" />
       {orderedSections(summary.template, summary.sections).map(([key, items]) => (
         <Section key={key} label={sectionLabel(key, t.locale)} items={items} onCite={onCite} renderText={renderText} />
       ))}

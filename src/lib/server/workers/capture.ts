@@ -39,7 +39,12 @@ const dispatchBot: Handler = async (payload) => {
 
   const session = await withService((db) =>
     // Tenant predicate: the primary key. §5.3 rule 3.
-    db.maybe<SessionRow>("select * from app.sessions where id = $1", [sessionId]),
+    db.maybe<SessionWithPlan>(
+      `select s.*, p.max_session_seconds as plan_cap, p.features
+         from app.sessions s
+         join app.workspaces w on w.id = s.workspace_id
+         join app.plans p on p.code = w.plan_code
+        where s.id = $1`, [sessionId]),
   );
   if (!session) return { skipped: "session_gone" };
   if (session.status !== "scheduled" && session.status !== "dispatching") {
@@ -68,6 +73,7 @@ const dispatchBot: Handler = async (payload) => {
       sessionId,
       language: session.language,
       joinMessage: await joinMessageForSession(session),
+      recordVideo: !!session.features?.video,
     });
   } catch (err) {
     if (err instanceof BotError && !err.retryable) {
@@ -331,8 +337,8 @@ export async function finalizeBotCapture(
     );
   }
 
-  const recording = await bot(session.external_bot_id).fetchRecording(session.external_bot_id);
   const graceOver = options.force || Date.now() - completedAt.getTime() > env.botRecordingGraceSeconds * 1000;
+  const recording = await bot(session.external_bot_id).fetchRecording(session.external_bot_id, { allowAudioFallback: graceOver });
   if (recording.state !== "ready" && !graceOver) return `awaiting_recording:${recording.state}`;
 
   const snapshot = await snapshotProvider(session, options.provenance ?? null).catch((err) => {

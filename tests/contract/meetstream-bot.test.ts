@@ -61,6 +61,77 @@ test("the assistant invitation is configured as MeetStream's native join message
   });
 });
 
+test("video capture is explicitly enabled for entitled sessions only", async () => {
+  for (const recordVideo of [true, false, undefined]) {
+    await withFetch([CREATED], async (mock) => {
+      await bot().dispatch({ ...INPUT, recordVideo });
+      assert.equal(jsonBody(mock.calls[0]).video_required, recordVideo === true);
+    });
+  }
+});
+
+const videoDetails = (Status = "Done") => details({ Status, RequestPayload: JSON.stringify({
+  video_required: true, recording_config: { transcript: { provider: { deepgram_streaming: {} } } },
+}) });
+
+test("video recordings are downloaded as MP4 without forwarding provider credentials", async () => {
+  for (const Status of ["Done", "MediaProcessing", "Stopped"]) {
+    await withFetch([
+      videoDetails(Status),
+      { method: "GET", url: `${BASE}/bots/${UUID}/get_video`, response: { json: { video_url: "https://media.example.test/recording.mp4?signature=private" } } },
+      { method: "GET", url: "https://media.example.test/recording.mp4", response: { body: Buffer.from("video-fixture"), headers: { "content-type": "application/octet-stream" } } },
+    ], async mock => {
+      const recording = await bot().fetchRecording(ID);
+      assert.equal(recording.state, "ready");
+      if (recording.state === "ready") assert.equal(recording.mime, "video/mp4");
+      assert.equal(mock.calls.length, 3);
+      assert.equal(mock.calls[2].headers.authorization, undefined);
+    });
+  }
+});
+
+test("pending video is not replaced by audio until the recording grace window expires", async () => {
+  for (const response of [{ status: 202 }, { status: 404 }, { json: { video_url: null } }]) {
+    await withFetch([
+      videoDetails("MediaProcessing"),
+      { method: "GET", url: `${BASE}/bots/${UUID}/get_video`, response },
+    ], async mock => {
+      assert.equal((await bot().fetchRecording(ID)).state, "pending");
+      assert.equal(mock.calls.length, 2);
+    });
+    await withFetch([
+      videoDetails("MediaProcessing"),
+      { method: "GET", url: `${BASE}/bots/${UUID}/get_video`, response },
+      { method: "GET", url: `${BASE}/bots/${UUID}/get_audio`, response: { json: { audio_url: "https://media.example.test/recording.wav" } } },
+      { method: "GET", url: "https://media.example.test/recording.wav", response: { body: Buffer.from("RIFF-audio"), headers: { "content-type": "audio/wav" } } },
+    ], async () => {
+      const recording = await bot().fetchRecording(ID, { allowAudioFallback: true });
+      assert.equal(recording.state, "ready");
+      if (recording.state === "ready") assert.equal(recording.mime, "audio/wav");
+    });
+  }
+});
+
+test("video authorization failures and expired download links are not hidden by audio fallback", async () => {
+  for (const status of [401, 403, 500]) {
+    await withFetch([videoDetails(), { method: "GET", url: `${BASE}/bots/${UUID}/get_video`, response: { status } }], async mock => {
+      const err = await rejection(bot().fetchRecording(ID, { allowAudioFallback: true }));
+      assert.ok(err instanceof BotError);
+      assert.equal(err.retryable, status === 500);
+      assert.equal(mock.calls.length, 2);
+    });
+  }
+  await withFetch([
+    videoDetails(),
+    { method: "GET", url: `${BASE}/bots/${UUID}/get_video`, response: { json: { video_url: "https://media.example.test/expired.mp4" } } },
+    { method: "GET", url: "https://media.example.test/expired.mp4", response: { status: 403 } },
+  ], async () => {
+    const err = await rejection(bot().fetchRecording(ID));
+    assert.ok(err instanceof BotError);
+    assert.equal(err.retryable, true);
+  });
+});
+
 test("English bots enable sentence streaming with a purpose-bound webhook token", async () => {
   await withFetch([CREATED], async (mock) => {
     const result = await bot().dispatch({ ...INPUT, language: "en" });

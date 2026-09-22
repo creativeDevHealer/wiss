@@ -38,12 +38,14 @@ function validationDetail(body: string): string {
   return `${reason}${fields.length ? `; fields=${fields.join(",")}` : ""}`;
 }
 
-function usesStreaming(value: MeetstreamDetails): boolean {
+function recordingRequest(value: MeetstreamDetails): Record<string, unknown> | null {
   let payload = value.RequestPayload;
-  if (typeof payload === "string") {
-    try { payload = JSON.parse(payload); } catch { return false; }
-  }
-  const config = payload as { recording_config?: { transcript?: { provider?: Record<string, unknown> } } } | null;
+  if (typeof payload === "string") return parseObject(payload);
+  return payload && typeof payload === "object" && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
+}
+
+function usesStreaming(value: MeetstreamDetails): boolean {
+  const config = recordingRequest(value) as { recording_config?: { transcript?: { provider?: Record<string, unknown> } } } | null;
   return !!config?.recording_config?.transcript?.provider?.deepgram_streaming;
 }
 
@@ -197,7 +199,7 @@ export function meetstreamAdapter(): BotAdapter {
           bot_message: input.joinMessage || undefined,
           // This does not override Google Meet's participant-list avatar for guests.
           bot_image_url: image,
-          video_required: false,
+          video_required: input.recordVideo === true,
           // Stable for the lifetime of this session, including worker retries.
           deduplication_key: `wiss:${input.sessionId}`,
           custom_attributes: { session_id: input.sessionId },
@@ -250,13 +252,36 @@ export function meetstreamAdapter(): BotAdapter {
       throw await refusal(res, "leave");
     },
 
-    async fetchRecording(id) {
+    async fetchRecording(id, options) {
       const value = await details(id);
       if (value.Status === "MediaExpired") return { state: "none" };
       // Streaming bots do not emit bot.done. After leaving, get_audio is the
       // readiness authority; a 202/missing artifact still means processing.
       const streaming = usesStreaming(value);
       if (value.Status !== "Done" && !(streaming && ENDED.has(value.Status.toLowerCase()))) return { state: "pending", detail: "provider processing" };
+      if (recordingRequest(value)?.video_required === true) {
+        const video = await request(`${pathFor(id)}/get_video`);
+        if (video.status === 202 || video.status === 404 || video.status === 410) {
+          if (!options?.allowAudioFallback && video.status !== 410 && (video.status !== 404 || value.Status !== "Done")) {
+            return { state: "pending", detail: "provider processing video" };
+          }
+        } else {
+          if (!video.ok) throw await refusal(video, "video");
+          const data = await object(video);
+          if (typeof data.video_url === "string" && data.video_url) {
+            const res = await download(data.video_url);
+            const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+            if (mime && !mime.startsWith("video/") && mime !== "application/octet-stream") {
+              throw new BotError("internal_error", "meetstream video returned an invalid media type", true);
+            }
+            const body = Buffer.from(await res.arrayBuffer());
+            if (!body.length) throw new BotError("internal_error", "empty video download", true);
+            return { state: "ready", body, mime: mime?.startsWith("video/") ? mime : "video/mp4", recordingId: value.BotID };
+          }
+          if (!options?.allowAudioFallback) return { state: "pending", detail: "provider video not ready" };
+        }
+        log.warn("MeetStream video unavailable; preserving audio recording", { provider: "meetstream", bot_id: id });
+      }
       const audio = await request(`${pathFor(id)}/get_audio`);
       if (audio.status === 404 || audio.status === 410) return { state: value.Status === "Done" ? "none" : "pending" };
       if (audio.status === 202) return { state: "pending" };

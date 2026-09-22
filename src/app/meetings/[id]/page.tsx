@@ -39,6 +39,9 @@ import {
   MessageSquareQuote,
   Moon,
   Pencil,
+  Play,
+  Pause,
+  Video,
   RotateCw,
   Share2,
   Sparkles,
@@ -53,7 +56,7 @@ import { Modal } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
 import { brand } from "@/lib/brand";
-import { failureMessage, formatDuration, formatLongDate, sourceLabel } from "@/lib/format";
+import { failureMessage, formatClock, formatLongDate, sourceLabel } from "@/lib/format";
 import { useViewerZone } from "@/lib/useViewerZone";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
@@ -62,19 +65,11 @@ import { ApiError, api, useStore } from "@/lib/store";
 /**
  * The meeting workspace. /meetings/:id — §7 of the requirements.
  *
- * Laid out as the existing app, on the page's grey ground with no cards: a
- * header — back arrow, the title over the date and the meeting's language, and
- * a quiet "⋯" menu at the inline end — then two columns. The main panel, at
- * the inline start, has four tabs: summary, tasks, "Ask Wiss" and insights.
- * The transcript panel, at the inline end, has the player (when there is a
- * recording), a search field and the lines. Below lg the columns stack.
- *
- * Everything the reference does not show is kept, and kept quiet: the page's
- * actions (rename, share, clip, export, favourite, folder and tags, comments,
- * recipients, regenerate, retry) are items in the "⋯" menu beside dark mode
- * and delete; a failure's reason and every notice (delayed, summarising, no
- * diarization, bot transcript, a failed refresh) are single muted lines under
- * the header; processing shows its stages as a slim strip above the tabs.
+ * Speaker insights, notes and transcript share one workspace. Play and Share
+ * stay in the header; a single media element keeps the footer controls and
+ * transcript timestamps synchronized. Video is placed above the notes without
+ * mounting another player. Mobile switches between notes and transcript.
+ * The overflow menu retains organisation, export, comments and other actions.
  *
  * States: loading; not found; not shared with you; deleted; could not load
  * (with retry) — each its own screen. Processing, partial, failed, cancelled
@@ -176,6 +171,9 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [videoTarget, setVideoTarget] = useState<HTMLDivElement | null>(null);
+  const [showVideo, setShowVideo] = useState(true);
+  const [mobilePane, setMobilePane] = useState<"notes" | "transcript">("notes");
 
   const { mutate } = detail;
 
@@ -187,6 +185,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
       const u = ws.utterances.find((x) => x.id === uid);
       if (!u) return;
       setFocus({ id: uid, nonce: Date.now() });
+      setMobilePane("transcript");
       player.current?.seek(u.startMs);
     },
     [ws.utterances],
@@ -507,9 +506,9 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   }
 
   return (
-    <div className="flex flex-col lg:h-dvh">
+    <div className="flex h-dvh min-h-0 flex-col bg-[var(--surface)]" data-testid="meeting-workspace">
       {/* Header: back, the title over its date and language, and "⋯". */}
-      <div className="flex h-16 shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 lg:px-6">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--line)] px-4 py-3 lg:px-6">
         <Link
           href="/meetings"
           aria-label={t("mtg.workspace.backToList")}
@@ -520,7 +519,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
           <ArrowLeft size={22} className="rtl:rotate-180" />
         </Link>
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-0">
           {titleDraft !== null ? (
             <form
               className="flex items-center gap-2"
@@ -554,7 +553,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
           <p className="flex flex-wrap items-center gap-x-3 text-[0.75rem] leading-5 text-[var(--muted)]">
             {/* The long month, as the meeting page of the app we match writes it, on the viewer's clock. */}
             <span title={sourceLabel(ws.source, t.locale)}>{formatLongDate(ws.startedAt, t.locale, zone)}</span>
-            {ws.durationSeconds > 0 ? <span>{formatDuration(ws.durationSeconds, t.locale)}</span> : null}
+            {ws.durationSeconds > 0 ? <bdi dir="ltr">{formatClock(ws.durationSeconds * 1000)}</bdi> : null}
             {ws.participants.length > 0 ? (
               <span className="inline-flex items-center gap-1" title={ws.participants.map((p) => p.displayName).join(", ")}>
                 <Users size={12} />
@@ -570,15 +569,46 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
           </p>
         </div>
 
-        <MeetingMenu label={t("mtg.row.menu", { title })} items={items} />
+        <div className="ms-auto flex shrink-0 items-center gap-2">
+          {ws.mediaKind === "video" && detail.mediaUrl ? <button type="button" aria-pressed={showVideo}
+            onClick={() => {
+              if (mobilePane === "transcript" && window.matchMedia("(max-width: 1023px)").matches) {
+                setMobilePane("notes"); setShowVideo(true);
+              } else setShowVideo(v => !v);
+            }} title={t("mtg.workspace.video")}
+            className={`grid size-9 place-items-center rounded-lg border ${showVideo ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)] text-[var(--accent-brand)]" : "border-[var(--line)] text-[var(--muted)]"}`}>
+            <Video size={18} /><span className="sr-only">{t("mtg.workspace.video")}</span>
+          </button> : null}
+          <Button size="sm" variant="secondary" disabled={!detail.mediaUrl} onClick={() => player.current?.toggle()}
+            title={!detail.mediaUrl ? t("mtg.player.noRecording") : undefined} icon={playing ? <Pause size={16} /> : <Play size={16} />}>
+            {playing ? t("mtg.player.pause") : t("mtg.player.play")}
+          </Button>
+          {ws.canWrite ? <Button size="sm" icon={<Share2 size={16} />} onClick={() => setDialog("share")}>{t("mtg.common.share")}</Button> : null}
+          <MeetingMenu label={t("mtg.row.menu", { title })} items={items} />
+        </div>
       </div>
 
       <main id="main" className="flex min-h-0 flex-1 flex-col">
         {notes.length ? <div className="shrink-0 space-y-0.5 px-4 py-2 lg:px-6">{notes}</div> : null}
+        <div className="flex shrink-0 gap-1 border-b border-[var(--line)] px-4 py-2 lg:hidden" aria-label={t("mtg.workspace.panelLabel")}>
+          {(["notes", "transcript"] as const).map(pane => <button key={pane} type="button" aria-pressed={mobilePane === pane}
+            onClick={() => setMobilePane(pane)} aria-controls={`meeting-${pane}`}
+            className={`flex h-8 flex-1 items-center justify-center gap-2 rounded-md text-[0.8125rem] font-medium ${mobilePane === pane ? "bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]" : "text-[var(--muted)]"}`}>
+            {pane === "notes" ? <ClipboardText size={16} /> : <FileText size={16} />}{pane === "notes" ? t("mtg.workspace.notes") : t("mtg.common.transcript")}
+          </button>)}
+        </div>
 
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <aside aria-label={t("mtg.workspace.tabInsights")} className="hidden w-[14rem] shrink-0 overflow-y-auto border-e border-[var(--line)] bg-[var(--page)] px-4 py-5 xl:block">
+            <h2 className="mb-3 flex items-center gap-2 text-[0.8125rem] font-bold text-[var(--ink)]"><BarChart size={17} className="text-[var(--accent-brand)]" />{t("mtg.workspace.tabInsights")}</h2>
+            <InsightsPanel ws={ws} onCite={cite} compact />
+            {ws.tags.length ? <div className="mt-6 flex flex-wrap gap-1.5 border-t border-[var(--line)] pt-4">{ws.tags.map(tag => <span key={tag} className="rounded bg-[var(--tint-brand)] px-2 py-1 text-[0.6875rem] text-[var(--accent-brand)]">#{tag}</span>)}</div> : null}
+          </aside>
           {/* Main panel — inline start. */}
-          <section aria-label={t("mtg.workspace.panelLabel")} className="flex min-h-[28rem] min-w-0 flex-1 flex-col lg:min-h-0">
+          <section id="meeting-notes" aria-label={t("mtg.workspace.panelLabel")} className={`${mobilePane === "notes" ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col`}>
+            {ws.mediaKind === "video" ? <div className={showVideo ? "shrink-0 border-b border-[var(--line)] bg-black" : "hidden"}>
+              <div ref={setVideoTarget} className="mx-auto aspect-video max-h-[34dvh] w-full" data-testid="meeting-video" />
+            </div> : null}
             {preTranscript && !cancelled ? (
               <div className="shrink-0 px-4 pt-4 lg:px-6">
                 <StageProgress
@@ -614,11 +644,11 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                   onClick={() => setTab(x.v)}
                   className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-3 text-[0.875rem] font-medium transition ${
                     tab === x.v
-                      ? "border-[var(--color-brand-600)] text-[var(--ink)]"
+                      ? "border-[var(--color-brand-600)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
                       : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  {x.icon}
+                  <span className={x.v === "tasks" ? "text-[#16856c]" : x.v === "ask" ? "text-[#c02678]" : "text-[var(--accent-brand)]"}>{x.icon}</span>
                   {x.label}
                   {x.v === "tasks" && openTasks ? (
                     <span className="rounded-full bg-[var(--tint-brand)] px-1.5 text-[0.6875rem] text-[var(--accent-brand-strong)]">
@@ -663,26 +693,11 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
 
           {/* Transcript panel — inline end, about 520 px wide on a large screen. */}
           <section
+            id="meeting-transcript"
             aria-label={t("mtg.common.transcript")}
-            className="flex min-w-0 flex-col border-t border-[var(--line)] lg:w-[26rem] lg:shrink-0 lg:border-s lg:border-t-0 xl:w-[32.5rem]"
+            className={`${mobilePane === "transcript" ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col border-[var(--line)] lg:w-[22rem] lg:flex-none lg:border-s 2xl:w-[26rem]`}
           >
             {/* FR-MTG-001/002/010: the recording — audio, or video — with speed and skip-silence. */}
-            {detail.mediaUrl ? (
-              <div className="shrink-0 px-4 pt-4">
-                <MediaPlayer
-                  ref={player}
-                  sessionId={ws.id}
-                  src={detail.mediaUrl}
-                  kind={ws.mediaKind}
-                  durationMs={ws.durationSeconds * 1000}
-                  canDownload={ws.canDownload}
-                  onTime={setCurrentMs}
-                  onPlayingChange={setPlaying}
-                  onMediaError={detail.refreshMedia}
-                  compact
-                />
-              </div>
-            ) : null}
             <h2 className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-4 text-[0.9375rem] font-bold text-[var(--ink)]">
               <FileText size={18} className="text-[var(--accent-brand)]" />
               {t("mtg.common.transcript")}
@@ -697,11 +712,16 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               onEdit={editUtterance}
               onRename={setRenaming}
               focus={focus}
-              heightClass="max-h-[32rem] lg:max-h-none"
             />
           </section>
         </div>
       </main>
+      <div className="z-20 shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-2 shadow-[0_-2px_12px_#00000006] lg:px-5" data-testid="meeting-playback">
+        <MediaPlayer ref={player} sessionId={ws.id} src={detail.mediaUrl} kind={ws.mediaKind}
+          videoTarget={videoTarget} durationMs={ws.durationSeconds * 1000} canDownload={ws.canDownload}
+          onTime={setCurrentMs} onPlayingChange={setPlaying} onMediaError={detail.refreshMedia} />
+        {!detail.mediaUrl && !preTranscript ? <p className="px-4 pb-2 text-[0.75rem] text-[var(--muted)]">{t("mtg.player.noRecording")}</p> : null}
+      </div>
 
       <ShareDialog
         open={dialog === "share" || dialog === "clip"}

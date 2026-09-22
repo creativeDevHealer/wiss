@@ -71,6 +71,10 @@ export const Mic = tune(Ix.Microphone2);
 export const Monitor = tune(Ix.Monitor);
 export const Play = tune(Ix.Play);
 export const Pause = tune(Ix.Pause);
+export const Backward10 = tune(Ix.Backward10Seconds);
+export const Forward10 = tune(Ix.Forward10Seconds);
+export const Volume = tune(Ix.VolumeHigh);
+export const VolumeOff = tune(Ix.VolumeSlash);
 /** Mic + system audio mixed. */
 export const AudioMix = tune(Ix.Sound);
 /** Stop recording. */

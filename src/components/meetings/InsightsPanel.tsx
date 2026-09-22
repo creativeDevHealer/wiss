@@ -1,10 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import { formatClock, formatDuration, formatNumber } from "@/lib/format";
+import { formatClock, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { speakerLookup, type Workspace } from "./detail";
 import { meetingInsights } from "./insights";
+import { SpeakerAvatar } from "./SpeakerAvatar";
+import { useStore } from "@/lib/store";
 
 /**
  * The insights tab: talk time per speaker, the meeting's length, how many
@@ -15,8 +17,9 @@ import { meetingInsights } from "./insights";
 /** The talk-time bucket for lines with no speaker: shown, never counted. */
 const UNATTRIBUTED = "unattributed";
 
-export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: string) => void }) {
+export function InsightsPanel({ ws, onCite, compact = false }: { ws: Workspace; onCite: (uid: string) => void; compact?: boolean }) {
   const t = useT();
+  const { user, signedIn } = useStore();
   const speakerOf = useMemo(() => speakerLookup(ws.participants), [ws.participants]);
 
   const { insights, people } = useMemo(() => {
@@ -48,26 +51,26 @@ export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: str
   const talkTime = [...insights.speakers].sort((a, b) => Number(a.speaker === UNATTRIBUTED) - Number(b.speaker === UNATTRIBUTED));
   const mono = insights.longestMonologue;
   const monoName = mono && mono.speaker !== UNATTRIBUTED ? people.get(mono.speaker)?.name : undefined;
-  const tile = "rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-3";
+  const tile = compact ? "border-b border-[var(--line)] py-3" : "rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3.5 py-3";
   const tileLabel = "text-[0.75rem] text-[var(--muted)]";
   const tileValue = "mt-1 text-[1.125rem] font-bold text-[var(--ink)]";
 
   return (
     <div className="space-y-6">
-      <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <dl className={compact ? "grid grid-cols-2 gap-x-3" : "grid grid-cols-2 gap-3 xl:grid-cols-4"}>
         <div className={tile}>
           <dt className={tileLabel}>{t("mtg.insights.length")}</dt>
-          <dd className={tileValue}>{formatDuration(lengthSeconds, t.locale)}</dd>
+          <dd className={tileValue}><bdi dir="ltr">{formatClock(lengthSeconds * 1000)}</bdi></dd>
         </div>
         <div className={tile}>
           <dt className={tileLabel}>{t("mtg.insights.speakers")}</dt>
-          <dd className={tileValue}>
+          <dd className={`${tileValue} !text-[var(--accent-brand)]`}>
             <bdi>{speakerCount}</bdi>
           </dd>
         </div>
         <div className={tile}>
           <dt className={tileLabel}>{t("mtg.insights.questions")}</dt>
-          <dd className={tileValue}>
+          <dd className={`${tileValue} !text-[#c02678]`}>
             <bdi>{insights.questions}</bdi>
           </dd>
         </div>
@@ -101,19 +104,25 @@ export function InsightsPanel({ ws, onCite }: { ws: Workspace; onCite: (uid: str
           {talkTime.map((s) => {
             const person = people.get(s.speaker);
             const percent = Math.round(s.share * 100);
+            const self = signedIn && ws.participants.some(p => p.id === s.speaker && p.userId === user.id);
+            const first = ws.utterances.find(u => (speakerOf(u)?.id ?? (u.speakerLabel ? `label:${u.speakerLabel}` : UNATTRIBUTED)) === s.speaker);
             return (
               <li key={s.speaker}>
-                <div className="flex items-center justify-between gap-3 text-[0.8125rem]">
-                  <bdi className={`min-w-0 truncate ${s.speaker === UNATTRIBUTED ? "text-[var(--muted)]" : "font-medium text-[var(--ink)]"}`}>
-                    {person?.name}
-                  </bdi>
+                <button type="button" onClick={() => first && onCite(first.id)} disabled={!first}
+                  title={t("mtg.summary.jumpToMoment")}
+                  className="flex w-full items-center gap-2 rounded-md py-1 text-start text-[0.8125rem] hover:bg-[var(--sunken)]">
+                  <SpeakerAvatar name={person?.name ?? "?"} color={person?.color ?? "var(--muted)"} />
+                  <span className="min-w-0 flex-1 break-words font-medium text-[var(--ink)]"><bdi>{person?.name}</bdi>
+                    {self ? <span className="ms-1 text-[0.6875rem] font-normal text-[var(--muted)]">{t("mtg.transcript.you")}</span> : null}
+                  </span>
                   <span className="shrink-0 tabular-nums text-[var(--muted)]">
                     <bdi dir="ltr">{`${formatNumber(percent, t.locale, 0)}%`}</bdi>
                   </span>
-                </div>
+                </button>
                 <div aria-hidden className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--sunken)]">
                   <div className="h-full rounded-full" style={{ width: `${percent}%`, background: person?.color }} />
                 </div>
+                <p className="mt-1 text-end text-[0.6875rem] tabular-nums text-[var(--muted)]" dir="ltr">{formatClock(s.talkMs)}</p>
               </li>
             );
           })}

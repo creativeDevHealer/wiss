@@ -56,6 +56,8 @@ export interface BotDispatchInput {
   language?: string | null;
   /** Providers with native join messages post this after admission. */
   joinMessage?: string | null;
+  /** Enabled only when the workspace plan includes video retention. */
+  recordVideo?: boolean;
 }
 
 export interface BotDispatch {
@@ -111,7 +113,7 @@ export interface BotAdapter {
   /** Throws on a transient provider error; the caller retries on the next scan. */
   status(externalBotId: string): Promise<BotState>;
   leave(externalBotId: string): Promise<void>;
-  fetchRecording(externalBotId: string): Promise<RecordingFetch>;
+  fetchRecording(externalBotId: string, options?: { allowAudioFallback?: boolean }): Promise<RecordingFetch>;
   transcript(externalBotId: string): Promise<ProviderTranscript>;
   participants(externalBotId: string): Promise<ProviderParticipant[]>;
   /** Display the configured branding in the bot's camera tile, where supported. */
