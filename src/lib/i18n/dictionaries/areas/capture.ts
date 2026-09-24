@@ -765,6 +765,14 @@ export const captureHe = {
       reads: "פגישות עתידיות, קישורי הצטרפות וכתובות מוזמנים",
       never: "שינוי או מחיקה של אירועים, Gmail, Drive או אנשי קשר",
     },
+    microsoft: {
+      title: "חיבור Microsoft Teams",
+      redirecting: "מעבירים ל־Microsoft…",
+      cta: "התחברות ל־Microsoft",
+      body: "אחרי החיבור, {brand} יראה פגישות עתידיות ביומן Microsoft ויצטרף אוטומטית לפגישות {teams} עם קישור.",
+      reads: "פגישות עתידיות, קישורי הצטרפות וכתובות המייל של המוזמנים",
+      never: "שינוי או מחיקה של אירועים, הודעות Outlook, קבצים או צ׳אטים ב־Teams",
+    },
   },
   join: {
     steps: {
@@ -928,6 +936,7 @@ export const captureHe = {
   rail: {
     zoom: "זום",
     gcal: "יומן גוגל",
+    teams: "Microsoft Teams",
     whatsapp: "וואטסאפ",
     invite: "הזמנת חברי צוות",
     inviteHint: "שיתוף גישה לפגישות",
@@ -1051,10 +1060,13 @@ export const captureHe = {
     confirmDisconnect: "לנתק את החיבור? הפגישות שסונכרנו דרכו יוסרו, והבוט לא יצטרף אליהן אוטומטית.",
     revocationPending: "החיבור נותק. ביטול ההרשאה אצל הספק לא הצליח כרגע ויושלם אוטומטית.",
     revoked: "החיבור נותק וההרשאה בוטלה גם אצל הספק.",
+    disconnected: "החיבור נותק והפגישות שסונכרנו דרכו הוסרו.",
     disconnectFailed: "הניתוק לא הצליח. נסו שוב.",
     scopes: {
       google_calendar:
         "{brand} קורא רק פגישות עתידיות, קישורי הצטרפות וכתובות מוזמנים כדי לשלוח בוט אוטומטית ולשלוח את הסיכום · לא משנה אירועים ולא קורא את תוכן המיילים",
+      microsoft:
+        "{brand} קורא רק פגישות עתידיות ביומן Microsoft, קישורי הצטרפות וכתובות מוזמנים כדי לשלוח בוט אוטומטית · לא משנה אירועים ולא ניגש להודעות Outlook, קבצים או צ׳אטים ב־Teams",
       zoom: "{brand} קורא רק רשימת פגישות עתידיות וקישורי הצטרפות כדי לשגר בוט תמלול · לא ניגש להקלטות, צ׳אטים או תמלולי Zoom",
       whatsapp:
         "{brand} שולח רק סיכומי פגישות אוטומטיים למספר שלך · לא קורא הודעות ולא משתף את המספר. ביטול בכל עת בשליחת STOP",
@@ -1959,6 +1971,14 @@ export const captureEn: Mirror<typeof captureHe> = {
       reads: "Upcoming meetings, join links and invitees' email addresses",
       never: "Changing or deleting events, Gmail, Drive or contacts",
     },
+    microsoft: {
+      title: "Connect Microsoft Teams",
+      redirecting: "Taking you to Microsoft…",
+      cta: "Sign in to Microsoft",
+      body: "Once connected, {brand} sees upcoming meetings in your Microsoft calendar and automatically joins {teams} meetings that have a link.",
+      reads: "Upcoming meetings, join links and invitees' email addresses",
+      never: "Changing or deleting events, Outlook messages, files, or Teams chats",
+    },
   },
   join: {
     steps: {
@@ -2122,6 +2142,7 @@ export const captureEn: Mirror<typeof captureHe> = {
   rail: {
     zoom: "Zoom",
     gcal: "Google Calendar",
+    teams: "Microsoft Teams",
     whatsapp: "WhatsApp",
     invite: "Invite teammates",
     inviteHint: "Share access to meetings",
@@ -2245,10 +2266,13 @@ export const captureEn: Mirror<typeof captureHe> = {
     confirmDisconnect: "Disconnect? Meetings synced through it will be removed, and the notetaker won't join them automatically.",
     revocationPending: "Disconnected. Revoking access at the provider didn't work just now and will be completed automatically.",
     revoked: "Disconnected, and access was revoked at the provider too.",
+    disconnected: "Disconnected, and meetings synced through it were removed.",
     disconnectFailed: "Couldn't disconnect. Try again.",
     scopes: {
       google_calendar:
         "{brand} reads only upcoming meetings, join links and invitees' email addresses so it can send a notetaker automatically and deliver the summary · never changes events or reads the content of your email",
+      microsoft:
+        "{brand} reads only upcoming Microsoft calendar meetings, join links and invitees' email addresses so it can send a notetaker automatically · never changes events or accesses Outlook messages, files, or Teams chats",
       zoom: "{brand} reads only your list of upcoming meetings and their join links so it can send a transcription notetaker · never accesses Zoom recordings, chats or transcripts",
       whatsapp:
         "{brand} only sends automatic meeting summaries to your number · never reads messages or shares the number. Opt out any time by sending STOP",

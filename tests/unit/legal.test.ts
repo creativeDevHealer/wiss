@@ -52,7 +52,20 @@ test("the sign-in cookie is named from the configured project, as @supabase/ssr 
 
 test("the sub-processor list is complete (NFR-041)", () => {
   const keys = subprocessors({}).map((s) => s.key);
-  for (const required of ["hosting", "supabase", "vexa", "meetstream", "openai", "deepgram", "resend", "meta", "stripe"]) {
+  for (const required of [
+    "hosting",
+    "supabase",
+    "vexa",
+    "meetstream",
+    "openai",
+    "deepgram",
+    "resend",
+    "meta",
+    "stripe",
+    "google",
+    "microsoft",
+    "zoom",
+  ]) {
     assert.ok(keys.includes(required), required);
   }
   assert.equal(keys[0], "hosting", "the application's own host comes first");
@@ -67,6 +80,7 @@ test("configuration decides locations and which providers are active", () => {
     botProvider: "vexa",
     asrProvider: "deepgram",
     whatsappProvider: "twilio",
+    microsoftConfigured: true,
   });
   const by = new Map(list.map((s) => [s.key, s]));
   assert.equal(by.get("hosting")?.name, "Vercel");
@@ -77,8 +91,11 @@ test("configuration decides locations and which providers are active", () => {
   assert.equal(by.get("deepgram")?.active, true);
   assert.equal(by.get("twilio")?.active, true);
   assert.equal(by.get("meta")?.active, false);
+  assert.equal(by.get("microsoft")?.active, true);
   // Not configured means stated as missing, never guessed.
   assert.equal(subprocessors({}).find((s) => s.key === "vexa")?.location, null);
+  assert.equal(subprocessors({}).find((s) => s.key === "microsoft")?.active, false);
+  assert.equal(subprocessors({}).find((s) => s.key === "microsoft")?.location, null);
   assert.deepEqual([...parseRegions("a=x, b = y ,bad,=z")], [["a", "x"], ["b", "y"]]);
 });
 

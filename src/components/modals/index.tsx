@@ -1,6 +1,6 @@
 "use client";
 
-import { ConnectZoomModal, ConnectCalendarModal } from "./connect";
+import { ConnectZoomModal, ConnectCalendarModal, ConnectMicrosoftModal } from "./connect";
 import { ConnectWhatsAppModal, SummaryPrefsModal } from "./delivery";
 import { AccountSettingsModal } from "./account";
 import { JoinByLinkModal } from "./join";
@@ -14,6 +14,7 @@ import { PaywallModal } from "./paywall";
 export {
   ConnectZoomModal,
   ConnectCalendarModal,
+  ConnectMicrosoftModal,
   ConnectWhatsAppModal,
   SummaryPrefsModal,
   AccountSettingsModal,
@@ -21,13 +22,14 @@ export {
   PaywallModal,
 };
 
-export type ModalKey = "zoom" | "gcal" | "whatsapp" | "account" | "summary" | "join" | "pricing" | null;
+export type ModalKey = "zoom" | "gcal" | "microsoft" | "whatsapp" | "account" | "summary" | "join" | "pricing" | null;
 
 export function ModalHost({ modal, onClose }: { modal: ModalKey; onClose: () => void }) {
   return (
     <>
       <ConnectZoomModal open={modal === "zoom"} onClose={onClose} />
       <ConnectCalendarModal open={modal === "gcal"} onClose={onClose} />
+      <ConnectMicrosoftModal open={modal === "microsoft"} onClose={onClose} />
       <ConnectWhatsAppModal open={modal === "whatsapp"} onClose={onClose} />
       <AccountSettingsModal open={modal === "account"} onClose={onClose} />
       <SummaryPrefsModal open={modal === "summary"} onClose={onClose} />

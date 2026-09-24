@@ -13,7 +13,7 @@ import type { Handler, HandlerMap } from "./types";
  * §15.1, §15.4, §17.5, FR-INT-004/005/013, FR-DLV-023
  */
 
-const LABEL: Record<string, string> = { google_calendar: "Google Calendar", zoom: "Zoom" };
+const LABEL: Record<string, string> = { google_calendar: "Google Calendar", zoom: "Zoom", microsoft: "Microsoft Teams" };
 const WARN_WITHIN_SECONDS = 3 * 86_400;
 
 /**
@@ -42,7 +42,7 @@ const checkIntegrationHealth: Handler = async () => {
       `select id, user_id, workspace_id, kind, token_expires_at,
               refresh_token_enc is not null as renewable, expiry_warned_at
          from app.integrations
-        where status = 'active' and kind in ('google_calendar','zoom')
+        where status = 'active' and kind in ('google_calendar','zoom','microsoft')
           and token_expires_at is not null
           and token_expires_at < now() + make_interval(secs => $1)
         order by token_expires_at

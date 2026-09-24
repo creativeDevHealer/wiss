@@ -92,7 +92,7 @@ export const platformHe = {
           h1: "{hours} שעות תמלול בחודש",
           h2: "כל מה שבמסלול החינמי, וסיכומים לוואטסאפ ולמייל",
           h3: "לוחש AI בזמן הפגישה",
-          h4: "הקלטת וידאו ואודיו עד {length}",
+          h4: "הקלטת אודיו עד {length}",
           h5: "תובנות שיחה חכמות",
           h6: "עד {seats} חברי צוות ({seatPrice} לכל נוסף)",
           h7: "שאלות חוצות פגישות",
@@ -104,7 +104,7 @@ export const platformHe = {
         cta: "שדרגו ל־Business",
         highlights: {
           h1: "{hours} שעות תמלול בחודש לכל הצוות",
-          h2: "הכל מחבילת Pro",
+          h2: "הכל מחבילת Pro, וגם הקלטת וידאו",
           h3: "סביבת עבודה משותפת לצוות",
           h4: "הזמנת חברי צוות (Admin/Member/Viewer)",
           h5: "תיקיות משותפות לפגישות",
@@ -541,7 +541,7 @@ export const platformHe = {
       "הבוט מצטרף לכל פגישת Zoom שיש לה קישור, גם בלי לחבר חשבון. חיבור חשבון Zoom מההגדרות מוסיף את רשימת הפגישות שלכם ומאפשר להסיר את האפליקציה גם מה־Marketplace.",
     meet:
       "שולחים את הבוט לקישור של Meet. מארגן הפגישה עשוי להתבקש לאשר את כניסת הבוט; עד שיאשר, הבוט ממתין בחדר ההמתנה והסטטוס מוצג לכם.",
-    teams: "שולחים את הבוט לקישור של Teams, בדיוק כמו ל־Meet. חיבור יומן Microsoft עדיין אינו זמין.",
+    teams: "שולחים את הבוט לקישור של Teams, בדיוק כמו ל־Meet. אפשר לחבר את יומן Microsoft כדי לסנכרן פגישות ולהפעיל הצטרפות אוטומטית.",
     gcalTitle: "יומן Google",
     gcal:
       "חיבור היומן מאפשר לבוט להצטרף לבד לפגישות שיש בהן קישור — כדקה וחצי לפני ההתחלה. בכל פגישה ביומן אפשר לבטל את ההצטרפות מראש.",
@@ -877,6 +877,11 @@ export const platformHe = {
       data: "אירועי יומן עם קישור לפגישה, כתובת המייל",
       when: "רק למי שחיבר יומן או התחבר עם Google",
     },
+    microsoft: {
+      role: "חיבור ליומן Microsoft (קריאה בלבד)",
+      data: "אירועי יומן עם קישור לפגישה, כתובת המייל ומזהה החשבון",
+      when: "רק למי שחיבר חשבון Microsoft",
+    },
     zoom: {
       role: "חיבור חשבון Zoom",
       data: "מזהה החשבון ורשימת הפגישות",
@@ -985,7 +990,7 @@ export const platformEn: Mirror<typeof platformHe> = {
           h1: "{hours} transcription hours a month",
           h2: "Everything in Free, plus summaries to WhatsApp and email",
           h3: "AI whisperer during the meeting",
-          h4: "Video and audio recording up to {length}",
+          h4: "Audio recording up to {length}",
           h5: "Smart conversation insights",
           h6: "Up to {seats} team members ({seatPrice} per extra member)",
           h7: "Questions across meetings",
@@ -997,7 +1002,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         cta: "Upgrade to Business",
         highlights: {
           h1: "{hours} transcription hours a month for the whole team",
-          h2: "Everything in Pro",
+          h2: "Everything in Pro, plus video recording",
           h3: "Shared team workspace",
           h4: "Invite team members (Admin/Member/Viewer)",
           h5: "Shared meeting folders",
@@ -1443,7 +1448,7 @@ export const platformEn: Mirror<typeof platformHe> = {
       "The bot joins any Zoom meeting that has a link, even without connecting an account. Connecting your Zoom account in Settings adds your meeting list and also lets you remove the app from the Marketplace.",
     meet:
       "Send the bot to a Meet link. The meeting organiser may be asked to admit the bot; until they do, it waits in the waiting room and you see its status.",
-    teams: "Send the bot to a Teams link, just as with Meet. Connecting a Microsoft calendar isn't available yet.",
+    teams: "Send the bot to a Teams link, just as with Meet. Connect a Microsoft calendar to sync meetings and enable auto-join.",
     gcalTitle: "Google Calendar",
     gcal:
       "Connecting your calendar lets the bot join meetings that have a link on its own — about a minute and a half before they start. For any meeting on the calendar you can cancel the join in advance.",
@@ -1788,6 +1793,11 @@ export const platformEn: Mirror<typeof platformHe> = {
       role: "Calendar connection (read-only) and signing in with Google",
       data: "Calendar events with a meeting link, and your email address",
       when: "Only for people who connected a calendar or signed in with Google",
+    },
+    microsoft: {
+      role: "Microsoft calendar connection (read-only)",
+      data: "Calendar events with a meeting link, your email address, and account ID",
+      when: "Only for people who connected a Microsoft account",
     },
     zoom: {
       role: "Zoom account connection",

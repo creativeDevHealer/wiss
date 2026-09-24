@@ -71,9 +71,9 @@ export default function LivePage() {
       return;
     }
     const opened = window.open(
-      `/live/${encodeURIComponent(id)}/float`,
+      `/live/${encodeURIComponent(id)}/float?window=1`,
       `wiss-assistant-${id}`,
-      `popup,width=${FLOAT_SIZE.width},height=${FLOAT_SIZE.height}`,
+      `popup,width=${FLOAT_SIZE.width},height=${FLOAT_SIZE.height},resizable=yes,scrollbars=no`,
     );
     if (opened) setPopup(opened);
   }, [floating, host, id, info?.title, t]);

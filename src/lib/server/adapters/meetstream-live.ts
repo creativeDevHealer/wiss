@@ -5,6 +5,19 @@ export function meetstreamLiveToken(secret: string, sessionId: string): string {
   return hmacHex(secret, `live-transcript:${sessionId}`);
 }
 
+export function meetstreamAudioBridgeToken(secret: string, sessionId: string, purpose: "connect" | "ingest"): string {
+  return hmacHex(secret, `meetstream-audio:${purpose}:${sessionId}`);
+}
+
+export function verifyMeetstreamAudioIngest(request: Request, secret: string): string | null {
+  const id = new URL(request.url).searchParams.get("session_id");
+  const authorization = request.headers.get("authorization") ?? "";
+  const expected = id && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(id)
+    ? `Bearer ${meetstreamAudioBridgeToken(secret, id, "ingest")}`
+    : "";
+  return id && expected && safeEqual(authorization, expected) ? id : null;
+}
+
 export function verifyMeetstreamLive(url: URL, secret: string): string | null {
   const id = url.searchParams.get("session_id");
   return id && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(id) &&

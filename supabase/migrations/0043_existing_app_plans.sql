@@ -48,8 +48,7 @@ insert into app.plans (
     20 * 3600, null, 3, 1900, 500, 120 * 60,
     '{"transcript":true,"summary":true,"chat":true,"keyword_search":true,
       "delivery":true,"auto_join":true,"cross_meeting":true,"assistant":true,
-      "live_interim":true,"kb":true,"knowledge_base":true,"video":true,
-      "custom_vocab":true}'::jsonb,
+      "live_interim":true,"kb":true,"knowledge_base":true,"custom_vocab":true}'::jsonb,
     7, 2, true),
 
   ('business', 'Business', 29900, 24900, 'ILS',

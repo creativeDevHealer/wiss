@@ -38,13 +38,14 @@ import type { Handler, HandlerMap } from "./types";
  * from the meeting itself — the bot provider and the recogniser.
  */
 
-type SyncKind = "google_calendar" | "zoom";
+type SyncKind = "google_calendar" | "zoom" | "microsoft";
 
 interface IntegrationRow {
   id: string;
   user_id: string;
   workspace_id: string;
   kind: SyncKind;
+  external_account: string | null;
   sync_cursor: string | null;
   /** The window the stored cursor was issued for (0046). */
   sync_window: string | null;
@@ -152,6 +153,91 @@ export function normaliseZoomMeeting(m: Record<string, unknown>): NormalisedEven
     selfResponse: "accepted",
     attendees: [],
     organizerEmail: null,
+  };
+}
+
+interface GraphDateTime {
+  dateTime?: string;
+  timeZone?: string;
+}
+
+/** Microsoft Graph returns UTC calendar values without a trailing Z. */
+function graphInstant(value: GraphDateTime | undefined): string | null {
+  const raw = value?.dateTime;
+  if (!raw) return null;
+  const withZone = /Z$|[+-]\d\d:\d\d$/.test(raw)
+    ? raw
+    : value?.timeZone?.toUpperCase() === "UTC"
+      ? `${raw}Z`
+      : raw;
+  const parsed = Date.parse(withZone);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : withZone;
+}
+
+function graphResponse(value: unknown): string | null {
+  switch (value) {
+    case "organizer":
+    case "accepted":
+      return "accepted";
+    case "tentativelyAccepted":
+      return "tentative";
+    case "declined":
+      return "declined";
+    case "notResponded":
+      return "needs_action";
+    default:
+      return null;
+  }
+}
+
+/** One occurrence from Microsoft Graph's calendarView endpoint. */
+export function normaliseMicrosoftEvent(
+  item: Record<string, unknown>,
+  ownerEmail: string | null = null,
+): NormalisedEvent | null {
+  const id = typeof item.id === "string" ? item.id : null;
+  if (!id) return null;
+  const startsAt = graphInstant(item.start as GraphDateTime | undefined);
+  const endsAt = graphInstant(item.end as GraphDateTime | undefined);
+  const cancelled = item.isCancelled === true;
+  if (!startsAt && !cancelled) return null;
+
+  const onlineMeeting = (item.onlineMeeting ?? {}) as { joinUrl?: string };
+  const location = (item.location ?? {}) as { displayName?: string };
+  const target = firstMeetingLink(
+    typeof onlineMeeting.joinUrl === "string" ? onlineMeeting.joinUrl : null,
+    typeof item.onlineMeetingUrl === "string" ? item.onlineMeetingUrl : null,
+    typeof location.displayName === "string" ? location.displayName : null,
+    typeof item.bodyPreview === "string" ? item.bodyPreview : null,
+  );
+
+  const organizer = (item.organizer ?? {}) as { emailAddress?: { address?: string } };
+  const organizerEmail = organizer.emailAddress?.address?.toLowerCase() ?? null;
+  const own = ownerEmail?.toLowerCase() ?? null;
+  const attendees: Attendee[] = ((item.attendees ?? []) as Record<string, unknown>[])
+    .filter((a) => a.type !== "resource" && a.type !== "room")
+    .map((a) => {
+      const address = (a.emailAddress as { address?: string } | undefined)?.address?.toLowerCase() ?? null;
+      return {
+        email: address,
+        organizer: !!address && address === organizerEmail,
+        self: !!address && address === own,
+        response: graphResponse((a.status as { response?: unknown } | undefined)?.response),
+      };
+    });
+
+  return {
+    externalId: `microsoft:${id}`,
+    cancelled,
+    title: typeof item.subject === "string" ? item.subject : null,
+    startsAt: startsAt ?? new Date().toISOString(),
+    endsAt,
+    isAllDay: item.isAllDay === true,
+    conferenceUrl: target?.meetingUrl ?? null,
+    target,
+    selfResponse: graphResponse((item.responseStatus as { response?: unknown } | undefined)?.response),
+    attendees,
+    organizerEmail,
   };
 }
 
@@ -420,6 +506,43 @@ async function listZoom(token: string): Promise<Record<string, unknown>[]> {
   return out;
 }
 
+export const MICROSOFT_EVENT_FIELDS =
+  "id,subject,start,end,isAllDay,isCancelled,responseStatus,organizer,attendees," +
+  "onlineMeeting,onlineMeetingUrl,location,bodyPreview";
+
+/** A bounded calendar view expands recurring meetings into concrete occurrences. */
+export async function listMicrosoft(token: string): Promise<Record<string, unknown>[]> {
+  const params = new URLSearchParams({
+    startDateTime: syncWindowStart(),
+    endDateTime: new Date(Date.now() + WINDOW_AHEAD_MS).toISOString(),
+    "$select": MICROSOFT_EVENT_FIELDS,
+    "$top": "250",
+  });
+  let next: string | null = `https://graph.microsoft.com/v1.0/me/calendarView?${params}`;
+  const out: Record<string, unknown>[] = [];
+  for (let page = 0; next && page < 40; page++) {
+    const url = new URL(next);
+    if (url.protocol !== "https:" || url.hostname !== "graph.microsoft.com") {
+      throw new Error("microsoft calendar returned an invalid next link");
+    }
+    const res = await fetch(url, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        prefer: 'outlook.timezone="UTC"',
+      },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`microsoft calendar ${res.status}`);
+    const json = (await res.json()) as {
+      value?: Record<string, unknown>[];
+      "@odata.nextLink"?: string;
+    };
+    out.push(...(json.value ?? []));
+    next = json["@odata.nextLink"] ?? null;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // maintenance.calendar_sync — every 5 min per active integration, and on
 // demand from the rail (POST /calendar/sync). §8.1
@@ -442,8 +565,13 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
     events = listed.items.map(normaliseGoogleEvent).filter((e): e is NormalisedEvent => e !== null);
     nextCursor = listed.nextSyncToken;
     fullListing = listed.full;
-  } else {
+  } else if (integration.kind === "zoom") {
     events = (await listZoom(token.token)).map(normaliseZoomMeeting).filter((e): e is NormalisedEvent => e !== null);
+    fullListing = true;
+  } else {
+    events = (await listMicrosoft(token.token))
+      .map((event) => normaliseMicrosoftEvent(event, integration.external_account))
+      .filter((e): e is NormalisedEvent => e !== null);
     fullListing = true;
   }
 
@@ -509,13 +637,16 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
 
 const syncCalendars: Handler = async (payload) => {
   const onlyUser = typeof payload.user_id === "string" ? payload.user_id : null;
-  const onlyKind = payload.kind === "google_calendar" || payload.kind === "zoom" ? payload.kind : null;
+  const onlyKind =
+    payload.kind === "google_calendar" || payload.kind === "zoom" || payload.kind === "microsoft"
+      ? payload.kind
+      : null;
 
   const integrations = await withService((db) =>
     // tenancy: exempt — calendar sync sweep over active integrations; each row carries its own user and workspace.
     db.query<IntegrationRow>(
-      `select id, user_id, workspace_id, kind::text as kind, sync_cursor, sync_window from app.integrations
-        where kind in ('google_calendar','zoom') and status = 'active'
+      `select id, user_id, workspace_id, kind::text as kind, external_account, sync_cursor, sync_window from app.integrations
+        where kind in ('google_calendar','zoom','microsoft') and status = 'active'
           and ($1::char(26) is null or user_id = $1)
           and ($2::text is null or kind::text = $2)
         order by coalesce(last_sync_at, 'epoch') limit 25`,

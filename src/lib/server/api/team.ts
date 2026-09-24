@@ -1,6 +1,6 @@
 import "server-only";
 import { audit } from "../audit";
-import { INVITE_TTL_DAYS, PUBLIC_EMAIL_DOMAINS, emailDomain, requireAdmin, seatsUsedSql } from "../auth";
+import { INVITE_TTL_DAYS, PUBLIC_EMAIL_DOMAINS, emailDomain, requireAdmin, seatsUsedSql, type Principal } from "../auth";
 import { withService, withServiceTx, withUser } from "../db";
 import { field, publicRoute, readJson, route } from "../http";
 import { enqueueNow, QUEUES } from "../jobs";
@@ -67,10 +67,10 @@ async function openInvitation(
 }
 
 /** POST /workspace/invitations/:id/accept — joins, and switches into it. */
-export const POST_acceptInvitation = route(async ({ principal, params }) => {
+export async function acceptWorkspaceInvitation(principal: Principal, invitationId: string) {
   // Tenant predicate: an open invitation addressed to the caller (openInvitation).
   const workspaceId = await withServiceTx(async (db) => {
-    const invite = await openInvitation(db, params.id, principal.userId, principal.email);
+    const invite = await openInvitation(db, invitationId, principal.userId, principal.email);
     // Expired, revoked, already used, or someone else's: all the same answer.
     if (!invite) throw problem.notFound("invitation");
 
@@ -114,9 +114,13 @@ export const POST_acceptInvitation = route(async ({ principal, params }) => {
     workspaceId,
     action: "member.joined",
     targetType: "membership",
-    targetId: params.id,
+    targetId: invitationId,
   });
   return { workspace_id: workspaceId };
+}
+
+export const POST_acceptInvitation = route(async ({ principal, params }) => {
+  return acceptWorkspaceInvitation(principal, params.id);
 });
 
 /** POST /workspace/invitations/:id/decline */

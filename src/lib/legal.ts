@@ -52,6 +52,7 @@ export interface DeploymentFacts {
   asrFallbackProvider?: string | null;
   llmProvider?: string | null;
   whatsappProvider?: string | null;
+  microsoftConfigured?: boolean;
 }
 
 /** "vexa=EU (Germany),deepgram=US" → key → location. */
@@ -228,6 +229,16 @@ export function subprocessors(facts: DeploymentFacts, locale: Locale = "he"): Su
       when: tr("google.when"),
       category: "integration",
       active: true,
+    },
+    {
+      key: "microsoft",
+      name: "Microsoft",
+      role: tr("microsoft.role"),
+      data: tr("microsoft.data"),
+      location: where("microsoft", null),
+      when: tr("microsoft.when"),
+      category: "integration",
+      active: facts.microsoftConfigured === true,
     },
     {
       key: "zoom",

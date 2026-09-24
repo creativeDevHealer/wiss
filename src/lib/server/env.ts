@@ -123,9 +123,18 @@ export const env = {
   // MeetStream for new meetings; Vexa remains available for older sessions.
   // The stub is selected only by USE_STUB_PROVIDERS, never by an absent key.
   botProvider: (read("BOT_PROVIDER") ?? "none").toLowerCase(),
+  browserRecorderApiUrl: read("BROWSER_RECORDER_API_URL"),
+  browserRecorderApiKey: read("BROWSER_RECORDER_API_KEY"),
   meetstreamApiUrl: (read("MEETSTREAM_API_URL") ?? "https://api.meetstream.ai/api/v1").replace(/\/+$/, ""),
   meetstreamApiKey: read("MEETSTREAM_API_KEY"),
   meetstreamLiveTranscript: bool("MEETSTREAM_LIVE_TRANSCRIPTION", true),
+  meetstreamLiveModel: read("MEETSTREAM_LIVE_MODEL") ?? "nova-3",
+  meetstreamLiveLanguages: (read("MEETSTREAM_LIVE_LANGUAGES") ?? "en,he").split(",").map(value => value.trim()).filter(Boolean),
+  /** Optional self-hosted receiver for provider PCM audio when native live transcription is unavailable. */
+  meetstreamAudioBridgeUrl: read("MEETSTREAM_AUDIO_BRIDGE_URL"),
+  meetstreamAudioBridgeSecret: read("MEETSTREAM_AUDIO_BRIDGE_SECRET"),
+  /** MeetStream voice detection can miss active calls; use its conservative documented range. */
+  meetstreamVoiceInactivitySeconds: Math.min(1800, Math.max(60, int("MEETSTREAM_VOICE_INACTIVITY_SECONDS", 1800))),
   /** Signs session-bound tokens in per-bot callback URLs (those callbacks have no provider signature). */
   meetstreamCallbackSecret: read("MEETSTREAM_CALLBACK_SECRET"),
   /** Optional signing secret from a workspace webhook in the MeetStream dashboard. */
@@ -242,6 +251,9 @@ export const env = {
   zoomClientSecret: read("ZOOM_CLIENT_SECRET"),
   zoomRedirectUri: read("ZOOM_REDIRECT_URI"),
   zoomWebhookSecret: read("ZOOM_WEBHOOK_SECRET_TOKEN"),
+  microsoftClientId: read("MICROSOFT_CLIENT_ID"),
+  microsoftClientSecret: read("MICROSOFT_CLIENT_SECRET"),
+  microsoftRedirectUri: read("MICROSOFT_REDIRECT_URI"),
 
   // --- jobs and lifecycle ---------------------------------------------------
   cronSecret: read("CRON_SECRET"),
@@ -352,6 +364,7 @@ export function capabilities() {
     // a bot has joined someone's call.
     bots:
       env.useStubProviders ||
+      (env.botProvider === "browser" && !!env.browserRecorderApiUrl && !!env.browserRecorderApiKey) ||
       (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
       (env.botProvider === "vexa" &&
         !!env.vexaApiKey &&
@@ -364,6 +377,7 @@ export function capabilities() {
       (env.botProvider === "vexa" && !!env.vexaWebhookSecret),
     /** [pipeline] FR-CAP-042: an in-meeting chat announcement is only possible where the provider exposes chat. */
     botAnnouncements:
+      (env.botProvider === "browser" && !!env.browserRecorderApiUrl && !!env.browserRecorderApiKey) ||
       (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
       (env.botProvider === "vexa" && !!env.vexaApiKey && env.vexaChatEnabled),
     /** [pipeline] §24: a secondary recogniser is configured for ASR outages. */
@@ -389,6 +403,7 @@ export function capabilities() {
     taxInvoices: !!env.invoiceSupplierName && !!env.invoiceSupplierVatId && !!env.invoiceSupplierAddress,
     googleCalendar: !!env.googleClientId && !!env.googleClientSecret,
     zoom: !!env.zoomClientId && !!env.zoomClientSecret,
+    microsoft: !!env.microsoftClientId && !!env.microsoftClientSecret && !!env.microsoftRedirectUri,
     // [ops] §4.5: envelope encryption has key material (kms.ts reports provider and key ids on /health).
     encryption: read("KMS_KEY_ID") !== undefined || read("KMS_MASTER_KEYS") !== undefined,
     // [ops] §19.1: spans are exported to a collector.

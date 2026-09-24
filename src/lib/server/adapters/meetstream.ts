@@ -4,7 +4,7 @@ import { hmacHex } from "../crypto";
 import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
 import { log } from "../log";
-import { meetstreamLiveToken } from "./meetstream-live";
+import { meetstreamAudioBridgeToken, meetstreamLiveToken } from "./meetstream-live";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, providerErrorCode, transportKind } from "./failure";
 
@@ -47,6 +47,11 @@ function recordingRequest(value: MeetstreamDetails): Record<string, unknown> | n
 function usesStreaming(value: MeetstreamDetails): boolean {
   const config = recordingRequest(value) as { recording_config?: { transcript?: { provider?: Record<string, unknown> } } } | null;
   return !!config?.recording_config?.transcript?.provider?.deepgram_streaming;
+}
+
+function usesAudioBridge(value: MeetstreamDetails): boolean {
+  const config = recordingRequest(value) as { live_audio_required?: { websocket_url?: unknown } } | null;
+  return typeof config?.live_audio_required?.websocket_url === "string" && config.live_audio_required.websocket_url.startsWith("wss://");
 }
 
 function date(value: unknown): string | null {
@@ -138,6 +143,22 @@ export function meetstreamAdapter(): BotAdapter {
     return `/bots/${handle.meetingId}`;
   }
 
+  function audioBridge(sessionId: string): string | undefined {
+    if (!env.meetstreamAudioBridgeUrl && !env.meetstreamAudioBridgeSecret) return undefined;
+    if (!env.meetstreamAudioBridgeUrl || !env.meetstreamAudioBridgeSecret) {
+      throw problem.notConfigured("MeetStream audio bridge");
+    }
+    let url: URL;
+    try { url = new URL(env.meetstreamAudioBridgeUrl); }
+    catch { throw problem.notConfigured("MeetStream audio bridge URL"); }
+    if (url.protocol !== "wss:" || url.username || url.password || url.search || url.hash) {
+      throw problem.notConfigured("MeetStream audio bridge WSS URL");
+    }
+    url.searchParams.set("session_id", sessionId);
+    url.searchParams.set("token", meetstreamAudioBridgeToken(env.meetstreamAudioBridgeSecret, sessionId, "connect"));
+    return url.href;
+  }
+
   async function details(externalBotId: string): Promise<MeetstreamDetails> {
     const res = await request(`${pathFor(externalBotId)}/detail`);
     if (!res.ok) throw await refusal(res, "details");
@@ -184,8 +205,11 @@ export function meetstreamAdapter(): BotAdapter {
         url.searchParams.set("token", hmacHex(env.meetstreamCallbackSecret, input.sessionId));
         callback = url.href;
       }
-      // MeetStream currently documents Nova-2 streaming, which does not support Hebrew.
-      const live = env.meetstreamLiveTranscript && input.language === "en" && !!callback;
+      const bridge = audioBridge(input.sessionId);
+      // Nova-3 supports both application languages. The bridge takes priority
+      // when configured because it does not depend on a MeetStream STT add-on.
+      const live = !bridge && env.meetstreamLiveTranscript &&
+        !!input.language && env.meetstreamLiveLanguages.includes(input.language) && !!callback;
       const liveUrl = new URL("/api/v1/webhooks/meetstream/transcript", env.appUrl);
       if (live) {
         liveUrl.searchParams.set("session_id", input.sessionId);
@@ -204,15 +228,27 @@ export function meetstreamAdapter(): BotAdapter {
           deduplication_key: `wiss:${input.sessionId}`,
           custom_attributes: { session_id: input.sessionId },
           callback_url: callback,
+          live_audio_required: bridge ? { websocket_url: bridge } : undefined,
           live_transcription_required: streaming ? { webhook_url: liveUrl.href } : undefined,
           recording_config: { transcript: { provider: streaming
-            ? { deepgram_streaming: { transcription_mode: "sentence", model: "nova-2", language: "en", punctuate: true, smart_format: true } }
+            ? { deepgram_streaming: {
+                transcription_mode: "sentence",
+                model: env.meetstreamLiveModel,
+                language: input.language,
+                punctuate: true,
+                smart_format: true,
+                endpointing: 300,
+                vad_events: true,
+                utterance_end_ms: 1000,
+                encoding: "linear16",
+                channels: 1,
+              } }
             : { meetstream: { language: input.language || "auto", translate: false } } } },
           automatic_leave: {
             waiting_room_timeout: 600,
             no_one_joined_timeout: 600,
             everyone_left_timeout: env.botEmptyLeaveSeconds,
-            voice_inactivity_timeout: env.botIdleLeaveSeconds,
+            voice_inactivity_timeout: env.meetstreamVoiceInactivitySeconds,
           },
         }),
       });
@@ -235,7 +271,10 @@ export function meetstreamAdapter(): BotAdapter {
       const externalBotId = encodeBotId({ provider: "meetstream", meetingId: body.bot_id, platform: target.platform, nativeId: target.nativeId });
       const adopted = res.status === 200 || res.status === 507;
       // A dispatch retry can adopt a bot created by an older deployment.
-      const liveEnabled = live && (adopted ? usesStreaming(await details(externalBotId)) : streaming);
+      const adoptedDetails = adopted && (live || bridge) ? await details(externalBotId) : null;
+      const liveEnabled = adoptedDetails
+        ? usesStreaming(adoptedDetails) || usesAudioBridge(adoptedDetails)
+        : streaming || !!bridge;
       return {
         externalBotId, adopted,
         ...(liveEnabled ? { liveTranscriptEnabled: true } : {}),

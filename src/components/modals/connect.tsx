@@ -24,7 +24,7 @@ export function useConnect() {
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function connect(kind: "google_calendar" | "zoom", returnTo?: string) {
+  async function connect(kind: "google_calendar" | "zoom" | "microsoft", returnTo?: string) {
     setConnecting(true);
     setError(null);
     try {
@@ -116,6 +116,42 @@ export function ConnectCalendarModal({ open, onClose, returnTo }: { open: boolea
         {t.rich("cap.connect.calendar.more", { teams: <bdi>Microsoft Teams</bdi> })}
       </p>
       <ScopeNote reads={t("cap.connect.calendar.reads")} never={t("cap.connect.calendar.never")} />
+      {error ? (
+        <p role="alert" className="mt-3 text-[0.8125rem] text-[var(--color-danger)]">
+          {error}
+        </p>
+      ) : null}
+    </Modal>
+  );
+}
+
+export function ConnectMicrosoftModal({ open, onClose, returnTo }: { open: boolean; onClose: () => void; returnTo?: string }) {
+  const t = useT();
+  const { connect, connecting, error, clearError } = useConnect();
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        clearError();
+        onClose();
+      }}
+      title={t("cap.connect.microsoft.title")}
+      footer={
+        <Footer
+          primary={connecting ? t("cap.connect.microsoft.redirecting") : t("cap.connect.microsoft.cta")}
+          disabled={connecting}
+          onCancel={onClose}
+          onPrimary={() => void connect("microsoft", returnTo)}
+        />
+      }
+    >
+      <p className="text-[0.9375rem] leading-7 text-[var(--ink-2)]">
+        {t.rich("cap.connect.microsoft.body", {
+          brand: <bdi>{brand.name}</bdi>,
+          teams: <bdi>Microsoft Teams</bdi>,
+        })}
+      </p>
+      <ScopeNote reads={t("cap.connect.microsoft.reads")} never={t("cap.connect.microsoft.never")} />
       {error ? (
         <p role="alert" className="mt-3 text-[0.8125rem] text-[var(--color-danger)]">
           {error}

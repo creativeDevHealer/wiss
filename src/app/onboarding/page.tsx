@@ -7,7 +7,7 @@ import { Check, ChevronDown, Mail } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
-import { GCalMark, GoogleG, MeetMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, GoogleG, MeetMark, TeamsMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { toE164 } from "@/lib/phone";
@@ -365,10 +365,10 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
     void persist(clamped, answers);
   }
 
-  const connected = (kind: "google_calendar" | "zoom") =>
+  const connected = (kind: "google_calendar" | "zoom" | "microsoft") =>
     store.integrations[kind]?.connected || me.integrations.some((i) => i.kind === kind && i.connected);
 
-  async function connect(kind: "google_calendar" | "zoom") {
+  async function connect(kind: "google_calendar" | "zoom" | "microsoft") {
     setConnecting(kind);
     setConnectError(null);
     // Saved before leaving, so the provider's return lands on this same step.
@@ -487,7 +487,7 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
 
   const back = index > 0 ? () => go(index - 1) : undefined;
   const forward = () => go(index + 1);
-  const calendarConnected = connected("google_calendar");
+  const calendarConnected = connected("google_calendar") || connected("microsoft");
 
   return (
     <OnboardingLayout
@@ -623,6 +623,14 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
               busy={connecting === "zoom"}
               disabled={connected("zoom") || connecting !== null}
               onClick={() => void connect("zoom")}
+            />
+            <PlatformButton
+              icon={<TeamsMark size={24} />}
+              label={t("onboarding.connect.teams")}
+              connected={connected("microsoft")}
+              busy={connecting === "microsoft"}
+              disabled={connected("microsoft") || connecting !== null}
+              onClick={() => void connect("microsoft")}
             />
           </div>
           {connectError ? (

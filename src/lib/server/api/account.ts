@@ -15,6 +15,7 @@ import {
   requireRecentAuth,
   seatsUsedSql,
   sessionContext,
+  type Principal,
 } from "../auth";
 import { supabaseServer } from "../supabase";
 import { deletionPlan, scheduleAccountDeletion } from "../accountDeletion";
@@ -664,109 +665,122 @@ export const GET_members = route(async ({ principal }) => {
  * window; inviting a removed member reopens their row as a fresh invitation,
  * never as an instant reinstatement.
  */
+type InviteRole = "admin" | "member" | "viewer";
+
+export async function inviteWorkspaceMember(
+  principal: Principal,
+  input: { email: string; role?: InviteRole },
+) {
+  requireAdmin(principal);
+  const email = input.email.trim().toLowerCase();
+  if (email.length > 320 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    throw problem.validation("That is not an email address.", { field: "email" });
+  }
+  const role = input.role ?? "member";
+
+  // Whether the address already has an account. Not through RLS: users_self
+  // and users_coworkers hide everyone outside the caller's workspaces, which
+  // is exactly the case an invitation is for.
+  const invitee = await withService((db) =>
+    // Tenant predicate: a lookup by the invited address only, returning an id.
+    db.maybe<{ id: string }>("select id from app.users where email = $1 and deleted_at is null", [email]),
+  );
+
+  const outcome = await withUser(principal.userId, async (db) => {
+    const ws = await db.one<{ name: string; seat_limit: number; used: number; inviter: string }>(
+      `select w.name, w.seat_limit, ${seatsUsedSql("w.id")} as used,
+              (select display_name from app.users where id = $2) as inviter
+         from app.workspaces w where w.id = $1`,
+      [principal.workspaceId, principal.userId],
+    );
+
+    const existing = await db.maybe<{
+      id: string;
+      accepted_at: string | null;
+      revoked_at: string | null;
+      live: boolean;
+    }>(
+      `select id, accepted_at, revoked_at,
+              (revoked_at is null and (accepted_at is not null
+                 or invited_at > now() - interval '${INVITE_TTL_DAYS} days')) as live
+         from app.memberships
+        where workspace_id = $1
+          and (($2::char(26) is not null and user_id = $2)
+               or (user_id is null and invited_email = $3 and accepted_at is null and revoked_at is null))
+        order by revoked_at nulls first limit 1`,
+      [principal.workspaceId, invitee?.id ?? null, email],
+    );
+    if (existing?.accepted_at && !existing.revoked_at) {
+      throw problem.conflict("That person is already a member of this workspace.", { code: "already_member" });
+    }
+
+    // FR-TEA-008: one seat per member and per open invitation. Refreshing an
+    // invitation that still holds its seat needs no new one.
+    if (!existing?.live && ws.used >= ws.seat_limit) {
+      throw problem.conflict(`This workspace has ${ws.seat_limit} seats and all are in use.`, {
+        seats_used: ws.used,
+        seat_limit: ws.seat_limit,
+        code: "seat_limit_reached",
+      });
+    }
+
+    const row = existing
+      ? await db.one<{ id: string }>(
+          `update app.memberships
+              set role = $2, invited_by = $3, invited_email = $4, invited_at = now(),
+                  revoked_at = null, accepted_at = null
+            where id = $1
+            returning id`,
+          [existing.id, role, principal.userId, email],
+        )
+      : await db.one<{ id: string }>(
+          `insert into app.memberships (workspace_id, user_id, role, invited_by, invited_email, invited_at)
+           values ($1, $2, $3, $4, $5, now())
+           returning id`,
+          [principal.workspaceId, invitee?.id ?? null, role, principal.userId, email],
+        );
+    return { membershipId: row.id, workspaceName: ws.name, inviter: ws.inviter };
+  });
+
+  // An invitee who already has an account hears about it in the app as well
+  // as by email, and accepts from the dashboard.
+  if (invitee) {
+    await notify(invitee.id, {
+      kind: "shared",
+      title: "workspace.invited",
+      body: outcome.workspaceName,
+      workspaceId: principal.workspaceId,
+    });
+  }
+  await enqueueNow(QUEUES.deliverEmail, {
+    kind: "workspace_invite",
+    membership_id: outcome.membershipId,
+    workspace_id: principal.workspaceId,
+    workspace_name: outcome.workspaceName,
+    inviter_name: outcome.inviter,
+    email,
+    // A re-invite is a new email, not a duplicate of the last job.
+    sent_at: new Date().toISOString(),
+  });
+  await audit({
+    actorUserId: principal.userId,
+    workspaceId: principal.workspaceId,
+    action: "member.invited",
+    targetType: "membership",
+    targetId: outcome.membershipId,
+    metadata: { email, role, has_account: !!invitee },
+  });
+  return { membership_id: outcome.membershipId, email, role, status: "pending", has_account: !!invitee };
+}
+
 export const POST_invite = route(
   async ({ principal, request }) => {
     requireAdmin(principal);
     const body = await readJson(request);
-    const email = field.string(body, "email", { max: 320 }).trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      throw problem.validation("That is not an email address.", { field: "email" });
-    }
-    const role = field.enum(body, "role", ["admin", "member", "viewer"] as const, "member");
-
-    // Whether the address already has an account. Not through RLS: users_self
-    // and users_coworkers hide everyone outside the caller's workspaces, which
-    // is exactly the case an invitation is for.
-    const invitee = await withService((db) =>
-      // Tenant predicate: a lookup by the invited address only, returning an id.
-      db.maybe<{ id: string }>("select id from app.users where email = $1 and deleted_at is null", [email]),
-    );
-
-    const outcome = await withUser(principal.userId, async (db) => {
-      const ws = await db.one<{ name: string; seat_limit: number; used: number; inviter: string }>(
-        `select w.name, w.seat_limit, ${seatsUsedSql("w.id")} as used,
-                (select display_name from app.users where id = $2) as inviter
-           from app.workspaces w where w.id = $1`,
-        [principal.workspaceId, principal.userId],
-      );
-
-      const existing = await db.maybe<{
-        id: string;
-        accepted_at: string | null;
-        revoked_at: string | null;
-        live: boolean;
-      }>(
-        `select id, accepted_at, revoked_at,
-                (revoked_at is null and (accepted_at is not null
-                   or invited_at > now() - interval '${INVITE_TTL_DAYS} days')) as live
-           from app.memberships
-          where workspace_id = $1
-            and (($2::char(26) is not null and user_id = $2)
-                 or (user_id is null and invited_email = $3 and accepted_at is null and revoked_at is null))
-          order by revoked_at nulls first limit 1`,
-        [principal.workspaceId, invitee?.id ?? null, email],
-      );
-      if (existing?.accepted_at && !existing.revoked_at) {
-        throw problem.conflict("That person is already a member of this workspace.", { code: "already_member" });
-      }
-
-      // FR-TEA-008: one seat per member and per open invitation. Refreshing an
-      // invitation that still holds its seat needs no new one.
-      if (!existing?.live && ws.used >= ws.seat_limit) {
-        throw problem.conflict(`This workspace has ${ws.seat_limit} seats and all are in use.`, {
-          seats_used: ws.used,
-          seat_limit: ws.seat_limit,
-          code: "seat_limit_reached",
-        });
-      }
-
-      const row = existing
-        ? await db.one<{ id: string }>(
-            `update app.memberships
-                set role = $2, invited_by = $3, invited_email = $4, invited_at = now(),
-                    revoked_at = null, accepted_at = null
-              where id = $1
-              returning id`,
-            [existing.id, role, principal.userId, email],
-          )
-        : await db.one<{ id: string }>(
-            `insert into app.memberships (workspace_id, user_id, role, invited_by, invited_email, invited_at)
-             values ($1, $2, $3, $4, $5, now())
-             returning id`,
-            [principal.workspaceId, invitee?.id ?? null, role, principal.userId, email],
-          );
-      return { membershipId: row.id, workspaceName: ws.name, inviter: ws.inviter };
+    return inviteWorkspaceMember(principal, {
+      email: field.string(body, "email", { max: 320 }),
+      role: field.enum(body, "role", ["admin", "member", "viewer"] as const, "member"),
     });
-
-    // An invitee who already has an account hears about it in the app as well
-    // as by email, and accepts from the dashboard.
-    if (invitee) {
-      await notify(invitee.id, {
-        kind: "shared",
-        title: "workspace.invited",
-        body: outcome.workspaceName,
-        workspaceId: principal.workspaceId,
-      });
-    }
-    await enqueueNow(QUEUES.deliverEmail, {
-      kind: "workspace_invite",
-      membership_id: outcome.membershipId,
-      workspace_id: principal.workspaceId,
-      workspace_name: outcome.workspaceName,
-      inviter_name: outcome.inviter,
-      email,
-      // A re-invite is a new email, not a duplicate of the last job.
-      sent_at: new Date().toISOString(),
-    });
-    await audit({
-      actorUserId: principal.userId,
-      workspaceId: principal.workspaceId,
-      action: "member.invited",
-      targetType: "membership",
-      targetId: outcome.membershipId,
-      metadata: { email, role, has_account: !!invitee },
-    });
-    return { membership_id: outcome.membershipId, email, role, status: "pending", has_account: !!invitee };
   },
   { status: 201, idempotent: true },
 );

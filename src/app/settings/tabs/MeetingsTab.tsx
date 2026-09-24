@@ -30,7 +30,8 @@ interface MePreferences {
 export function MeetingsTab() {
   const t = useT();
   const { meetingSettings, patchMeetingSettings, integrations } = useStore();
-  const anyPlatform = integrations.google_calendar.connected || integrations.zoom.connected;
+  const anyPlatform =
+    integrations.google_calendar.connected || integrations.microsoft.connected || integrations.zoom.connected;
 
   // FR-CAP-042: announce_on_join (C9) and whether this deployment can post one.
   const [announce, setAnnounce] = useState<boolean | null>(null);

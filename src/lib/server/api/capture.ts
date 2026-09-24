@@ -11,7 +11,7 @@ import { cancelSession, CANCELLABLE, estimateSeconds, readOwnedSession, type Ses
 import { BUCKETS, objectKey, signUpload } from "../storage";
 import { asr, AsrError } from "../adapters/asr";
 import { bot } from "../adapters/bot";
-import { capabilities } from "../env";
+import { capabilities, env } from "../env";
 import { normaliseForStorage } from "../hebrew";
 import { detectPlatform as platformOf, parseMeetingUrl } from "../meetingLinks";
 import { RECORDING_CONSENT_VERSION } from "../../recording-consent";
@@ -102,6 +102,9 @@ export const POST_dispatch = route(
       );
     }
     if (!capabilities().bots) throw problem.notConfigured("Meeting bots");
+    if (!env.useStubProviders && env.botProvider === "browser" && parsed.target.platform !== "meet") {
+      throw problem.validation("This recorder currently supports Google Meet only.", { field: "join_url", code: "platform_unsupported" });
+    }
     await requireVerifiedEmail(principal);
 
     const title = field.optionalString(body, "title", { max: 300 }) ?? "";

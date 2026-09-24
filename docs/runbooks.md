@@ -90,7 +90,8 @@ New MeetStream bots use `automatic_leave.everyone_left_timeout=60`, the
 The optional `BOT_EMPTY_LEAVE_SECONDS` overrides this (clamped to 60-1800 seconds).
 This applies after another participant has joined and then the bot is left alone;
 it does not shorten the ten-minute wait for the first participant, or the separate
-`BOT_IDLE_LEAVE_SECONDS` silence timeout (five minutes by default).
+`MEETSTREAM_VOICE_INACTIVITY_SECONDS` silence timeout (30 minutes by default).
+Keep the latter conservative: provider voice detection can miss an active call.
 
 MeetStream leaves and stops recording itself. Its stopped/processing status is
 picked up by the callback worker or the capture scan. Wiss waits for the audio
@@ -167,26 +168,36 @@ production. Screenshots are written under `.data/meeting-detail-ui/`.
 ## Bot live transcript missing
 
 Migration `0049_live_transcripts.sql` is required before deploying the live feed.
-New English bots use `deepgram_streaming` (Nova-2, sentence mode) by default.
-`MEETSTREAM_LIVE_TRANSCRIPTION=false` disables it. Dispatch also requires a
-public HTTPS `APP_URL` and `MEETSTREAM_CALLBACK_SECRET`; no separate streaming
-credential is sent in this payload. The selected provider must also be available
-and configured on the MeetStream account. Hebrew remains on post-call transcription
-because the documented Nova-2 streaming path does not support it. See
-[MeetStream streaming](https://docs.meetstream.ai/guides/transcription-recordings/providers/deepgram-streaming)
-and [Deepgram languages](https://developers.deepgram.com/docs/models-languages-overview).
+New English and Hebrew bots use `deepgram_streaming` (Nova-3, sentence mode) by
+default. `MEETSTREAM_LIVE_TRANSCRIPTION=false` disables it, and
+`MEETSTREAM_LIVE_LANGUAGES` can narrow the enabled languages. Dispatch requires
+a public HTTPS `APP_URL` and `MEETSTREAM_CALLBACK_SECRET`; no provider credential
+is sent in this payload. The streaming provider must be enabled on the MeetStream
+account. See [MeetStream live transcription](https://docs.meetstream.ai/guides/transcription-recordings/live-transcription)
+and [Deepgram's Hebrew Nova-3 announcement](https://developers.deepgram.com/changelog/2026/2/3).
+
+When native streaming is unavailable, deploy the recorder service's signed PCM
+bridge and set `MEETSTREAM_AUDIO_BRIDGE_URL` plus the same 32+ character
+`MEETSTREAM_AUDIO_BRIDGE_SECRET` in the app and worker. Set `WISS_APP_URL` and
+the secret in the recorder service. The bridge keeps MeetStream's post-call
+transcript enabled, batches eight seconds of speaker-tagged audio, and sends it
+to `/api/v1/webhooks/meetstream/audio`; Wiss transcribes it with
+`ASR_STREAM_PROVIDER`. See `services/meeting-recorder/README.md`.
 
 1. Redeploy both app and worker, then create a new bot. Running bots keep their
    original provider configuration. Inspect the bot detail's `RequestPayload`
    for `recording_config.transcript.provider.deepgram_streaming` and
-   `live_transcription_required.webhook_url`. Treat the full callback URL as a
-   secret; do not paste its query token into logs or tickets.
+   `live_transcription_required.webhook_url`, or for
+   `live_audio_required.websocket_url` when using the bridge. Treat the full
+   URLs as secrets; do not paste their query tokens into logs or tickets.
 2. Check `app.sessions.live_transcript_enabled` for that bot's session. The
    transcript callback is `/api/v1/webhooks/meetstream/transcript`, with a
    session-bound HMAC token distinct from the lifecycle callback token. The
    callback additionally checks the stored bot id and active session state.
    Missing/bad tokens return 401; malformed payloads return 400, oversized
    payloads 413, and database failures 503 (`live transcript storage failed`).
+   The audio callback performs the same session and bot checks before spending
+   an ASR request and retries transient ASR failures from the bridge.
 3. Only committed phrases are stored in `app.live_transcript_segments`.
    Interim words are acknowledged without storage. Check segment counts and
    timestamps, not transcript text. MeetStream's webhook delivery is
@@ -483,6 +494,22 @@ credential endpoints. Every response carries `RateLimit-Limit/-Remaining/
 the limiter falls back to per-instance memory and logs
 `shared rate limiter unavailable`. `RATE_LIMIT_SCALE` multiplies every limit —
 for a load test, never as an incident response.
+
+## Native Google Meet browser recorder
+
+The optional `BOT_PROVIDER=browser` uses `services/meeting-recorder` on a Linux
+Docker host to capture the guest bot's actual Chromium window and system audio.
+See [deployment and acceptance checklist](../services/meeting-recorder/README.md).
+Configure `BROWSER_RECORDER_API_URL` (HTTPS origin) and
+`BROWSER_RECORDER_API_KEY` on both the app and worker only after real-meeting
+validation. Existing MeetStream handles keep their original provider.
+
+This initial recorder is Google Meet only, one active meeting per instance,
+and post-call transcription only. Local raw media expires after 72 hours;
+monitor ingest before that deadline. Its local copy is separate from Wiss's
+storage retention/purge, and must be included in privacy deletion operations.
+Restore `BOT_PROVIDER=meetstream` to roll back new dispatches without interrupting
+already-running browser recordings.
 
 ## Housekeeping
 

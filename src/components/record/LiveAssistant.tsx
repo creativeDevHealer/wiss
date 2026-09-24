@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Close, Expand, Shield, Sparkles } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { BrandMark, brand } from "@/lib/brand";
 import { formatClock } from "@/lib/format";
 import { useT, type Translator } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
@@ -412,15 +413,19 @@ export function LiveAssistant({
       {/* Small window, so the header carries the name, whether the stream is
           live, and the three things you can do to the panel — nothing else. */}
       <header className="flex items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
-        <span
-          aria-hidden
-          className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--tint-brand)] text-[var(--accent-brand)]"
-        >
-          <Sparkles size={14} />
-        </span>
+        {floating ? (
+          <BrandMark size={28} />
+        ) : (
+          <span
+            aria-hidden
+            className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--tint-brand)] text-[var(--accent-brand)]"
+          >
+            <Sparkles size={14} />
+          </span>
+        )}
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[0.8125rem] font-bold leading-4 text-[var(--ink)]">
-            {t("cap.common.assistantTitle")}
+            {floating ? brand.name : t("cap.common.assistantTitle")}
           </h2>
           {connectionLabel ? (
             <p role="status" className="mt-0.5 flex items-center gap-1 text-[0.6875rem] leading-4 text-[var(--muted)]">
@@ -434,6 +439,11 @@ export function LiveAssistant({
             </p>
           ) : null}
         </div>
+        {floating && showTranscript ? (
+          <span className="hidden shrink-0 rounded-full border border-[var(--line)] bg-[var(--sunken)] px-2 py-0.5 text-[0.625rem] font-bold text-[var(--ink-2)] sm:inline">
+            {t("cap.common.liveTranscript")}
+          </span>
+        ) : null}
         {active ? (
           <button
             type="button"

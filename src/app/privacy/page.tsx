@@ -7,7 +7,7 @@ import { brand } from "@/lib/brand";
 import { getT } from "@/lib/i18n/server";
 import type { TKey } from "@/lib/i18n/translate";
 import { storageInventory, subprocessors } from "@/lib/legal";
-import { env } from "@/lib/server/env";
+import { capabilities, env } from "@/lib/server/env";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getT();
@@ -46,6 +46,7 @@ type SectionKey = (typeof SECTIONS)[number]["key"];
  */
 export default async function PrivacyPage() {
   const { t, locale } = await getT();
+  const caps = capabilities();
   const heading = (key: SectionKey) => t(`plat.privacy.toc.${key}` as const);
   const r = (key: TKey, vars?: Record<string, ReactNode>) => richText(locale, key, vars);
   const toc = SECTIONS.map((s) => ({ id: s.id, label: heading(s.key) }));
@@ -62,6 +63,7 @@ export default async function PrivacyPage() {
       asrFallbackProvider: env.asrFallbackProvider,
       llmProvider: env.llmProvider,
       whatsappProvider: env.whatsappProvider,
+      microsoftConfigured: caps.microsoft,
     },
     locale,
   );

@@ -43,7 +43,7 @@ test("dispatch sends Token authentication, bot image, language and session-bound
     assert.equal(body.video_required, false);
     assert.equal(body.deduplication_key, "wiss:session-one");
     assert.deepEqual(body.recording_config, { transcript: { provider: { meetstream: { language: "he", translate: false } } } });
-    assert.deepEqual(body.automatic_leave, { waiting_room_timeout: 600, no_one_joined_timeout: 600, everyone_left_timeout: 60, voice_inactivity_timeout: 300 });
+    assert.deepEqual(body.automatic_leave, { waiting_room_timeout: 600, no_one_joined_timeout: 600, everyone_left_timeout: 60, voice_inactivity_timeout: 1800 });
     const callback = new URL(String(body.callback_url));
     assert.equal(callback.origin, "https://wiss.example.com");
     assert.equal(callback.searchParams.get("session_id"), INPUT.sessionId);
@@ -132,7 +132,7 @@ test("video authorization failures and expired download links are not hidden by 
   });
 });
 
-test("English bots enable sentence streaming with a purpose-bound webhook token", async () => {
+test("bots enable Nova-3 sentence streaming with a purpose-bound webhook token", async () => {
   await withFetch([CREATED], async (mock) => {
     const result = await bot().dispatch({ ...INPUT, language: "en" });
     assert.equal(result.liveTranscriptEnabled, true);
@@ -144,7 +144,8 @@ test("English bots enable sentence streaming with a purpose-bound webhook token"
     assert.equal(callback.searchParams.get("token"), meetstreamLiveToken("test-callback-secret", INPUT.sessionId));
     assert.notEqual(callback.searchParams.get("token"), hmacHex("test-callback-secret", INPUT.sessionId));
     assert.deepEqual(body.recording_config, { transcript: { provider: { deepgram_streaming: {
-      transcription_mode: "sentence", model: "nova-2", language: "en", punctuate: true, smart_format: true,
+      transcription_mode: "sentence", model: "nova-3", language: "en", punctuate: true, smart_format: true,
+      endpointing: 300, vad_events: true, utterance_end_ms: 1000, encoding: "linear16", channels: 1,
     } } } });
   });
 });
@@ -241,20 +242,20 @@ test("ambiguous live dispatch outcomes never trigger a post-call fallback", asyn
   }
 });
 
-test("Hebrew bots retain post-call transcription instead of selecting an unsupported streaming language", async () => {
+test("languages outside the configured live set retain post-call transcription", async () => {
   await withFetch([CREATED], async (mock) => {
     assert.equal((await bot().dispatch(INPUT)).liveTranscriptEnabled, undefined);
     assert.equal(jsonBody(mock.calls[0]).live_transcription_required, undefined);
   });
 });
 
-test("empty meetings leave after one minute without shortening silence or pre-meeting waits", async () => {
+test("empty meetings leave after one minute without shortening the conservative silence or pre-meeting waits", async () => {
   for (const language of ["en", "he"]) {
     await withFetch([CREATED], async (mock) => {
       await bot().dispatch({ ...INPUT, language });
       assert.deepEqual(jsonBody(mock.calls[0]).automatic_leave, {
         waiting_room_timeout: 600, no_one_joined_timeout: 600,
-        everyone_left_timeout: 60, voice_inactivity_timeout: 300,
+        everyone_left_timeout: 60, voice_inactivity_timeout: 1800,
       });
     });
   }

@@ -1,0 +1,11 @@
+**
+!services/
+!services/meeting-recorder/
+!services/meeting-recorder/*.mjs
+!services/meeting-recorder/tests/
+!services/meeting-recorder/tests/*.mjs
+!services/meeting-recorder/package*.json
+!services/meeting-recorder/entrypoint.sh
+!public/
+!public/brand/
+!public/brand/wiss-meeting-cover-video.png

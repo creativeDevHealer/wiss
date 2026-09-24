@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withUser, withService, withServiceTx, type Db } from "../db";
 import { route, publicRoute, readJson, field, clientIp } from "../http";
@@ -74,12 +75,23 @@ function provider(kind: Kind): Provider {
         // meetings. No recordings, transcripts, chat or other users.
         scopes: ["meeting:read", "user:read"],
       };
+    case "microsoft":
+      return {
+        authorizeUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        tokenUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        clientId: env.microsoftClientId,
+        clientSecret: env.microsoftClientSecret,
+        redirectUri: env.microsoftRedirectUri,
+        // Delegated, read-only access. offline_access keeps background calendar
+        // sync alive without broad application permissions or admin consent.
+        scopes: ["offline_access", "User.Read", "Calendars.Read"],
+      };
     default:
       throw problem.validation(`${kind} does not use OAuth.`);
   }
 }
 
-const OAUTH_KINDS: Kind[] = ["google_calendar", "zoom"];
+const OAUTH_KINDS: Kind[] = ["google_calendar", "zoom", "microsoft"];
 const PROVIDER_LABEL: Record<Kind, string> = {
   google_calendar: "Google Calendar",
   zoom: "Zoom",
@@ -120,7 +132,12 @@ export const GET_list = route(async ({ principal }) =>
     return {
       data: rows.rows,
       available: OAUTH_KINDS,
-      configured: { google_calendar: caps.googleCalendar, zoom: caps.zoom, whatsapp: caps.whatsapp },
+      configured: {
+        google_calendar: caps.googleCalendar,
+        zoom: caps.zoom,
+        microsoft: caps.microsoft,
+        whatsapp: caps.whatsapp,
+      },
     };
   }),
 );
@@ -146,13 +163,14 @@ export const POST_connect = route(async ({ principal, params, url, request }) =>
     "/settings?tab=integrations";
 
   const { token: state } = newToken();
+  const codeVerifier = kind === "microsoft" ? newToken().token : null;
   await withService((db) =>
     // Service pool: oauth_states is revoked from the API role so a compromised
     // request path cannot enumerate in-flight authorisations. §5.3
     db.query(
-      `insert into app.oauth_states (state, user_id, workspace_id, kind, redirect_to, expires_at)
-       values ($1,$2,$3,$4,$5, now() + interval '10 minutes')`,
-      [state, principal.userId, principal.workspaceId, kind, next],
+      `insert into app.oauth_states (state, user_id, workspace_id, kind, redirect_to, code_verifier, expires_at)
+       values ($1,$2,$3,$4,$5,$6, now() + interval '10 minutes')`,
+      [state, principal.userId, principal.workspaceId, kind, next, codeVerifier],
     ),
   );
 
@@ -168,6 +186,15 @@ export const POST_connect = route(async ({ principal, params, url, request }) =>
     // that stops working in an hour.
     authorize.searchParams.set("access_type", "offline");
     authorize.searchParams.set("prompt", "consent");
+  } else if (kind === "microsoft") {
+    authorize.searchParams.set("scope", config.scopes.join(" "));
+    authorize.searchParams.set("prompt", "select_account");
+    authorize.searchParams.set("response_mode", "query");
+    authorize.searchParams.set(
+      "code_challenge",
+      createHash("sha256").update(codeVerifier!).digest("base64url"),
+    );
+    authorize.searchParams.set("code_challenge_method", "S256");
   }
   return { authorize_url: authorize.toString(), state };
 });
@@ -210,10 +237,10 @@ export const GET_callback = publicRoute(async ({ params, url, principal }) => {
 
   // Service pool: the one-time OAuth state authorises; it is then bound to the caller's account below.
   const pending = await withService((db) =>
-    db.maybe<{ user_id: string; workspace_id: string; kind: Kind; redirect_to: string }>(
+    db.maybe<{ user_id: string; workspace_id: string; kind: Kind; redirect_to: string; code_verifier: string | null }>(
       `delete from app.oauth_states
         where state = $1 and kind = $2 and expires_at > now()
-        returning user_id, workspace_id, kind, redirect_to`,
+        returning user_id, workspace_id, kind, redirect_to, code_verifier`,
       [state, kind],
     ),
   );
@@ -229,13 +256,18 @@ export const GET_callback = publicRoute(async ({ params, url, principal }) => {
     return NextResponse.redirect(redirectTarget(pending.redirect_to, { error: "account_mismatch", kind }));
   }
 
-  const tokens = await exchange(kind, code);
+  const tokens = await exchange(kind, code, pending.code_verifier);
   // Zoom's deauthorization webhook names the account by Zoom user id, so the
   // connection keeps it — without it, removal from Zoom's side has no row to
   // find (FR-INT-013).
   const zoomAccount = kind === "zoom" ? await fetchZoomAccount(tokens.access_token) : null;
+  const microsoftAccount = kind === "microsoft" ? await fetchMicrosoftProfile(tokens.access_token) : null;
   const account =
-    kind === "google_calendar" ? (await fetchGoogleProfile(tokens.access_token)).email : (zoomAccount?.email ?? "zoom");
+    kind === "google_calendar"
+      ? (await fetchGoogleProfile(tokens.access_token)).email
+      : kind === "microsoft"
+        ? (microsoftAccount?.email ?? "Microsoft")
+        : (zoomAccount?.email ?? "zoom");
 
   // Tenant predicate: user and workspace from the consumed state, which matches the caller.
   await withServiceTx(async (db) => {
@@ -267,7 +299,7 @@ export const GET_callback = publicRoute(async ({ params, url, principal }) => {
         encryptSecret(tokens.access_token),
         encryptSecret(tokens.refresh_token ?? null),
         tokens.expires_in ?? 3600,
-        zoomAccount?.id ?? null,
+        zoomAccount?.id ?? microsoftAccount?.id ?? null,
       ],
     );
   });
@@ -329,7 +361,7 @@ export async function revokeUpstream(
 
 /** DELETE /integrations/:kind — revokes upstream, then purges synced data. */
 export const DELETE_disconnect = route(async ({ principal, params }) => {
-  const kind = field.enum({ kind: params.kind }, "kind", ["google_calendar", "zoom", "whatsapp"] as const);
+  const kind = field.enum({ kind: params.kind }, "kind", ["google_calendar", "zoom", "microsoft", "whatsapp"] as const);
 
   // Tenant predicate: the caller's own user id and the integration kind.
   const row = await withService((db) =>
@@ -341,7 +373,7 @@ export const DELETE_disconnect = route(async ({ principal, params }) => {
   if (!row) throw problem.notFound("integration");
 
   let revocation: "not_applicable" | "revoked" | "pending" = "not_applicable";
-  if (kind !== "whatsapp") {
+  if (kind !== "whatsapp" && kind !== "microsoft") {
     const refresh = decryptSecret(row.refresh_token_enc);
     const access = decryptSecret(row.access_token_enc);
     // Google: the refresh token revokes the whole grant. Zoom revokes by access token.
@@ -925,7 +957,7 @@ export const POST_calendarSession = route(
  * POST /calendar/sync — "sync now" for the caller's own connected calendars.
  *
  * Enqueues the ordinary maintenance.calendar_sync job (workers/calendar.ts),
- * one per connected Google Calendar or Zoom, scoped to the caller. The key is
+ * one per connected Google Calendar, Microsoft calendar or Zoom, scoped to the caller. The key is
  * fixed per user and calendar, and a job leaves the queue only once it has run,
  * so pressing again while one is waiting adds nothing. `requested_at` is the
  * server's clock: the rail waits for last_sync_at (GET /integrations) to pass it.
@@ -933,9 +965,9 @@ export const POST_calendarSession = route(
 export const POST_calendarSync = route(
   async ({ principal }) => {
     const rows = await withUser(principal.userId, (db) =>
-      db.query<{ kind: "google_calendar" | "zoom" }>(
+      db.query<{ kind: "google_calendar" | "zoom" | "microsoft" }>(
         `select kind::text as kind from app.integrations
-          where user_id = $1 and status = 'active' and kind in ('google_calendar','zoom')`,
+          where user_id = $1 and status = 'active' and kind in ('google_calendar','zoom','microsoft')`,
         [principal.userId],
       ),
     );
@@ -965,7 +997,7 @@ interface TokenResponse {
   expires_in?: number;
 }
 
-async function exchange(kind: Kind, code: string): Promise<TokenResponse> {
+async function exchange(kind: Kind, code: string, codeVerifier: string | null): Promise<TokenResponse> {
   const config = provider(kind);
   const res = await fetch(config.tokenUrl, {
     method: "POST",
@@ -977,7 +1009,10 @@ async function exchange(kind: Kind, code: string): Promise<TokenResponse> {
       grant_type: "authorization_code",
       code,
       redirect_uri: config.redirectUri!,
-      ...(kind === "google_calendar" ? { client_id: config.clientId!, client_secret: config.clientSecret! } : {}),
+      ...(kind === "google_calendar" || kind === "microsoft"
+        ? { client_id: config.clientId!, client_secret: config.clientSecret! }
+        : {}),
+      ...(kind === "microsoft" ? { scope: config.scopes.join(" "), code_verifier: codeVerifier ?? "" } : {}),
     }),
     signal: AbortSignal.timeout(20_000),
   });
@@ -1069,7 +1104,10 @@ export async function getAccessToken(
         body: new URLSearchParams({
           grant_type: "refresh_token",
           refresh_token: refresh,
-          ...(row.kind === "google_calendar" ? { client_id: config.clientId!, client_secret: config.clientSecret! } : {}),
+          ...(row.kind === "google_calendar" || row.kind === "microsoft"
+            ? { client_id: config.clientId!, client_secret: config.clientSecret! }
+            : {}),
+          ...(row.kind === "microsoft" ? { scope: config.scopes.join(" ") } : {}),
         }),
         signal: AbortSignal.timeout(20_000),
       });
@@ -1153,4 +1191,15 @@ async function fetchZoomAccount(token: string): Promise<{ email: string; id: str
   if (!res.ok) return { email: "zoom", id: null };
   const json = (await res.json()) as { email?: string; id?: string };
   return { email: json.email ?? "zoom", id: json.id ?? null };
+}
+
+/** The Microsoft account shown in settings and retained for audit context. */
+async function fetchMicrosoftProfile(token: string): Promise<{ email: string; id: string | null }> {
+  const res = await fetch("https://graph.microsoft.com/v1.0/me?$select=id,mail,userPrincipalName", {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) return { email: "Microsoft", id: null };
+  const json = (await res.json()) as { id?: string; mail?: string; userPrincipalName?: string };
+  return { email: json.mail ?? json.userPrincipalName ?? "Microsoft", id: json.id ?? null };
 }

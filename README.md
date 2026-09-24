@@ -222,16 +222,17 @@ Google account. Guest joining remains enabled. See
 [MeetStream's Google Meet guide](https://docs.meetstream.ai/guides/platforms/google-meet).
 An HD source image does not guarantee an HD camera stream: sender encoding,
 network adaptation and the viewer's receive-resolution setting still apply.
-The bots use audio-only recording. English meetings enable MeetStream's
-Deepgram Nova-2 streaming when `MEETSTREAM_LIVE_TRANSCRIPTION=true` (default),
-`APP_URL` is public HTTPS and `MEETSTREAM_CALLBACK_SECRET` is configured.
+Bots request video only for plans with the `video` entitlement; other plans
+remain audio-only. English and Hebrew meetings enable MeetStream's Deepgram
+Nova-3 streaming when `MEETSTREAM_LIVE_TRANSCRIPTION=true` (default), `APP_URL`
+is public HTTPS and `MEETSTREAM_CALLBACK_SECRET` is configured.
 Apply migration `0049_live_transcripts.sql` before deploying this path.
 Committed phrases are stored behind owner-only RLS and polled every three
-seconds by the live assistant, including its compact window. Hebrew retains
-MeetStream post-call transcription: the documented streaming model does not
-support Hebrew. Browser live transcription is unchanged. See
-[MeetStream streaming](https://docs.meetstream.ai/guides/transcription-recordings/providers/deepgram-streaming)
-and [Deepgram languages](https://developers.deepgram.com/docs/models-languages-overview).
+seconds by the live assistant, including its compact window. If the account's
+native streaming provider is unavailable, the optional signed PCM bridge in
+`services/meeting-recorder` feeds `ASR_STREAM_PROVIDER` while preserving
+post-call transcription. Browser live transcription is unchanged. See
+[MeetStream live transcription](https://docs.meetstream.ai/guides/transcription-recordings/live-transcription).
 Streaming bots do not emit `bot.done`; the adapter checks audio readiness after
 they stop, and Wiss still produces its final transcript from the full recording.
 MeetStream enforces silence timeouts, while Wiss
@@ -381,7 +382,7 @@ Code paths exist for all of these; set them and the capability turns on
 | Email | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` + SPF/DKIM/DMARC on the sending domain |
 | WhatsApp | Meta `WHATSAPP_PHONE_ID`/`WHATSAPP_TOKEN`/`WHATSAPP_APP_SECRET` + approved template (`WHATSAPP_TEMPLATE_SUMMARY`), or Twilio + `TWILIO_CONTENT_SID_SUMMARY` |
 | Payments and invoices | `STRIPE_*`, Stripe price ids on `app.plans`, `VAT_RATE_PERCENT`, `INVOICE_SUPPLIER_*` |
-| Calendar / Zoom | `GOOGLE_CLIENT_*`, `ZOOM_CLIENT_*`, `ZOOM_WEBHOOK_SECRET_TOKEN` |
+| Calendar / Zoom / Teams | `GOOGLE_CLIENT_*`, `MICROSOFT_CLIENT_*`, `ZOOM_CLIENT_*`, `ZOOM_WEBHOOK_SECRET_TOKEN` |
 | Encryption keys | `KMS_PROVIDER`, `KMS_MASTER_KEYS`, `KMS_ACTIVE_KEY_ID` (legacy `KMS_KEY_ID` still decrypts) |
 | Observability | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`; alert rules in `ops/alerts.yml` |
 | Legal pages | `LEGAL_ENTITY_*`, `PRIVACY_CONTACT_EMAIL`, `ACCESSIBILITY_COORDINATOR_*`, `HOSTING_PROVIDER`/`HOSTING_REGION`, `SUBPROCESSOR_REGIONS` |
@@ -425,8 +426,9 @@ The repository is ready for Vercel with the project's **Root Directory set to
   `HOSTING_PROVIDER=Vercel`, `HOSTING_REGION=iad1 (Washington, D.C.)`.
 - **Callbacks to register** with the new address: Supabase → Authentication →
   URL Configuration (`https://<app>/**`); Google and Zoom OAuth redirect URIs
-  (`/api/v1/oauth/google_calendar/callback`, `/api/v1/oauth/zoom/callback`, and
-  the matching `GOOGLE_REDIRECT_URI` / `ZOOM_REDIRECT_URI`); MeetStream callbacks
+  (`/api/v1/oauth/google_calendar/callback`, `/api/v1/oauth/zoom/callback`), the
+  Microsoft Entra Web redirect URI (`/api/v1/oauth/microsoft/callback`), and the
+  matching `GOOGLE_REDIRECT_URI`, `MICROSOFT_REDIRECT_URI`, and `ZOOM_REDIRECT_URI`; MeetStream callbacks
   (`/api/v1/webhooks/bots`, configured per dispatch), Stripe (`/api/v1/webhooks/psp`),
   Resend (`/api/v1/webhooks/email`), Zoom (`/api/v1/webhooks/zoom`) and
   WhatsApp (`/api/v1/webhooks/whatsapp`).

@@ -14,26 +14,36 @@ export interface StoredLiveSegment {
 }
 
 export async function storeLivePhrase(db: Db, sessionId: string, phrase: MeetstreamLivePhrase): Promise<boolean> {
+  return (await storeLivePhrases(db, sessionId, [phrase])) === 1;
+}
+
+export async function storeLivePhrases(db: Db, sessionId: string, phrases: MeetstreamLivePhrase[]): Promise<number> {
+  if (!phrases.length) return 0;
   const session = await db.maybe<SessionRow>(
     "select * from app.sessions where id = $1 and deleted_at is null for share", [sessionId],
   );
   const handle = session?.external_bot_id ? decodeBotId(session.external_bot_id) : null;
   if (!session || !session.live_transcript_enabled || handle?.provider !== "meetstream" ||
-      handle.meetingId !== phrase.botId || !["joining", "waiting_room", "capturing"].includes(session.status)) return false;
+      phrases.some(phrase => handle.meetingId !== phrase.botId) ||
+      !["joining", "waiting_room", "capturing"].includes(session.status)) return 0;
   const origin = new Date(session.started_at ?? session.created_at).getTime();
-  const start = phrase.startMs ?? Math.max(0, (phrase.atMs ?? origin) - origin);
-  const end = phrase.endMs ?? start + 1;
-  if (start < 0 || end <= start || end > 86400000) return false;
-  await db.query(
-    `insert into app.live_transcript_segments
-       (session_id, workspace_id, bot_id, event_key, start_ms, end_ms, speaker, text)
-     values ($1,$2,$3,$4,$5,$6,$7,$8)
-     on conflict (session_id, bot_id, event_key) do update
-       set text = excluded.text, updated_at = now()
-       where live_transcript_segments.text is distinct from excluded.text`,
-    [session.id, session.workspace_id, phrase.botId, phrase.key, start, end, phrase.speaker, normaliseForStorage(phrase.text)],
-  );
-  return true;
+  let stored = 0;
+  for (const phrase of phrases) {
+    const start = phrase.startMs ?? Math.max(0, (phrase.atMs ?? origin) - origin);
+    const end = phrase.endMs ?? start + 1;
+    if (start < 0 || end <= start || end > 86400000) continue;
+    await db.query(
+      `insert into app.live_transcript_segments
+         (session_id, workspace_id, bot_id, event_key, start_ms, end_ms, speaker, text)
+       values ($1,$2,$3,$4,$5,$6,$7,$8)
+       on conflict (session_id, bot_id, event_key) do update
+         set text = excluded.text, updated_at = now()
+         where live_transcript_segments.text is distinct from excluded.text`,
+      [session.id, session.workspace_id, phrase.botId, phrase.key, start, end, phrase.speaker, normaliseForStorage(phrase.text)],
+    );
+    stored++;
+  }
+  return stored;
 }
 
 export async function readLiveSegments(db: Db, session: SessionRow, limit = 400): Promise<StoredLiveSegment[]> {

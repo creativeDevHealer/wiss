@@ -17,12 +17,31 @@ import { useLiveMeeting } from "@/lib/useLiveMeeting";
  * page and runs the one assistant while it is open; the live page holds its own
  * back until this window closes.
  */
+
+const FLOAT_SIZE = { width: 400, height: 640 };
+
 export default function FloatingAssistantPage() {
   const t = useT();
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const id = params?.id ?? "";
   const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, `/live/${id}/float`);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("window") === "1") return;
+
+    url.searchParams.set("window", "1");
+    const opened = window.open(
+      url.href,
+      `wiss-assistant-${id}`,
+      `popup,width=${FLOAT_SIZE.width},height=${FLOAT_SIZE.height},resizable=yes,scrollbars=no`,
+    );
+
+    if (opened) {
+      window.close();
+    }
+  }, [id]);
 
   useEffect(() => {
     document.title = info?.title || t("cap.common.assistantTitle");

@@ -118,7 +118,7 @@ export interface CalendarEvent {
   joinIntent: boolean;
 }
 
-export type IntegrationKind = "google_calendar" | "zoom" | "whatsapp";
+export type IntegrationKind = "google_calendar" | "zoom" | "microsoft" | "whatsapp";
 
 export interface Integration {
   kind: IntegrationKind;

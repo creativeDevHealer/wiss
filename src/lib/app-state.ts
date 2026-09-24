@@ -91,6 +91,7 @@ export const defaultState: AppState = {
   integrations: {
     google_calendar: { kind: "google_calendar", connected: false },
     zoom: { kind: "zoom", connected: false },
+    microsoft: { kind: "microsoft", connected: false },
     whatsapp: { kind: "whatsapp", connected: false },
   },
   meetingSettings: {

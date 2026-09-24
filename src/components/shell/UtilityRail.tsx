@@ -14,7 +14,7 @@ import {
   Sync,
   UserPlus,
 } from "@/components/icons";
-import { GCalMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, TeamsMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
 import { fmtEventWhen, monthName, weekdayHeaders } from "@/components/capture/intlFormat";
 import { MonthDialog } from "./MonthDialog";
 import { DayPanel, MeetingDialog, type DayEvent } from "./CalendarDayPanel";
@@ -39,7 +39,7 @@ function RailHeading({ children, action }: { children: React.ReactNode; action?:
 export function UtilityRail({
   onOpen,
 }: {
-  onOpen: (modal: "zoom" | "gcal" | "whatsapp" | "account" | "summary" | "join" | "pricing") => void;
+  onOpen: (modal: "zoom" | "gcal" | "microsoft" | "whatsapp" | "account" | "summary" | "join" | "pricing") => void;
 }) {
   const t = useT();
   const { integrations, hydrated, user } = useStore();
@@ -56,10 +56,11 @@ export function UtilityRail({
     kind: IntegrationKind;
     label: string;
     icon: React.ReactNode;
-    modal: "zoom" | "gcal" | "whatsapp";
+    modal: "zoom" | "gcal" | "microsoft" | "whatsapp";
   }[] = [
     { kind: "zoom", label: t("cap.rail.zoom"), icon: <ZoomMark size={20} />, modal: "zoom" },
     { kind: "google_calendar", label: t("cap.rail.gcal"), icon: <GCalMark size={20} />, modal: "gcal" },
+    { kind: "microsoft", label: t("cap.rail.teams"), icon: <TeamsMark size={20} />, modal: "microsoft" },
     { kind: "whatsapp", label: t("cap.rail.whatsapp"), icon: <WhatsAppMark size={20} />, modal: "whatsapp" },
   ];
 
@@ -504,7 +505,8 @@ export function MonthCalendar() {
   const dayButtons = useRef(new Map<string, HTMLButtonElement>());
   const weekdays = useMemo(() => weekdayHeaders(t.locale), [t.locale]);
   const cells = useMemo(() => monthCells(year, month), [year, month]);
-  const canSync = integrations.google_calendar.connected || integrations.zoom.connected;
+  const canSync =
+    integrations.google_calendar.connected || integrations.microsoft.connected || integrations.zoom.connected;
 
   // The month's meetings by the viewer's day. The window reaches a day past
   // each end of the month, so those days are dropped here — the grid has no

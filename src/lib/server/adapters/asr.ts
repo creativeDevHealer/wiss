@@ -998,12 +998,20 @@ function adapterFor(provider: string): AsrAdapter | null {
 }
 
 let cached: AsrAdapter | null = null;
+let liveCached: AsrAdapter | null = null;
 
 /** The primary batch recogniser (ASR_BATCH_PROVIDER). */
 export function asr(): AsrAdapter {
   if (cached) return cached;
   cached = env.useStubProviders ? stubAdapter() : (adapterFor(env.asrProvider) ?? openAiAdapter());
   return cached;
+}
+
+/** Short live meeting slices may use a lower-latency provider than batch ingest. */
+export function liveAsr(): AsrAdapter {
+  if (liveCached) return liveCached;
+  liveCached = env.useStubProviders ? stubAdapter() : (adapterFor(env.asrStreamProvider) ?? openAiAdapter());
+  return liveCached;
 }
 
 /**

@@ -5,7 +5,7 @@ import { Link2, Settings as SettingsIcon, TriangleAlert, Unplug } from "@/compon
 import { Pill } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { PillButton, SettingsCard, SettingsRow } from "@/components/settings/ui";
-import { ConnectCalendarModal, ConnectZoomModal } from "@/components/modals/connect";
+import { ConnectCalendarModal, ConnectMicrosoftModal, ConnectZoomModal } from "@/components/modals/connect";
 import { ConnectWhatsAppModal } from "@/components/modals";
 import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
@@ -25,7 +25,7 @@ import { api, useStore } from "@/lib/store";
  */
 
 interface ServerRow {
-  kind: "google_calendar" | "zoom" | "whatsapp";
+  kind: "google_calendar" | "zoom" | "microsoft" | "whatsapp";
   external_account: string | null;
   status: "active" | "expired" | "revoked" | "error";
   last_sync_at: string | null;
@@ -35,10 +35,10 @@ interface ServerRow {
 
 interface ListPayload {
   data: ServerRow[];
-  configured: { google_calendar: boolean; zoom: boolean; whatsapp: boolean };
+  configured: { google_calendar: boolean; zoom: boolean; microsoft: boolean; whatsapp: boolean };
 }
 
-type Modal = "gcal" | "zoom" | "whatsapp" | null;
+type Modal = "gcal" | "zoom" | "microsoft" | "whatsapp" | null;
 
 export function IntegrationsTab() {
   const t = useT();
@@ -87,7 +87,7 @@ export function IntegrationsTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function disconnect(kind: "google_calendar" | "zoom" | "whatsapp") {
+  async function disconnect(kind: "google_calendar" | "zoom" | "microsoft" | "whatsapp") {
     if (!window.confirm(t("cap.integrationsTab.confirmDisconnect"))) return;
     setBusy(kind);
     setBanner(null);
@@ -95,7 +95,12 @@ export function IntegrationsTab() {
       const res = await api<{ revocation?: string }>(`/integrations/${kind}`, { method: "DELETE" });
       setBanner({
         tone: "ok",
-        text: res.revocation === "pending" ? t("cap.integrationsTab.revocationPending") : t("cap.integrationsTab.revoked"),
+        text:
+          res.revocation === "pending"
+            ? t("cap.integrationsTab.revocationPending")
+            : res.revocation === "not_applicable"
+              ? t("cap.integrationsTab.disconnected")
+              : t("cap.integrationsTab.revoked"),
       });
       await Promise.all([load(), refresh()]);
     } catch {
@@ -106,12 +111,13 @@ export function IntegrationsTab() {
   }
 
   const rows: {
-    kind: "google_calendar" | "zoom" | "whatsapp";
+    kind: "google_calendar" | "zoom" | "microsoft" | "whatsapp";
     label: string;
     scopes: string;
     modal: Exclude<Modal, null>;
   }[] = [
     { kind: "google_calendar", label: t("cap.rail.gcal"), scopes: t("cap.integrationsTab.scopes.google_calendar"), modal: "gcal" },
+    { kind: "microsoft", label: t("cap.rail.teams"), scopes: t("cap.integrationsTab.scopes.microsoft"), modal: "microsoft" },
     { kind: "zoom", label: t("cap.rail.zoom"), scopes: t("cap.integrationsTab.scopes.zoom"), modal: "zoom" },
     { kind: "whatsapp", label: t("cap.rail.whatsapp"), scopes: t("cap.integrationsTab.scopes.whatsapp"), modal: "whatsapp" },
   ];
@@ -224,6 +230,7 @@ export function IntegrationsTab() {
       </SettingsCard>
 
       <ConnectCalendarModal open={modal === "gcal"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
+      <ConnectMicrosoftModal open={modal === "microsoft"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
       <ConnectZoomModal open={modal === "zoom"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
       <ConnectWhatsAppModal open={modal === "whatsapp"} onClose={() => setModal(null)} />
     </>

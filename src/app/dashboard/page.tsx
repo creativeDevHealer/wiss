@@ -15,10 +15,10 @@ import {
   TriangleAlert,
 } from "@/components/icons";
 import { PaywallModal } from "@/components/modals";
-import { ConnectCalendarModal, ConnectZoomModal } from "@/components/modals/connect";
+import { ConnectCalendarModal, ConnectMicrosoftModal, ConnectZoomModal } from "@/components/modals/connect";
 import { ButtonLink } from "@/components/ui/Button";
 import { IconBadge } from "@/components/ui/primitives";
-import { GCalMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, TeamsMark, ZoomMark } from "@/components/icons/brands";
 import { MeetingRow } from "@/components/meetings/MeetingRow";
 import { CalendarMeetingRow } from "@/components/meetings/CalendarMeetingRow";
 import {
@@ -98,7 +98,7 @@ export default function DashboardPage() {
 }
 
 /**
- * The calendar ask shows until both Google Calendar and Zoom are connected and
+ * The calendar ask shows until a calendar and Zoom are connected and
  * cannot be dismissed (the owner's decision, as in the existing app), so
  * nothing is stored for it. `wiss.dismissed.calendar_connect` stays in
  * lib/consent.ts only so a withdrawal still clears what earlier versions wrote.
@@ -119,7 +119,7 @@ function DashboardBody() {
   const [askError, setAskError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [paywallOpen, setPaywallOpen] = useState(false);
-  const [connectModal, setConnectModal] = useState<"gcal" | "zoom" | null>(null);
+  const [connectModal, setConnectModal] = useState<"gcal" | "microsoft" | "zoom" | null>(null);
   const [quota, setQuota] = useState<Quota | null>(null);
   // FR-ASK-005: the question box can narrow by date and participant before
   // retrieval. The controls are hidden on this screen (the existing app has
@@ -186,13 +186,15 @@ function DashboardBody() {
   const Forward = t.dir === "rtl" ? ChevronLeft : ChevronRight;
 
   const gcalConnected = integrations.google_calendar.connected;
+  const microsoftConnected = integrations.microsoft.connected;
   const zoomConnected = integrations.zoom.connected;
+  const calendarConnected = gcalConnected || microsoftConnected;
   // The calendar ask shows in two places — the banner and the strip atop the
-  // question box — until BOTH Google Calendar and Zoom are connected; each
+  // question box — until BOTH a calendar and Zoom are connected; each
   // banner button goes once its own service is. It cannot be dismissed (the
   // owner's decision). Held until /me has loaded, so a connected user never
   // sees it flash.
-  const calendarAsk = ready && !(gcalConnected && zoomConnected);
+  const calendarAsk = ready && !(calendarConnected && zoomConnected);
   // The sidebar's plan pod rule: every plan but the top one has an upgrade.
   const planCode = normalisePlanCode(user.plan);
   const upgradeable = planCode !== "business";
@@ -290,7 +292,7 @@ function DashboardBody() {
         </div>
       ) : null}
 
-      {/* Hero: the calendar ask on the start side until both Google Calendar
+      {/* Hero: the calendar ask on the start side until a calendar
           and Zoom are connected — each button leaves once its own service is —
           and the upgrade on the end side while there is one. */}
       {showBanner ? (
@@ -302,8 +304,11 @@ function DashboardBody() {
                   {t.rich("mtg.dashboard.calendarPrompt", { brand: <bdi>{SHORT_BRAND}</bdi> })}
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  {!gcalConnected ? (
-                    <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
+                  {!calendarConnected ? (
+                    <>
+                      <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
+                      <HeroConnect icon={<TeamsMark size={17} />} label={t("mtg.dashboard.connectTeams")} onClick={() => setConnectModal("microsoft")} />
+                    </>
                   ) : null}
                   {!zoomConnected ? (
                     <HeroConnect icon={<ZoomMark size={17} />} label={t("mtg.dashboard.connectZoom")} onClick={() => setConnectModal("zoom")} />
@@ -337,9 +342,9 @@ function DashboardBody() {
 
         {/* Cross-meeting question box (FR-ASK-001) */}
         <section data-tour="ask" className="surface overflow-hidden">
-          {/* The question box's own calendar row goes as soon as Google
-              Calendar is connected (the banner above waits for Zoom too). */}
-          {ready && !gcalConnected ? (
+          {/* The question box's own calendar row goes as soon as a calendar is
+              connected (the banner above waits for Zoom too). */}
+          {ready && !calendarConnected ? (
             <div className="flex items-center gap-2.5 border-b border-[var(--line)] bg-[var(--tint-brand)] px-4 py-2.5">
               <GCalMark size={17} />
               <p className="min-w-0 flex-1 truncate text-[0.8125rem] text-[var(--accent-brand-strong)]">
@@ -514,6 +519,7 @@ function DashboardBody() {
       <PaywallModal open={paywallOpen} onClose={() => setPaywallOpen(false)} />
       {/* The same OAuth start as settings and the rail (C18), returning here. */}
       <ConnectCalendarModal open={connectModal === "gcal"} onClose={() => setConnectModal(null)} returnTo="/dashboard" />
+      <ConnectMicrosoftModal open={connectModal === "microsoft"} onClose={() => setConnectModal(null)} returnTo="/dashboard" />
       <ConnectZoomModal open={connectModal === "zoom"} onClose={() => setConnectModal(null)} returnTo="/dashboard" />
     </div>
   );
