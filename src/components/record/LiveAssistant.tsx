@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Close, Expand, Shield, Sparkles } from "@/components/icons";
+import { Close, Expand, MessageSquare, Pause, Play, Shield, Sparkles, Sync } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { BrandMark, brand } from "@/lib/brand";
@@ -11,6 +11,7 @@ import { useT, type Translator } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { ApiError, api } from "@/lib/store";
 import type { LiveLine, LiveState } from "@/lib/useLiveTranscript";
+import styles from "./LiveAssistant.module.css";
 
 /**
  * The live assistant panel. FR-RTA-001–010, FR-RTA-022, §12.
@@ -267,6 +268,8 @@ export function LiveAssistant({
   const [enabling, setEnabling] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const transcriptVisible = showTranscript && (!floating || transcriptOpen);
 
   const addSuggestion = useCallback((s: Suggestion) => {
     setSuggestions((prev) => (prev.some((p) => p.id === s.id) ? prev : [s, ...prev].slice(0, 12)));
@@ -406,7 +409,7 @@ export function LiveAssistant({
       aria-label={t("cap.common.assistantTitle")}
       className={
         floating
-          ? "flex h-dvh flex-col overflow-hidden bg-[var(--surface)] text-start"
+          ? `${styles.floating} flex h-dvh flex-col overflow-hidden bg-[var(--surface)] text-start`
           : "surface flex max-h-[38rem] flex-col overflow-hidden text-start"
       }
     >
@@ -440,23 +443,33 @@ export function LiveAssistant({
           ) : null}
         </div>
         {floating && showTranscript ? (
-          <span className="hidden shrink-0 rounded-full border border-[var(--line)] bg-[var(--sunken)] px-2 py-0.5 text-[0.625rem] font-bold text-[var(--ink-2)] sm:inline">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={transcriptOpen}
+            onClick={() => setTranscriptOpen((value) => !value)}
+            className="flex shrink-0 items-center gap-1.5 rounded-md px-1 py-2 text-[0.6875rem] text-[var(--ink-2)]"
+          >
             {t("cap.common.liveTranscript")}
-          </span>
+            <span aria-hidden className={`relative h-4 w-7 rounded-full ${transcriptOpen ? "bg-[var(--accent-brand)]" : "bg-[var(--line-strong)]"}`}>
+              <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-[inset-inline-start] ${transcriptOpen ? "start-3.5" : "start-0.5"}`} />
+            </span>
+          </button>
         ) : null}
         {active ? (
           <button
             type="button"
             onClick={() => void toggleMute()}
             aria-pressed={muted}
-            className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[0.6875rem] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+            aria-label={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.mute")}
+            className={`${floating ? "grid size-8 place-items-center rounded-md" : "rounded-full px-2.5 py-0.5"} shrink-0 border text-[0.6875rem] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
               muted
                 ? "border-[var(--color-warn)] bg-[var(--color-warn-soft)] text-[var(--ink)]"
                 : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
             }`}
-            title={t("cap.liveAssistant.muteTitle")}
+            title={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.muteTitle")}
           >
-            {muted ? t("cap.liveAssistant.unmute") : t("cap.liveAssistant.mute")}
+            {floating ? muted ? <Play size={14} /> : <Pause size={14} /> : muted ? t("cap.liveAssistant.unmute") : t("cap.liveAssistant.mute")}
           </button>
         ) : null}
         {onPopOut ? (
@@ -473,8 +486,9 @@ export function LiveAssistant({
         <button
           type="button"
           onClick={onClose}
-          aria-label={floating ? t("cap.liveAssistant.backToPage") : t("cap.liveAssistant.closeAria")}
-          className="grid size-7 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+          aria-label={t("cap.liveAssistant.closeAria")}
+          title={t("cap.liveAssistant.closeAria")}
+          className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
         >
           <Close size={13} />
         </button>
@@ -487,8 +501,8 @@ export function LiveAssistant({
         {t("cap.liveAssistant.privacy")}
       </p>
 
-      <div className={`grid min-h-0 flex-1 ${showTranscript ? floating ? "grid-rows-[minmax(0,2fr)_minmax(0,3fr)]" : "sm:grid-cols-2" : ""}`}>
-        {showTranscript ? (
+      <div className={`grid min-h-0 flex-1 ${transcriptVisible ? floating ? "grid-rows-[minmax(0,2fr)_minmax(0,3fr)]" : "sm:grid-cols-2" : ""}`}>
+        {transcriptVisible ? (
           <LiveTranscriptPanel
             lines={lines}
             liveState={liveState}
@@ -496,7 +510,7 @@ export function LiveAssistant({
           />
         ) : null}
 
-        <section aria-label={t("cap.liveAssistant.suggestionsAria")} className="min-h-0 overflow-y-auto scroll-thin p-3">
+        <section aria-label={t("cap.liveAssistant.suggestionsAria")} className="min-h-0 min-w-0 overflow-y-auto break-words scroll-thin p-3">
           {blocked ? (
             <BlockedView blocked={blocked} sessionId={sessionId} />
           ) : !info ? (
@@ -516,25 +530,39 @@ export function LiveAssistant({
                   side by side; the recap is the quieter third. The row stays put
                   while the suggestions below it scroll. */}
               <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-3 bg-[var(--surface)] px-3 pb-2.5 pt-3">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <Button size="sm" onClick={() => void helpNow("answer")} disabled={asking || lines.length === 0}>
-                    {asking ? t("cap.liveAssistant.thinking") : t("cap.liveAssistant.whatToAnswer")}
+                <div className={floating ? "flex flex-wrap gap-1.5" : "grid grid-cols-2 gap-1.5"}>
+                  <Button size="sm" icon={floating ? <Sparkles size={14} /> : undefined} onClick={() => void helpNow("answer")} disabled={asking || lines.length === 0}>
+                    {asking ? t("cap.liveAssistant.thinking") : t(floating ? "cap.liveAssistant.compactAnswer" : "cap.liveAssistant.whatToAnswer")}
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void helpNow("ask")} disabled={asking || lines.length === 0}>
-                    {t("cap.liveAssistant.whatToAsk")}
+                  <Button size="sm" variant="secondary" icon={floating ? <MessageSquare size={14} /> : undefined} onClick={() => void helpNow("ask")} disabled={asking || lines.length === 0}>
+                    {t(floating ? "cap.liveAssistant.compactAsk" : "cap.liveAssistant.whatToAsk")}
                   </Button>
+                  {floating ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Sync size={14} />}
+                      onClick={() => void summariseSoFar()}
+                      disabled={recapBusy || lines.length === 0 || !info.entitled.live_interim}
+                      title={info.entitled.live_interim ? undefined : t("cap.liveAssistant.recapNotInPlan")}
+                    >
+                      {recapBusy ? t("cap.liveAssistant.summarising") : t("cap.liveAssistant.compactRecap")}
+                    </Button>
+                  ) : null}
                 </div>
-                <Button
-                  block
-                  size="sm"
-                  variant="soft"
-                  className="mt-1.5"
-                  onClick={() => void summariseSoFar()}
-                  disabled={recapBusy || lines.length === 0 || !info.entitled.live_interim}
-                  title={info.entitled.live_interim ? undefined : t("cap.liveAssistant.recapNotInPlan")}
-                >
-                  {recapBusy ? t("cap.liveAssistant.summarising") : t("cap.liveAssistant.recapCta")}
-                </Button>
+                {!floating ? (
+                  <Button
+                    block
+                    size="sm"
+                    variant="soft"
+                    className="mt-1.5"
+                    onClick={() => void summariseSoFar()}
+                    disabled={recapBusy || lines.length === 0 || !info.entitled.live_interim}
+                    title={info.entitled.live_interim ? undefined : t("cap.liveAssistant.recapNotInPlan")}
+                  >
+                    {recapBusy ? t("cap.liveAssistant.summarising") : t("cap.liveAssistant.recapCta")}
+                  </Button>
+                ) : null}
               </div>
 
               {/* Something the user can act on, so it stays near the buttons. */}
@@ -559,7 +587,7 @@ export function LiveAssistant({
                 ) : null}
 
                 {recap ? (
-                  <div className="mb-3 rounded-xl bg-[var(--sunken)] p-3">
+                  <div className="mb-3 rounded-lg bg-[var(--sunken)] p-3">
                     <div className="mb-1 flex items-center justify-between text-[0.6875rem] font-bold text-[var(--muted)]">
                       {t("cap.liveAssistant.recap")}
                       <button type="button" onClick={() => setRecap(null)} aria-label={t("cap.liveAssistant.closeRecap")}>
@@ -590,7 +618,7 @@ export function LiveAssistant({
                     {suggestions.map((s, i) => (
                       <li
                         key={s.id}
-                        className={`animate-fade-up rounded-xl border p-3 ${
+                        className={`animate-fade-up rounded-lg border p-3 ${
                           i === 0
                             ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)] shadow-[var(--shadow-lift)]"
                             : "border-[var(--line)] bg-[var(--surface)]"

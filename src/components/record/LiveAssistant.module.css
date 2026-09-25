@@ -1,0 +1,16 @@
+.floating {
+  color-scheme: dark;
+  --surface: #292a2e;
+  --sunken: #222327;
+  --ink: #f5f5f6;
+  --ink-2: #e0e0e4;
+  --muted: #bfc0c8;
+  --faint: #a4a5af;
+  --line: #414249;
+  --line-strong: #676974;
+  --accent-brand: #86aeff;
+  --accent-brand-strong: #b4ccff;
+  --tint-brand: #343d50;
+  --color-warn-soft: #4b4028;
+  --color-ok-soft: #253d35;
+}

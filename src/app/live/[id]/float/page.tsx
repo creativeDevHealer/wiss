@@ -1,9 +1,13 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Expand } from "@/components/icons";
 import { LiveAssistant } from "@/components/record/LiveAssistant";
+import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { ASSISTANT_WINDOW_READY, assistantWindowPath, openAssistantWindow } from "@/lib/assistant-window";
+import { BrandLockup, brand } from "@/lib/brand";
 import { useT } from "@/lib/i18n/client";
 import { useLiveMeeting } from "@/lib/useLiveMeeting";
 
@@ -18,33 +22,78 @@ import { useLiveMeeting } from "@/lib/useLiveMeeting";
  * back until this window closes.
  */
 
-const FLOAT_SIZE = { width: 400, height: 640 };
-
 export default function FloatingAssistantPage() {
-  const t = useT();
-  const router = useRouter();
   const params = useParams<{ id: string }>();
   const id = params?.id ?? "";
-  const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, `/live/${id}/float`);
-
+  const [isWindow, setIsWindow] = useState<boolean | null>(null);
   useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("window") === "1") return;
+    setIsWindow(new URL(window.location.href).searchParams.get("window") === "1");
+  }, []);
 
-    url.searchParams.set("window", "1");
-    const opened = window.open(
-      url.href,
-      `wiss-assistant-${id}`,
-      `popup,width=${FLOAT_SIZE.width},height=${FLOAT_SIZE.height},resizable=yes,scrollbars=no`,
-    );
+  if (isWindow === null) return <main id="main" className="grid min-h-dvh place-items-center"><Spinner /></main>;
+  return isWindow ? <AssistantWindow key={id} id={id} /> : <AssistantLauncher key={id} id={id} />;
+}
 
-    if (opened) {
-      window.close();
+function AssistantLauncher({ id }: { id: string }) {
+  const t = useT();
+  const popup = useRef<Window | null>(null);
+  const attempted = useRef(false);
+  const [opened, setOpened] = useState(false);
+  const launch = useCallback(() => {
+    if (popup.current && !popup.current.closed) {
+      popup.current.focus();
+      return;
     }
+    popup.current = openAssistantWindow(id);
+    setOpened(!!popup.current);
   }, [id]);
 
   useEffect(() => {
-    document.title = info?.title || t("cap.common.assistantTitle");
+    const onReady = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== popup.current || !popup.current) return;
+      if (event.data?.type === ASSISTANT_WINDOW_READY && event.data?.sessionId === id) window.close();
+    };
+    window.addEventListener("message", onReady);
+    // Strict Mode must not create a second popup. No meeting streams run in this tab.
+    if (!attempted.current) {
+      attempted.current = true;
+      launch();
+    }
+    const timer = window.setInterval(() => {
+      if (popup.current?.closed) {
+        popup.current = null;
+        setOpened(false);
+      }
+    }, 500);
+    return () => {
+      window.removeEventListener("message", onReady);
+      window.clearInterval(timer);
+    };
+  }, [id, launch]);
+
+  return (
+    <main id="main" className="flex min-h-dvh flex-col items-center justify-center gap-5 px-5 text-center">
+      <BrandLockup size={44} priority />
+      <h1 className="text-lg font-bold text-[var(--ink)]">{t("cap.common.assistantTitle")}</h1>
+      {opened ? <p role="status" className="text-sm text-[var(--muted)]">{t("cap.live.floatingOpen")}</p> : null}
+      <Button onClick={launch} icon={<Expand size={16} />}>
+        {t(opened ? "cap.liveAssistant.focusWindow" : "cap.liveAssistant.openWindow")}
+      </Button>
+    </main>
+  );
+}
+
+function AssistantWindow({ id }: { id: string }) {
+  const t = useT();
+  const router = useRouter();
+  const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, assistantWindowPath(id));
+
+  useEffect(() => {
+    window.opener?.postMessage({ type: ASSISTANT_WINDOW_READY, sessionId: id }, window.location.origin);
+  }, [id]);
+
+  useEffect(() => {
+    document.title = `${brand.name} | ${info?.title || t("cap.common.assistantTitle")}`;
   }, [info?.title, t]);
 
   // The meeting ended, or the assistant cannot run here: say why, once.
@@ -62,7 +111,7 @@ export default function FloatingAssistantPage() {
               : null;
 
   return (
-    <main id="main" className="mx-auto min-h-dvh w-full max-w-md bg-[var(--surface)]">
+    <main id="main" className="min-h-dvh w-full bg-[var(--surface)]">
       {message ? (
         <p role="status" className="p-5 text-[0.875rem] leading-6 text-[var(--ink-2)]">
           {message}
@@ -79,8 +128,9 @@ export default function FloatingAssistantPage() {
           floating
           showTranscript
           onClose={() => {
-            if (window.opener) window.close();
-            else router.push(`/meetings/${encodeURIComponent(id)}`);
+            window.close();
+            // A manually opened browser tab may not be script-closable.
+            window.setTimeout(() => router.push(`/meetings/${encodeURIComponent(id)}`), 150);
           }}
         />
       )}

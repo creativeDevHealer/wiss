@@ -52,6 +52,19 @@ The job checks `get_chats` for this session's assistant link before sending a
 fallback `send_message`. A stored `BotMessage` is configuration, not proof of
 delivery. The invitation points directly to the compact
 `/live/<id>/float` view and preserves that destination through sign-in.
+This route is a launcher: it requests a 560 x 460 popup at
+`/live/<id>/float?window=1`, then closes the launcher only after the popup
+reports that it has loaded. Chrome may block an automatic popup; the launcher
+then offers an **Open floating assistant** button for a user-initiated launch.
+Tabs opened through browser controls may not be script-closable; those retain
+a **Focus assistant window** button without running another assistant stream.
+The popup includes Wiss branding and a live-transcript switch. Hiding the
+transcript does not stop the transcript feed used for suggestions. The normal
+live page still prefers always-on-top Document Picture-in-Picture; a chat-link
+popup is an ordinary window, because PiP cannot outlive its opener.
+No additional environment variables are needed for popup launching.
+Run `npx playwright test --config playwright.assistant.config.ts` for isolated
+browser checks (local auth and mocked meeting APIs; no real bot messages).
 The URL is not a public share or bearer credential. Only `owner_user_id` may use
 the assistant, its SSE stream, its actions and the live transcript endpoint;
 workspace administration and meeting shares do not grant that access.

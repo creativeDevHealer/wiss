@@ -8,6 +8,7 @@ import { LiveAssistant, LiveTranscriptPanel } from "@/components/record/LiveAssi
 import { StopBotButton } from "@/components/meetings/StopBotButton";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button, ButtonLink } from "@/components/ui/Button";
+import { ASSISTANT_WINDOW_SIZE, openAssistantWindow } from "@/lib/assistant-window";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { useFloatingWindow } from "@/lib/useFloatingWindow";
@@ -28,8 +29,6 @@ import { LiveRouteLoading } from "./LiveRouteLoading";
  * elsewhere it is a popup of /live/[id]/float. Either way exactly one assistant
  * runs at a time — two would open two streams and classify every window twice.
  */
-
-const FLOAT_SIZE = { width: 400, height: 640 };
 
 export default function LivePage() {
   const t = useT();
@@ -67,15 +66,16 @@ export default function LivePage() {
     // Coming back, from either window, is coming back to the open panel.
     setPanelOpen(true);
     if (floating.supported && host) {
-      await floating.open({ ...FLOAT_SIZE, title, content: host });
-      return;
+      try {
+        await floating.open({ ...ASSISTANT_WINDOW_SIZE, title, content: host });
+        return;
+      } catch {
+        // Browser policy can deny PiP even when the API is present.
+      }
     }
-    const opened = window.open(
-      `/live/${encodeURIComponent(id)}/float?window=1`,
-      `wiss-assistant-${id}`,
-      `popup,width=${FLOAT_SIZE.width},height=${FLOAT_SIZE.height},resizable=yes,scrollbars=no`,
-    );
+    const opened = openAssistantWindow(id);
     if (opened) setPopup(opened);
+    else window.location.assign(`/live/${encodeURIComponent(id)}/float`);
   }, [floating, host, id, info?.title, t]);
 
   const bringBack = useCallback(() => {
