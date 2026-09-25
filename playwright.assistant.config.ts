@@ -10,6 +10,8 @@ export default defineConfig({
   reporter: "list",
   use: {
     ...devices["Desktop Chrome"],
+    // Exercise actual browser windows, including Document Picture-in-Picture.
+    channel: "chromium",
     baseURL: "http://127.0.0.1:4350",
     screenshot: "only-on-failure",
     trace: "retain-on-failure",

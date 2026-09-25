@@ -20,11 +20,21 @@ export function assistantWindowFeatures(screen: {
 
 /** Must also be callable directly from a click when the automatic launch is blocked. */
 export function openAssistantWindow(sessionId: string): Window | null {
-  const opened = window.open(
-    assistantWindowPath(sessionId),
-    `wiss-assistant-${sessionId}`,
-    assistantWindowFeatures(window.screen),
-  );
-  opened?.focus();
+  let opened: Window | null;
+  try {
+    opened = window.open(
+      assistantWindowPath(sessionId),
+      `wiss-assistant-${sessionId}`,
+      assistantWindowFeatures(window.screen),
+    );
+  } catch {
+    // Sandboxed browsers and extensions can throw instead of returning null.
+    return null;
+  }
+  try {
+    opened?.focus();
+  } catch {
+    // Focusing can be denied even when the window itself opened successfully.
+  }
   return opened;
 }

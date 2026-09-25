@@ -415,83 +415,87 @@ export function LiveAssistant({
     >
       {/* Small window, so the header carries the name, whether the stream is
           live, and the three things you can do to the panel — nothing else. */}
-      <header className="flex items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
-        {floating ? (
-          <BrandMark size={28} />
-        ) : (
-          <span
-            aria-hidden
-            className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--tint-brand)] text-[var(--accent-brand)]"
-          >
-            <Sparkles size={14} />
-          </span>
-        )}
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[0.8125rem] font-bold leading-4 text-[var(--ink)]">
-            {floating ? brand.name : t("cap.common.assistantTitle")}
-          </h2>
-          {connectionLabel ? (
-            <p role="status" className="mt-0.5 flex items-center gap-1 text-[0.6875rem] leading-4 text-[var(--muted)]">
-              <span
-                aria-hidden
-                className={`size-1.5 rounded-full ${
-                  phase === "open" ? "bg-[var(--color-ok)]" : "animate-pulse bg-[var(--color-warn)]"
-                }`}
-              />
-              {connectionLabel}
-            </p>
-          ) : null}
-        </div>
-        {floating && showTranscript ? (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={transcriptOpen}
-            onClick={() => setTranscriptOpen((value) => !value)}
-            className="flex shrink-0 items-center gap-1.5 rounded-md px-1 py-2 text-[0.6875rem] text-[var(--ink-2)]"
-          >
-            {t("cap.common.liveTranscript")}
-            <span aria-hidden className={`relative h-4 w-7 rounded-full ${transcriptOpen ? "bg-[var(--accent-brand)]" : "bg-[var(--line-strong)]"}`}>
-              <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-[inset-inline-start] ${transcriptOpen ? "start-3.5" : "start-0.5"}`} />
+      <header className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
+        <div className={`flex min-w-0 flex-1 items-center gap-2 ${floating ? "basis-32" : ""}`}>
+          {floating ? (
+            <BrandMark size={28} />
+          ) : (
+            <span
+              aria-hidden
+              className="grid size-7 shrink-0 place-items-center rounded-lg bg-[var(--tint-brand)] text-[var(--accent-brand)]"
+            >
+              <Sparkles size={14} />
             </span>
-          </button>
-        ) : null}
-        {active ? (
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[0.8125rem] font-bold leading-4 text-[var(--ink)]">
+              {floating ? brand.name : t("cap.common.assistantTitle")}
+            </h2>
+            {connectionLabel ? (
+              <p role="status" className="mt-0.5 flex items-center gap-1 text-[0.6875rem] leading-4 text-[var(--muted)]">
+                <span
+                  aria-hidden
+                  className={`size-1.5 shrink-0 rounded-full ${
+                    phase === "open" ? "bg-[var(--color-ok)]" : "animate-pulse bg-[var(--color-warn)]"
+                  }`}
+                />
+                <span className="truncate">{connectionLabel}</span>
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="ms-auto flex shrink-0 items-center gap-2">
+          {floating && showTranscript ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={transcriptOpen}
+              onClick={() => setTranscriptOpen((value) => !value)}
+              className="flex shrink-0 items-center gap-1.5 rounded-md px-1 py-2 text-[0.6875rem] text-[var(--ink-2)]"
+            >
+              {t("cap.common.liveTranscript")}
+              <span aria-hidden className={`relative h-4 w-7 rounded-full ${transcriptOpen ? "bg-[var(--accent-brand)]" : "bg-[var(--line-strong)]"}`}>
+                <span className={`absolute top-0.5 size-3 rounded-full bg-white transition-[inset-inline-start] ${transcriptOpen ? "start-3.5" : "start-0.5"}`} />
+              </span>
+            </button>
+          ) : null}
+          {active ? (
+            <button
+              type="button"
+              onClick={() => void toggleMute()}
+              aria-pressed={muted}
+              aria-label={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.mute")}
+              className={`${floating ? "grid size-8 place-items-center rounded-md" : "rounded-full px-2.5 py-0.5"} shrink-0 border text-[0.6875rem] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+                muted
+                  ? "border-[var(--color-warn)] bg-[var(--color-warn-soft)] text-[var(--ink)]"
+                  : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
+              }`}
+              title={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.muteTitle")}
+            >
+              {floating ? muted ? <Play size={14} /> : <Pause size={14} /> : muted ? t("cap.liveAssistant.unmute") : t("cap.liveAssistant.mute")}
+            </button>
+          ) : null}
+          {onPopOut ? (
+            <button
+              type="button"
+              onClick={onPopOut}
+              aria-label={t("cap.liveAssistant.popOutTitle")}
+              title={t("cap.liveAssistant.popOutTitle")}
+              className="grid size-7 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
+            >
+              <Expand size={13} />
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={() => void toggleMute()}
-            aria-pressed={muted}
-            aria-label={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.mute")}
-            className={`${floating ? "grid size-8 place-items-center rounded-md" : "rounded-full px-2.5 py-0.5"} shrink-0 border text-[0.6875rem] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
-              muted
-                ? "border-[var(--color-warn)] bg-[var(--color-warn-soft)] text-[var(--ink)]"
-                : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
-            }`}
-            title={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.muteTitle")}
+            onClick={onClose}
+            aria-label={t("cap.liveAssistant.closeAria")}
+            title={t("cap.liveAssistant.closeAria")}
+            className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
           >
-            {floating ? muted ? <Play size={14} /> : <Pause size={14} /> : muted ? t("cap.liveAssistant.unmute") : t("cap.liveAssistant.mute")}
+            <Close size={13} />
           </button>
-        ) : null}
-        {onPopOut ? (
-          <button
-            type="button"
-            onClick={onPopOut}
-            aria-label={t("cap.liveAssistant.popOutTitle")}
-            title={t("cap.liveAssistant.popOutTitle")}
-            className="grid size-7 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-          >
-            <Expand size={13} />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t("cap.liveAssistant.closeAria")}
-          title={t("cap.liveAssistant.closeAria")}
-          className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--sunken)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-        >
-          <Close size={13} />
-        </button>
+        </div>
       </header>
 
       {/* FR-RTA-010: said where the suggestions are, not only in settings. It

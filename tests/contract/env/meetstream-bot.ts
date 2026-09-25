@@ -11,7 +11,6 @@ setEnv({
   MEETSTREAM_LIVE_LANGUAGES: "en",
   BOT_IMAGE_URL: "https://wiss.example.com/brand/wiss-meeting-cover-video.png",
   MEETSTREAM_VOICE_INACTIVITY_SECONDS: "1800",
-  BOT_IDLE_LEAVE_SECONDS: "300",
   BOT_EMPTY_LEAVE_SECONDS: undefined,
   STORAGE_DRIVER: "supabase",
   STORAGE_BUCKET_PREFIX: "",

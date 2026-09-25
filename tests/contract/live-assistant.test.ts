@@ -77,6 +77,97 @@ const message = (overrides: Partial<Parameters<typeof botJoinMessage>[0]> = {}) 
   appUrl: "https://wiss.example.com", announceRecording: true, ...overrides,
 });
 
+const scanJob: JobRow = { id: 2, queue: QUEUES.captureScan, payload: {}, idempotency_key: "scan-test", attempts: 1, max_attempts: 3 };
+const runScan = () => captureHandlers[QUEUES.captureScan].run(scanJob.payload, scanJob);
+
+test("capture scans never treat an empty or stalled transcript as an empty room", async (t) => {
+  const externalBotId = "vexa:4211:google_meet:abc-defg-hij";
+  const adapter = bot(externalBotId);
+  assert.equal(adapter.supportsLiveTranscript, true, "exercise the former application silence timer");
+  t.mock.method(adapter, "status", async () => ({ state: "capturing" }));
+  t.mock.method(adapter, "transcript", async () => ({ segments: [], startedAt: null, endedAt: null }));
+  const leave = t.mock.method(adapter, "leave", async () => {});
+
+  for (const quietMinutes of [6, 31]) {
+    for (const lastSegmentAt of [null, new Date(Date.now() - quietMinutes * 60_000)]) {
+      await withDatabase((sql) => {
+        if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
+          ...row, external_bot_id: externalBotId, status: "capturing",
+          started_at: new Date(Date.now() - 35 * 60_000),
+          provider_last_segment_at: lastSegmentAt, provider_last_segment_end_ms: 0,
+        }];
+        throw new Error(`Unexpected query: ${sql}`);
+      }, async () => {
+        await withFetch([], async () => {
+          assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:capturing`] });
+        });
+      });
+    }
+  }
+  assert.equal(leave.mock.callCount(), 0);
+});
+
+test("an unavailable live transcript does not trigger a leave", async (t) => {
+  const externalBotId = "vexa:4211:google_meet:abc-defg-hij";
+  const adapter = bot(externalBotId);
+  t.mock.method(adapter, "status", async () => ({ state: "capturing" }));
+  t.mock.method(adapter, "transcript", async () => { throw new Error("Provider unavailable"); });
+  const leave = t.mock.method(adapter, "leave", async () => {});
+  await withDatabase((sql) => {
+    if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
+      ...row, external_bot_id: externalBotId, status: "capturing", started_at: new Date(Date.now() - 35 * 60_000),
+    }];
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([], async () => {
+      assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:capturing`] });
+    });
+  });
+  assert.equal(leave.mock.callCount(), 0);
+});
+
+test("MeetStream capture scans do not request a silence-based leave", async () => {
+  await withDatabase((sql) => {
+    if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
+      ...row, status: "capturing", started_at: new Date(Date.now() - 35 * 60_000),
+    }];
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([{
+      method: "GET", url: `${BOT_URL}/detail`,
+      response: { json: { bot_details: { BotID: BOT_ID, Status: "Recording" } } },
+    }], async (mock) => {
+      assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:capturing`] });
+      assert.equal(mock.calls.length, 1, "no remove_bot or transcript request");
+    });
+  });
+});
+
+test("capture scans still enforce the plan cap once and wait for a requested leave", async () => {
+  let leaveRequestedAt: Date | null = null;
+  await withDatabase((sql, params) => {
+    if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
+      ...row, status: "capturing", started_at: new Date(Date.now() - 61 * 60_000),
+      leave_requested_at: leaveRequestedAt,
+    }];
+    if (sql.startsWith("update app.sessions set leave_requested_at")) {
+      assert.deepEqual(params, [SESSION]);
+      leaveRequestedAt = new Date();
+      return [];
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([
+      { method: "GET", url: `${BOT_URL}/detail`, response: { json: { bot_details: { BotID: BOT_ID, Status: "Recording" } } } },
+      { method: "GET", url: `${BOT_URL}/remove_bot`, response: { json: { success: true } } },
+    ], async (mock) => {
+      assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:leaving:hard_cap`] });
+      assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:leaving`] });
+      assert.equal(mock.calls.filter((call) => call.url.endsWith("/remove_bot")).length, 1);
+    });
+  });
+});
+
 test("admission message includes an owner-only assistant destination without a bearer token", () => {
   const text = message()!;
   assert.match(text, /recording and transcribing/);

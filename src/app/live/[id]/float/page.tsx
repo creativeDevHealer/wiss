@@ -1,15 +1,17 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Expand } from "@/components/icons";
 import { LiveAssistant } from "@/components/record/LiveAssistant";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { ASSISTANT_WINDOW_READY, assistantWindowPath, openAssistantWindow } from "@/lib/assistant-window";
+import { ASSISTANT_WINDOW_READY, ASSISTANT_WINDOW_SIZE, assistantWindowPath, openAssistantWindow } from "@/lib/assistant-window";
 import { BrandLockup, brand } from "@/lib/brand";
 import { useT } from "@/lib/i18n/client";
 import { useLiveMeeting } from "@/lib/useLiveMeeting";
+import { useFloatingWindow } from "@/lib/useFloatingWindow";
 
 /**
  * /live/[id]/float — the live assistant alone, sized for a small popup.
@@ -23,30 +25,79 @@ import { useLiveMeeting } from "@/lib/useLiveMeeting";
  */
 
 export default function FloatingAssistantPage() {
-  const params = useParams<{ id: string }>();
-  const id = params?.id ?? "";
-  const [isWindow, setIsWindow] = useState<boolean | null>(null);
-  useEffect(() => {
-    setIsWindow(new URL(window.location.href).searchParams.get("window") === "1");
-  }, []);
-
-  if (isWindow === null) return <main id="main" className="grid min-h-dvh place-items-center"><Spinner /></main>;
-  return isWindow ? <AssistantWindow key={id} id={id} /> : <AssistantLauncher key={id} id={id} />;
+  return (
+    <Suspense fallback={<main id="main" className="grid min-h-dvh place-items-center"><Spinner /></main>}>
+      <FloatingAssistantRoute />
+    </Suspense>
+  );
 }
 
-function AssistantLauncher({ id }: { id: string }) {
+function FloatingAssistantRoute() {
+  const params = useParams<{ id: string }>();
+  const search = useSearchParams();
+  const id = params?.id ?? "";
+  const isWindow = search.get("window") === "1";
+  return isWindow ? <AssistantWindow key={id} id={id} standalone /> : <AssistantEntry key={id} id={id} />;
+}
+
+function AssistantEntry({ id }: { id: string }) {
   const t = useT();
   const popup = useRef<Window | null>(null);
   const attempted = useRef(false);
-  const [opened, setOpened] = useState(false);
-  const launch = useCallback(() => {
+  const launching = useRef(false);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const floating = useFloatingWindow();
+  const [popupOpened, setPopupOpened] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const opened = popupOpened || !!floating.win;
+  useEffect(() => setHost(document.createElement("div")), []);
+  // Move the same portal between the tab and PiP without losing suggestions.
+  const dock = useCallback((el: HTMLDivElement | null) => {
+    if (el && host) el.append(host);
+  }, [host]);
+  const launchPopup = useCallback(() => {
     if (popup.current && !popup.current.closed) {
-      popup.current.focus();
-      return;
+      try {
+        popup.current.focus();
+        return true;
+      } catch {
+        popup.current = null;
+      }
     }
     popup.current = openAssistantWindow(id);
-    setOpened(!!popup.current);
+    setPopupOpened(!!popup.current);
+    return !!popup.current;
   }, [id]);
+
+  async function launch() {
+    if (launching.current) return;
+    setFailed(false);
+    if (popup.current && !popup.current.closed) {
+      setFailed(!launchPopup());
+      return;
+    }
+    launching.current = true;
+    try {
+      // PiP must be requested directly from the click, before any awaited work.
+      // It is not an ordinary popup, so Chrome's popup blocker does not govern it.
+      if (floating.supported && host) {
+        try {
+          const win = await floating.open({
+            ...ASSISTANT_WINDOW_SIZE,
+            title: `${brand.name} | ${t("cap.common.assistantTitle")}`,
+            content: host,
+          });
+          if (win) return;
+        } catch {
+          // Browser policy can deny PiP too; keep the ordinary popup fallback.
+        }
+      }
+      setFailed(!launchPopup());
+    } finally {
+      launching.current = false;
+    }
+  }
 
   useEffect(() => {
     const onReady = (event: MessageEvent) => {
@@ -54,47 +105,72 @@ function AssistantLauncher({ id }: { id: string }) {
       if (event.data?.type === ASSISTANT_WINDOW_READY && event.data?.sessionId === id) window.close();
     };
     window.addEventListener("message", onReady);
-    // Strict Mode must not create a second popup. No meeting streams run in this tab.
+    // Attempt once, including under Strict Mode. A blocked popup must never
+    // leave the user behind a launch button or create a retry loop.
     if (!attempted.current) {
       attempted.current = true;
-      launch();
+      launchPopup();
+      setSettled(true);
     }
     const timer = window.setInterval(() => {
       if (popup.current?.closed) {
         popup.current = null;
-        setOpened(false);
+        setPopupOpened(false);
       }
     }, 500);
     return () => {
       window.removeEventListener("message", onReady);
       window.clearInterval(timer);
     };
-  }, [id, launch]);
+  }, [id, launchPopup]);
 
   return (
-    <main id="main" className="flex min-h-dvh flex-col items-center justify-center gap-5 px-5 text-center">
-      <BrandLockup size={44} priority />
-      <h1 className="text-lg font-bold text-[var(--ink)]">{t("cap.common.assistantTitle")}</h1>
-      {opened ? <p role="status" className="text-sm text-[var(--muted)]">{t("cap.live.floatingOpen")}</p> : null}
-      <Button onClick={launch} icon={<Expand size={16} />}>
-        {t(opened ? "cap.liveAssistant.focusWindow" : "cap.liveAssistant.openWindow")}
-      </Button>
-    </main>
+    <>
+      {opened ? (
+        <main id="main" className="flex min-h-dvh flex-col items-center justify-center gap-5 px-5 text-center">
+          <BrandLockup size={44} priority />
+          <h1 className="text-lg font-bold text-[var(--ink)]">{t("cap.common.assistantTitle")}</h1>
+          <p role="status" className="text-sm text-[var(--muted)]">{t("cap.live.floatingOpen")}</p>
+          <Button onClick={() => void launch()} icon={<Expand size={16} />}>
+            {t("cap.liveAssistant.focusWindow")}
+          </Button>
+        </main>
+      ) : settled && host ? (
+        <>
+          {failed ? <p role="alert" className="p-3 text-sm text-[var(--ink-2)]">{t("cap.liveAssistant.windowUnavailable")}</p> : null}
+          <div ref={dock} />
+        </>
+      ) : <main id="main" className="grid min-h-dvh place-items-center"><Spinner /></main>}
+      {settled && host && !popupOpened
+        ? createPortal(
+            <AssistantWindow id={id} hostWindow={floating.win ?? undefined} onPopOut={floating.win ? undefined : () => void launch()} />,
+            host,
+          )
+        : null}
+    </>
   );
 }
 
-function AssistantWindow({ id }: { id: string }) {
+function AssistantWindow({ id, hostWindow, standalone = false, onPopOut }: {
+  id: string;
+  hostWindow?: Window;
+  standalone?: boolean;
+  onPopOut?: () => void;
+}) {
   const t = useT();
   const router = useRouter();
   const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, assistantWindowPath(id));
 
   useEffect(() => {
+    // PiP is hosted by the launcher and closes with it; only standalone popups
+    // may tell their launcher to close.
+    if (!standalone) return;
     window.opener?.postMessage({ type: ASSISTANT_WINDOW_READY, sessionId: id }, window.location.origin);
-  }, [id]);
+  }, [id, standalone]);
 
   useEffect(() => {
-    document.title = `${brand.name} | ${info?.title || t("cap.common.assistantTitle")}`;
-  }, [info?.title, t]);
+    (hostWindow?.document ?? document).title = `${brand.name} | ${info?.title || t("cap.common.assistantTitle")}`;
+  }, [info?.title, t, hostWindow]);
 
   // The meeting ended, or the assistant cannot run here: say why, once.
   const message =
@@ -127,7 +203,12 @@ function AssistantWindow({ id }: { id: string }) {
           liveState={liveState}
           floating
           showTranscript
+          onPopOut={onPopOut}
           onClose={() => {
+            if (hostWindow) {
+              hostWindow.close();
+              return;
+            }
             window.close();
             // A manually opened browser tab may not be script-closable.
             window.setTimeout(() => router.push(`/meetings/${encodeURIComponent(id)}`), 150);

@@ -7,4 +7,6 @@ setEnv({
   VEXA_API_URL: "https://api.cloud.vexa.ai",
   VEXA_API_KEY: "test-key",
   VEXA_CHAT_ENABLED: "false",
+  // An obsolete deployment variable must not restore Wiss's silence timeout.
+  BOT_IDLE_LEAVE_SECONDS: "1",
 });

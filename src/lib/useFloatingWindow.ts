@@ -82,12 +82,22 @@ export function useFloatingWindow() {
     if (!api) return null;
     if (api.window) {
       api.window.document.body.append(options.content);
+      try {
+        api.window.focus();
+      } catch {
+        // A focus restriction must not create a second assistant window.
+      }
       setWin(api.window);
       return api.window;
     }
     const pip = await api.requestWindow({ width: options.width, height: options.height });
-    mirrorDocument(document, pip.document, options.title);
-    pip.document.body.append(options.content);
+    try {
+      mirrorDocument(document, pip.document, options.title);
+      pip.document.body.append(options.content);
+    } catch (error) {
+      pip.close();
+      throw error;
+    }
     // Closed from its own title bar, or by the browser: the page takes the
     // assistant back.
     pip.addEventListener("pagehide", () => setWin(null), { once: true });

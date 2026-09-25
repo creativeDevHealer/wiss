@@ -456,9 +456,9 @@ async function requestLeave(session: SessionRow, reason: string): Promise<string
 }
 
 /**
- * FR-CAP-008 while capturing: leave at the plan's hard cap, and leave after
- * BOT_IDLE_LEAVE_SECONDS without new speech. The provider already leaves when
- * the bot is alone; silence with people still present is this check's case.
+ * Enforce the plan's hard cap and retain live transcript snapshots.
+ * Missing speech is not evidence of an empty room: only the provider's
+ * participant tracking can decide that everyone has left.
  */
 async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   if (session.leave_requested_at) return "leaving";
@@ -466,8 +466,8 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   const started = new Date(session.started_at ?? session.status_changed_at).getTime();
   if (now - started > session.plan_cap * 1000) return requestLeave(session, "hard_cap");
 
-  // Batch transcripts do not measure silence. MeetStream enforces its own
-  // silence timeout; retain the application's plan cap on every provider.
+  // Batch-only providers cannot supply an interim snapshot. The plan cap
+  // applies to every provider, independently of transcript availability.
   if (!bot(session.external_bot_id).supportsLiveTranscript) return "capturing";
 
   const transcript = await bot(session.external_bot_id)
@@ -491,8 +491,6 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
     );
     return "capturing";
   }
-  const quietSince = new Date(session.provider_last_segment_at ?? session.started_at ?? session.status_changed_at).getTime();
-  if (now - quietSince > env.botIdleLeaveSeconds * 1000) return requestLeave(session, "idle");
   return "capturing";
 }
 

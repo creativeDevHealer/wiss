@@ -12,7 +12,7 @@ const info = {
 };
 const segment = { start_ms: 1000, end_ms: 3500, speaker: "Alex", text: "Can we confirm the launch date?" };
 
-async function setup(context: BrowserContext, locale = "en") {
+async function setup(context: BrowserContext, locale = "en", routeApi = true) {
   const response = await context.request.get("http://127.0.0.1:4351/test-session");
   const session = await response.json();
   await context.addCookies([
@@ -24,6 +24,7 @@ async function setup(context: BrowserContext, locale = "en") {
 
   const events: Record<string, unknown>[] = [];
   const sessionRequests: string[] = [];
+  if (!routeApi) return { events, sessionRequests };
   await context.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const pathname = url.pathname;
@@ -50,6 +51,8 @@ async function setup(context: BrowserContext, locale = "en") {
 
 async function expectNoHorizontalOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const heading = page.locator("aside header h2");
+  expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   const headerButtons = await page.locator("aside header button").evaluateAll((buttons) => buttons.map((button) => {
     const rect = button.getBoundingClientRect();
     return { left: rect.left, right: rect.right, width: rect.width, scroll: button.scrollWidth, client: button.clientWidth };
@@ -61,9 +64,10 @@ async function expectNoHorizontalOverflow(page: Page) {
   }
 }
 
-test("blocked automatic popup has a working click fallback and no duplicate assistant", async ({ context, page }) => {
+test("blocked automatic popup immediately shows the assistant with an optional pop-out", async ({ context, page }) => {
   const { sessionRequests } = await setup(context);
   await page.addInitScript(() => {
+    Object.defineProperty(window, "documentPictureInPicture", { value: undefined });
     const open = window.open.bind(window);
     let attempted = false;
     window.open = ((...args: Parameters<typeof open>) => {
@@ -76,30 +80,139 @@ test("blocked automatic popup has a working click fallback and no duplicate assi
     window.close = () => {}; // Simulate a browser-owned tab that cannot close itself.
   });
   await page.goto(path);
-  const button = page.getByRole("button", { name: "Open floating assistant" });
+  await expect(page.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open floating assistant" })).toHaveCount(0);
+  const button = page.getByRole("button", { name: "Open in a small window" });
   await expect(button).toBeVisible();
-  expect(sessionRequests).toHaveLength(0);
+  await expect.poll(() => sessionRequests.filter((url) => url.endsWith("/assistant/stream")).length).toBe(1);
   const popupEvent = context.waitForEvent("page");
   await button.click();
   const popup = await popupEvent;
   await expect(popup).toHaveURL(new RegExp(`${path}\\?window=1$`));
   await expect(popup.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Wiss AI" })).toHaveCount(0);
   expect(await popup.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width: 560, height: 460 });
   await page.getByRole("button", { name: "Focus assistant window" }).click();
   expect(context.pages()).toHaveLength(2);
   await popup.close();
   await expect(button).toBeVisible();
-  await page.screenshot({ path: test.info().outputPath("launcher.png") });
+  await page.screenshot({ path: test.info().outputPath("inline-assistant.png") });
 });
 
-test("chat launcher closes after the small window is ready and the assistant survives", async ({ context, page }) => {
+test("Chrome opens a working PiP assistant even when ordinary popups are blocked", async ({ context, page }) => {
+  await setup(context, "en", false);
+  // CDP request interception stalls image/font requests in Chrome's PiP target.
+  // Stub the owning page's API clients here, leaving real asset loading intact.
+  await page.addInitScript(({ info, segment }) => {
+    window.open = () => null;
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (!url.pathname.startsWith("/api/v1/")) return fetch(input, init);
+      if (url.pathname.endsWith("/assistant/events")) {
+        const event = JSON.parse(String(init?.body ?? "{}"));
+        return Response.json(event.t === "help_now" ? {
+          fired: true,
+          suggestion: { id: "pip-suggestion", trigger: "manual", text: "Let's confirm the scope before setting the launch date.", rationale: "The launch date is still open.", source_document: null },
+        } : { fired: false });
+      }
+      if (url.pathname.endsWith(`/${info.session_id}/assistant`)) return Response.json(info);
+      if (url.pathname.endsWith(`/${info.session_id}/live`)) return Response.json({ status: "capturing", replace: true, segments: [segment] });
+      return Response.json({ code: "unauthenticated" }, { status: 401 });
+    };
+    window.EventSource = class extends EventTarget {
+      static CLOSED = 2;
+      readyState = 1;
+      timer: ReturnType<typeof setTimeout>;
+      constructor() {
+        super();
+        this.timer = setTimeout(() => this.dispatchEvent(new MessageEvent("ready", { data: JSON.stringify(info) })), 0);
+      }
+      close() {
+        clearTimeout(this.timer);
+        this.readyState = 2;
+      }
+    } as unknown as typeof EventSource;
+  }, { info, segment });
+  await page.goto(path);
+  const launch = page.getByRole("button", { name: "Open in a small window" });
+  await expect(launch).toBeVisible();
+  await page.getByRole("button", { name: "What should I say?" }).click();
+  await expect(page.getByText("Let's confirm the scope before setting the launch date.")).toBeVisible();
+  const pipEvent = context.waitForEvent("page");
+  await launch.click();
+  const pip = await pipEvent;
+  await expect(pip.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+  expect(page.isClosed()).toBe(false);
+  await pip.setViewportSize({ width: 560, height: 460 });
+  // Existing suggestions survive moving into PiP and returning to the tab.
+  await expect(pip.getByText("Let's confirm the scope before setting the launch date.")).toBeVisible();
+  await pip.getByRole("switch").click();
+  await expect(pip.getByRole("log")).toContainText(segment.text);
+  const logo = pip.locator('img[src*="mark.webp"]');
+  await expect.poll(() => logo.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expectNoHorizontalOverflow(pip);
+  await pip.screenshot({ path: test.info().outputPath("pip-assistant.png"), animations: "disabled", timeout: 5000 });
+  await page.getByRole("button", { name: "Focus assistant window" }).click();
+  expect(context.pages()).toHaveLength(2);
+  await expect(pip.getByText("Let's confirm the scope before setting the launch date.")).toBeVisible();
+  await pip.getByRole("button", { name: "Close the assistant (recording continues)" }).click();
+  await expect.poll(() => pip.isClosed()).toBe(true);
+  expect(page.isClosed()).toBe(false);
+  await expect(launch).toBeVisible();
+  await expect(page.getByText("Let's confirm the scope before setting the launch date.")).toBeVisible();
+  await expect(page.getByRole("log")).toContainText(segment.text);
+});
+
+for (const failure of ["blocked", "throws"] as const) {
+  test(`automatic popup ${failure}: assistant works without an Open button`, async ({ context, page }) => {
+    const { sessionRequests } = await setup(context);
+    await page.addInitScript((mode) => {
+      Object.defineProperty(window, "documentPictureInPicture", { value: {
+        requestWindow: () => Promise.reject(new DOMException("Denied", "NotAllowedError")),
+        window: null,
+      } });
+      window.open = () => {
+        if (mode === "throws") throw new DOMException("Denied", "SecurityError");
+        return null;
+      };
+    }, failure);
+    if (failure === "blocked") await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open floating assistant" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open assistant here" })).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await page.getByRole("button", { name: "What should I say?" }).click();
+    await expect(page.getByText("Let's confirm the scope before setting the launch date.")).toBeVisible();
+    await page.getByRole("button", { name: "Open in a small window" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "A separate window couldn't be opened." })).toBeVisible();
+    await expect.poll(() => sessionRequests.filter((url) => url.endsWith("/assistant/stream")).length).toBe(1);
+    await expect(page.getByText("Let's confirm the scope before setting the launch date.")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({ path: test.info().outputPath(`window-${failure}.png`), animations: "disabled" });
+    expect(context.pages()).toHaveLength(1);
+  });
+}
+
+test("clicking a chat link automatically opens the small window and closes its intermediate tab", async ({ context, page }) => {
   await setup(context);
   await page.goto("/login");
   const launcherEvent = context.waitForEvent("page");
-  await page.evaluate((url) => window.open(url, "_blank"), path);
+  await page.evaluate((url) => {
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Meeting assistant";
+    document.body.append(link);
+  }, path);
+  await page.getByRole("link", { name: "Meeting assistant", exact: true }).click();
   const launcher = await launcherEvent;
   const popup = await context.waitForEvent("page", { predicate: (candidate) => candidate !== launcher });
   await expect(popup.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+  await expect(popup).toHaveURL(new RegExp(`${path}\\?window=1$`));
+  expect(await popup.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width: 560, height: 460 });
   await expect.poll(() => launcher.isClosed()).toBe(true);
   await expect(popup.getByRole("button", { name: "What should I say?" })).toBeEnabled();
   await popup.getByRole("button", { name: "What should I say?" }).click();

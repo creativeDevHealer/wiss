@@ -54,14 +54,26 @@ delivery. The invitation points directly to the compact
 `/live/<id>/float` view and preserves that destination through sign-in.
 This route is a launcher: it requests a 560 x 460 popup at
 `/live/<id>/float?window=1`, then closes the launcher only after the popup
-reports that it has loaded. Chrome may block an automatic popup; the launcher
-then offers an **Open floating assistant** button for a user-initiated launch.
+reports that it has loaded. There is no **Open floating assistant** gate: if
+Chrome blocks or refuses the automatic popup, the assistant immediately runs
+in the current tab, including suggestions and the live-transcript switch.
+To permit automatic separate windows from chat links, allow **Pop-ups and
+redirects** for the deployed Wiss origin in Chrome's site settings. JavaScript
+cannot bypass this browser permission, and PiP requires a user gesture.
+The inline assistant's optional pop-out icon prefers Chrome's Document
+Picture-in-Picture window, falling back to an ordinary popup. Suggestions and
+transcript visibility survive moving into PiP and back. PiP keeps its owning
+tab open: closing that tab also closes its PiP window. Do not apply the
+standalone popup's close-launcher handshake to PiP. If the optional pop-out is
+also refused, show an error and leave the current assistant usable.
 Tabs opened through browser controls may not be script-closable; those retain
-a **Focus assistant window** button without running another assistant stream.
+a **Focus assistant window** button without running a duplicate assistant.
+If that separate window closes, the assistant resumes in the remaining tab
+without automatically reopening another window.
 The popup includes Wiss branding and a live-transcript switch. Hiding the
 transcript does not stop the transcript feed used for suggestions. The normal
-live page still prefers always-on-top Document Picture-in-Picture; a chat-link
-popup is an ordinary window, because PiP cannot outlive its opener.
+live page also prefers always-on-top Document Picture-in-Picture. Ordinary
+popups may outlive their launcher; PiP windows may not.
 No additional environment variables are needed for popup launching.
 Run `npx playwright test --config playwright.assistant.config.ts` for isolated
 browser checks (local auth and mocked meeting APIs; no real bot messages).
@@ -112,6 +124,34 @@ MeetStream if accepted commands still do not appear. Provider chat behavior:
    capture path waits `BOT_RECORDING_GRACE_SECONDS` (20 minutes by default) for
    the provider's recording and final transcript — check those
    sessions reached `captured` before closing the incident.
+
+## Bot leaves during silence
+
+Wiss no longer requests a leave because a live transcript is empty, unchanged,
+or unavailable. `maintenance.capture_scan` still saves interim transcripts and
+enforces the plan's maximum session length. `BOT_IDLE_LEAVE_SECONDS` and the
+legacy Vexa silence-timeout override have been removed. Delete the obsolete
+variable from Vercel and worker configuration; stale values are ignored.
+
+This does **not** disable MeetStream's independent voice-inactivity timer.
+`MEETSTREAM_VOICE_INACTIVITY_SECONDS` is currently clamped to 60-1800 seconds and
+defaults to 1800. The [provider reference](https://docs.meetstream.ai/guides/features/automatic-leave-configuration)
+describes a container-enforced timer but does not document a disable value.
+Do not assume that zero, null, omission, or an arbitrarily large value disables
+it: omission uses the provider default and unsupported values can reject dispatch.
+Before promising empty-room-only exits, obtain a supported disable setting from
+MeetStream and verify it in a silent occupied meeting, then an empty room.
+Keep host removal, meeting-end events, manual stops and plan limits effective.
+
+For a reported five-minute exit, inspect the affected bot's
+`RequestPayload.automatic_leave` and stopped-event reason. A local environment
+file does not prove what Vercel, the worker, or an already-created bot received.
+Distinguish voice inactivity from everyone-left, hard-cap, host removal and
+provider errors. The legacy Vexa provider also has its own no-audio timeout:
+without an override, its [default is ten minutes](https://docs.vexa.ai/configuration).
+Removing Wiss's override does not disable that provider default or reconfigure
+an existing bot. Do not describe either managed provider as empty-room-only
+until its independent silence timer has been disabled and verified.
 
 ## Bot stays after everyone leaves
 

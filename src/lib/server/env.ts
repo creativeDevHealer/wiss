@@ -161,7 +161,6 @@ export const env = {
   /** Public HTTPS image shown in the meeting. */
   botImageUrl: read("BOT_IMAGE_URL"),
   botJoinLeadSeconds: int("BOT_JOIN_LEAD_SECONDS", 90),
-  botIdleLeaveSeconds: int("BOT_IDLE_LEAVE_SECONDS", 300),
   /** MeetStream accepts 60-1800 seconds after the last other participant leaves. */
   botEmptyLeaveSeconds: Math.min(1800, Math.max(60, int("BOT_EMPTY_LEAVE_SECONDS", 60))),
   /** "Done" is not "recording ready": how long to wait for the recording after the meeting ends. */
