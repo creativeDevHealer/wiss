@@ -63,11 +63,20 @@ up to four attempts, 30 seconds apart (subject to worker cadence). Recording
 continues even if every chat attempt fails. Completed/leaving meetings are
 skipped, as are permanent permission or unsupported-command failures.
 Search logs for `meeting chat command refused` and
-`bot join announcement was not sent`. An HTTP success counts as accepted only
+`bot join announcement was not sent`. Queue/dead-letter errors retain the
+provider, HTTP status and a fixed failure category (for example, `meetstream;
+HTTP 503; delivery_timeout`), never raw provider prose or the message body.
+An HTTP success counts as accepted only
 when the provider's response confirms acceptance; it is not a delivery receipt.
 If chat history is unavailable, Wiss still tries the fallback; this can repeat
 a native invitation that was delivered but cannot be observed. No further
 automatic sends occur after the fallback is accepted.
+`get_chats` can return HTTP 202 while a meeting is live, with a pending manifest;
+this is unavailable evidence, not an empty chat or proof of successful delivery.
+When native configuration is present and live commands fail, check the provider
+failure before changing plan entitlements: Pro includes the assistant, and the
+join-message path is independent of the assistant entitlement. The owner can
+still open `/live/<session-id>/float` directly while chat delivery is investigated.
 Deploy both app and worker and create a new meeting to test; already-admitted
 bots do not retroactively get the new admission job. No new environment
 variables or migrations are needed. Check host chat permissions and contact

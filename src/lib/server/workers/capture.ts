@@ -180,9 +180,15 @@ const announceJoin: Handler = async (payload) => {
   }
   const result = await adapter.announce(session.external_bot_id, text);
   if (result.sent) return { announcement: "accepted" };
-  log.warn("bot join announcement was not sent", { session_id: session.id, reason: result.reason ?? "failed" });
-  if (result.reason === "unsupported" || result.retryable === false) return { announcement: result.reason ?? "failed" };
-  throw new Error("bot join announcement was not accepted");
+  log.warn("bot join announcement was not sent", {
+    session_id: session.id, provider: adapter.name, reason: result.reason ?? "failed",
+    status: result.httpStatus, failure_code: result.failureCode,
+  });
+  if (result.reason === "unsupported" || result.retryable === false) {
+    return { announcement: result.reason ?? "failed", http_status: result.httpStatus, failure_code: result.failureCode };
+  }
+  const detail = [adapter.name, result.httpStatus === undefined ? null : `HTTP ${result.httpStatus}`, result.failureCode].filter(Boolean).join("; ");
+  throw new Error(`bot join announcement was not accepted (${detail})`);
 };
 
 /**

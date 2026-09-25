@@ -274,7 +274,7 @@ test("a configured but absent native message falls back, and transient failures 
       { json: { status: "accepted", bot_id: BOT_ID, command: "sendmsg" } },
     ] },
   ], async mock => {
-    await assert.rejects(runAnnouncement(), /announcement was not accepted/);
+    await assert.rejects(runAnnouncement(), /announcement was not accepted \(meetstream; HTTP 503; delivery_timeout\)/);
     assert.deepEqual(await runAnnouncement(), { announcement: "accepted" });
     const sent = mock.calls.filter(call => call.url.endsWith("/send_message"));
     assert.equal(sent.length, 2);
@@ -323,7 +323,9 @@ test("permanent chat permission errors do not exhaust retries or change capture 
     activeBot,
     { method: "GET", url: `${BOT_URL}/get_chats`, response: { json: { chatMessages: [] } } },
     { method: "POST", url: `${BOT_URL}/send_message`, response: { status: 403 } },
-  ], async () => assert.deepEqual(await runAnnouncement(), { announcement: "failed" })));
+  ], async () => assert.deepEqual(await runAnnouncement(), {
+    announcement: "failed", http_status: 403, failure_code: "provider_rejected",
+  })));
 });
 
 function assistantRows(sql: string) {

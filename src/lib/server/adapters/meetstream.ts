@@ -5,7 +5,7 @@ import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
 import { log } from "../log";
 import { meetstreamAudioBridgeToken, meetstreamLiveToken } from "./meetstream-live";
-import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotState, type ProviderTranscript } from "./bot";
+import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, providerErrorCode, transportKind } from "./failure";
 
 interface MeetstreamDetails {
@@ -386,7 +386,7 @@ export function meetstreamAdapter(): BotAdapter {
     async hasChatMessage(id, text) {
       try {
         const res = await request(`${pathFor(id)}/get_chats`);
-        if (!res.ok) return null;
+        if (!res.ok || res.status === 202) return null;
         const body = await object(res);
         if (!Array.isArray(body.chatMessages)) return null;
         const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -399,25 +399,32 @@ export function meetstreamAdapter(): BotAdapter {
     },
 
     async announce(id, message) {
+      let httpStatus: number | undefined;
       try {
         const res = await request(`${pathFor(id)}/send_message`, { method: "POST", body: JSON.stringify({ message }) });
+        httpStatus = res.status;
         if (res.ok) {
           const body = await object(res);
           if (body.status === "accepted" &&
             (body.bot_id === undefined || body.bot_id === decodeBotId(id)?.meetingId) &&
             (body.command === undefined || body.command === "sendmsg")) return { sent: true };
-          log.warn("meeting chat command was not accepted", { provider: "meetstream", bot_id: id });
-          return { sent: false, reason: "failed" };
+          log.warn("meeting chat command was not accepted", { provider: "meetstream", bot_id: id, status: httpStatus });
+          return { sent: false, reason: "failed", httpStatus, failureCode: "invalid_response" };
         }
-        log.warn("meeting chat command refused", { provider: "meetstream", bot_id: id, status: res.status });
-        if ([405, 501].includes(res.status)) return { sent: false, reason: "unsupported" };
+        const body = parseObject(await res.text().catch(() => ""));
+        const description = [body?.error, body?.detail, body?.message].filter(value => typeof value === "string").join(" ");
+        const failureCode: BotAnnouncementResult["failureCode"] = /timed?\s*out|timeout/i.test(description)
+          ? "delivery_timeout" : /delivery failed/i.test(description) ? "delivery_failed" : "provider_rejected";
+        log.warn("meeting chat command refused", { provider: "meetstream", bot_id: id, status: httpStatus, failure_code: failureCode });
+        if ([405, 501].includes(res.status)) return { sent: false, reason: "unsupported", httpStatus, failureCode };
         return {
-          sent: false, reason: "failed",
+          sent: false, reason: "failed", httpStatus, failureCode,
           ...([400, 401, 403, 404, 422].includes(res.status) ? { retryable: false } : {}),
         };
       } catch {
-        log.warn("meeting chat command failed", { provider: "meetstream", bot_id: id });
-        return { sent: false, reason: "failed" };
+        const failureCode = httpStatus === undefined ? "transport_error" : "invalid_response";
+        log.warn("meeting chat command failed", { provider: "meetstream", bot_id: id, status: httpStatus, failure_code: failureCode });
+        return { sent: false, reason: "failed", ...(httpStatus === undefined ? {} : { httpStatus }), failureCode };
       }
     },
   };

@@ -104,6 +104,15 @@ export type RecordingFetch =
   | { state: "pending"; detail?: string }
   | { state: "none" };
 
+export interface BotAnnouncementResult {
+  sent: boolean;
+  reason?: "unsupported" | "failed";
+  retryable?: boolean;
+  httpStatus?: number;
+  /** Fixed categories only: provider prose can contain meeting content or credentials. */
+  failureCode?: "delivery_timeout" | "delivery_failed" | "provider_rejected" | "invalid_response" | "transport_error";
+}
+
 export interface BotAdapter {
   readonly name: string;
   /** Whether transcript() can poll a running feed (push feeds are stored separately). */
@@ -121,7 +130,7 @@ export interface BotAdapter {
   showImage?(externalBotId: string, durationSeconds: number): Promise<void>;
   /** Null means the provider cannot yet supply the chat log. Never infer delivery from configuration. */
   hasChatMessage?(externalBotId: string, text: string): Promise<boolean | null>;
-  announce(externalBotId: string, text: string): Promise<{ sent: boolean; reason?: "unsupported" | "failed"; retryable?: boolean }>;
+  announce(externalBotId: string, text: string): Promise<BotAnnouncementResult>;
 }
 
 // ---------------------------------------------------------------------------

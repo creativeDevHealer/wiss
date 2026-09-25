@@ -452,12 +452,12 @@ test("stop uses remove_bot, and announcements use send_message", async () => {
 test("chat command failures are reported without logging message content or credentials", async (t) => {
   const logs: string[] = [];
   t.mock.method(console, "error", (line: string) => logs.push(line));
-  for (const response of [
-    { status: 503, json: { error: "Delivery failed.", detail: "timed out" } },
-    { timeout: true as const },
-  ]) {
+  for (const [response, detail] of [
+    [{ status: 503, json: { error: "Delivery failed.", detail: "timed out; test-meetstream-key; private invitation content" } }, { httpStatus: 503, failureCode: "delivery_timeout" }],
+    [{ timeout: true as const }, { failureCode: "transport_error" }],
+  ] as const) {
     await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_message`, response }], async () => {
-      assert.deepEqual(await bot().announce(ID, "private invitation content"), { sent: false, reason: "failed" });
+      assert.deepEqual(await bot().announce(ID, "private invitation content"), { sent: false, reason: "failed", ...detail });
     });
   }
   assert.equal(JSON.parse(logs[0]).status, 503);
@@ -469,7 +469,7 @@ test("chat command failures are reported without logging message content or cred
 test("a successful HTTP response without an accepted chat command is a failure", async () => {
   for (const json of [{}, { status: "failed" }, { status: "accepted", bot_id: "another-bot" }, { status: "accepted", command: "sendimg" }]) {
     await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_message`, response: { json } }], async () => {
-      assert.deepEqual(await bot().announce(ID, "invitation"), { sent: false, reason: "failed" });
+      assert.deepEqual(await bot().announce(ID, "invitation"), { sent: false, reason: "failed", httpStatus: 200, failureCode: "invalid_response" });
     });
   }
 });
@@ -480,12 +480,25 @@ test("chat history distinguishes an observed message, an empty log and unavailab
     [{ json: { chatMessages: [{ text: "Another message" }] } }, false],
     [{ json: { chatMessages: [] } }, false],
     [{ json: { bot_message: "Open the assistant" } }, null],
+    [{ status: 202, json: "Manifest is still being processed. Current status: None" }, null],
     [{ status: 404 }, null],
     [{ timeout: true as const }, null],
   ] as const) {
     await withFetch([{ method: "GET", url: `${BASE}/bots/${UUID}/get_chats`, response }], async mock => {
       assert.equal(await bot().hasChatMessage!(ID, "Open the assistant"), expected);
       assert.equal(mock.calls[0].headers.authorization, "Token test-meetstream-key");
+    });
+  }
+});
+
+test("chat diagnostics keep safe HTTP failure categories without storing provider prose", async () => {
+  for (const [response, expected] of [
+    [{ status: 503, json: { error: "Delivery failed." } }, { httpStatus: 503, failureCode: "delivery_failed" }],
+    [{ status: 429, json: { detail: "private invitation content; test-meetstream-key" } }, { httpStatus: 429, failureCode: "provider_rejected" }],
+    [{ status: 200, text: "<html>private invitation content</html>" }, { httpStatus: 200, failureCode: "invalid_response" }],
+  ] as const) {
+    await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_message`, response }], async () => {
+      assert.deepEqual(await bot().announce(ID, "invitation"), { sent: false, reason: "failed", ...expected });
     });
   }
 });
