@@ -1,5 +1,7 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { chromium, expect, test, type BrowserContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 const id = "assistant-ui-test";
 const path = `/live/${id}/float`;
@@ -98,6 +100,103 @@ test("blocked automatic popup immediately shows the assistant with an optional p
   await expect(button).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("inline-assistant.png") });
 });
+
+test("returning after a blocked attempt retries once, but closing the popup does not reopen it", async ({ context, page }) => {
+  await setup(context);
+  await page.addInitScript(() => {
+    const open = window.open.bind(window);
+    let attempts = 0;
+    window.open = ((...args: Parameters<typeof open>) => {
+      attempts += 1;
+      document.documentElement.dataset.popupAttempts = String(attempts);
+      return attempts === 1 ? null : open(...args);
+    }) as typeof window.open;
+    window.close = () => {};
+  });
+  await page.goto(path);
+  await expect(page.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "A separate window couldn't be opened." })).toBeVisible();
+  const popupEvent = context.waitForEvent("page");
+  // Model leaving for site settings and returning after allowing popups.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  const popup = await popupEvent;
+  await expect(popup.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-popup-attempts", "2");
+  expect(context.pages()).toHaveLength(2);
+  await popup.close();
+  await expect(page.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "A separate window couldn't be opened." })).toHaveCount(0);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-popup-attempts", "2");
+  expect(context.pages()).toHaveLength(1);
+});
+
+for (const allowed of [false, true]) {
+  test(`Chrome site popup permission ${allowed ? "allowed" : "blocked"} governs automatic opening`, async () => {
+    const profile = test.info().outputPath("chrome-profile");
+    await mkdir(join(profile, "Default"), { recursive: true });
+    // Only this disposable browser profile is changed, never the user's Chrome.
+    await writeFile(join(profile, "Default", "Preferences"), JSON.stringify({
+      profile: { content_settings: { exceptions: { popups: allowed ? {
+        "http://127.0.0.1:4350,*": { setting: 1 },
+      } : {} } } },
+    }));
+    const context = await chromium.launchPersistentContext(profile, {
+      channel: "chromium",
+      headless: true,
+      // Playwright normally disables the popup blocker. Test actual Chrome policy.
+      ignoreDefaultArgs: ["--disable-popup-blocking"],
+    });
+    try {
+      await setup(context);
+      await context.addInitScript(() => {
+        const open = window.open.bind(window);
+        window.open = ((...args: Parameters<typeof open>) => {
+          const active = navigator.userActivation.isActive;
+          const result = open(...args);
+          console.log("popup-policy-check", JSON.stringify({ active, opened: !!result }));
+          return result;
+        }) as typeof window.open;
+      });
+      const chat = context.pages()[0];
+      await chat.goto("http://127.0.0.1:4351/meeting-chat");
+      const launcherEvent = context.waitForEvent("page");
+      const attemptEvent = context.waitForEvent("console", { predicate: (message) => message.text().startsWith("popup-policy-check ") });
+      // Register before the click: the popup can load before the tab's page event.
+      let openedPages = 0;
+      const popupEvent = allowed
+        ? context.waitForEvent("page", { predicate: () => ++openedPages === 2 })
+        : null;
+      await chat.getByRole("link", { name: "Meeting assistant" }).click();
+      const launcher = await launcherEvent;
+      // Wait for the native attempt before locator assertions execute page code.
+      const attempt = JSON.parse((await attemptEvent).text().slice("popup-policy-check ".length));
+      expect(attempt).toEqual({ active: false, opened: allowed });
+      if (popupEvent) {
+        const popup = await popupEvent;
+        await expect(popup).toHaveURL(new RegExp(`${path}\\?window=1$`));
+        await expect(popup.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+        expect(await popup.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width: 560, height: 460 });
+        await expect.poll(() => launcher.isClosed()).toBe(true);
+        await expectNoHorizontalOverflow(popup);
+        await popup.screenshot({ path: test.info().outputPath("allowed-popup.png") });
+      } else {
+        await expect(launcher.getByRole("heading", { name: "Wiss AI" })).toBeVisible();
+        await expect(launcher).toHaveURL(new RegExp(`${path}$`));
+        expect(context.pages()).toHaveLength(2);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 test("Chrome opens a working PiP assistant even when ordinary popups are blocked", async ({ context, page }) => {
   await setup(context, "en", false);
@@ -276,4 +375,16 @@ test("expired API authentication preserves popup mode too", async ({ context, pa
   await expect(page).toHaveURL(new RegExp("/login\\?next="));
   expect(new URL(page.url()).searchParams.get("next")).toBe(`${path}?window=1`);
   expect(context.pages()).toHaveLength(1);
+});
+
+test("expired API authentication in the blocked launcher preserves automatic launch after sign-in", async ({ context, page }) => {
+  await setup(context);
+  await page.addInitScript(() => { window.open = () => null; });
+  await context.route(`**/api/v1/sessions/${id}/assistant`, async (route) => {
+    await context.clearCookies({ name: "sb-127-auth-token" });
+    await route.fulfill({ status: 401, json: { code: "unauthenticated" } });
+  });
+  await page.goto(path);
+  await expect(page).toHaveURL(new RegExp("/login\\?next="));
+  expect(new URL(page.url()).searchParams.get("next")).toBe(path);
 });

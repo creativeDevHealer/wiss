@@ -45,6 +45,7 @@ function AssistantEntry({ id }: { id: string }) {
   const popup = useRef<Window | null>(null);
   const attempted = useRef(false);
   const launching = useRef(false);
+  const retryOnReturn = useRef(false);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const floating = useFloatingWindow();
   const [popupOpened, setPopupOpened] = useState(false);
@@ -66,7 +67,9 @@ function AssistantEntry({ id }: { id: string }) {
       }
     }
     popup.current = openAssistantWindow(id);
+    retryOnReturn.current = !popup.current;
     setPopupOpened(!!popup.current);
+    setFailed(!popup.current);
     return !!popup.current;
   }, [id]);
 
@@ -78,6 +81,7 @@ function AssistantEntry({ id }: { id: string }) {
       return;
     }
     launching.current = true;
+    retryOnReturn.current = false;
     try {
       // PiP must be requested directly from the click, before any awaited work.
       // It is not an ordinary popup, so Chrome's popup blocker does not govern it.
@@ -105,13 +109,28 @@ function AssistantEntry({ id }: { id: string }) {
       if (event.data?.type === ASSISTANT_WINDOW_READY && event.data?.sessionId === id) window.close();
     };
     window.addEventListener("message", onReady);
-    // Attempt once, including under Strict Mode. A blocked popup must never
-    // leave the user behind a launch button or create a retry loop.
+    // Attempt once on mount, including under Strict Mode.
     if (!attempted.current) {
       attempted.current = true;
       launchPopup();
       setSettled(true);
     }
+    // Chrome has no popup-permission change event. Retry a refused launch when
+    // the user returns from site settings, never on a timer or after closing it.
+    let away = document.hidden;
+    const onBlur = () => { away = true; };
+    const onReturn = () => {
+      if (!away || document.hidden) return;
+      away = false;
+      if (retryOnReturn.current && !launching.current) launchPopup();
+    };
+    const onVisibility = () => {
+      if (document.hidden) onBlur();
+      else onReturn();
+    };
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onVisibility);
     const timer = window.setInterval(() => {
       if (popup.current?.closed) {
         popup.current = null;
@@ -120,6 +139,9 @@ function AssistantEntry({ id }: { id: string }) {
     }, 500);
     return () => {
       window.removeEventListener("message", onReady);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(timer);
     };
   }, [id, launchPopup]);
@@ -159,7 +181,8 @@ function AssistantWindow({ id, hostWindow, standalone = false, onPopOut }: {
 }) {
   const t = useT();
   const router = useRouter();
-  const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, assistantWindowPath(id));
+  const returnTo = standalone ? assistantWindowPath(id) : `/live/${encodeURIComponent(id)}/float`;
+  const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, returnTo);
 
   useEffect(() => {
     // PiP is hosted by the launcher and closes with it; only standalone popups

@@ -18,6 +18,10 @@ const session = {
 };
 
 createServer((request, response) => {
+  if (request.url === "/meeting-chat") {
+    response.setHeader("Content-Type", "text/html");
+    return response.end('<a href="http://127.0.0.1:4350/live/assistant-ui-test/float" target="_blank" rel="noopener">Meeting assistant</a>');
+  }
   response.setHeader("Content-Type", "application/json");
   if (request.url === "/health") return response.end('{"ok":true}');
   if (request.url === "/test-session") return response.end(JSON.stringify(session));

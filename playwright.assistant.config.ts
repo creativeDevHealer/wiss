@@ -14,7 +14,8 @@ export default defineConfig({
     channel: "chromium",
     baseURL: "http://127.0.0.1:4350",
     screenshot: "only-on-failure",
-    trace: "retain-on-failure",
+    // Snapshot scripts can grant user activation and mask Chrome's popup blocker.
+    trace: "off",
   },
   webServer: [
     {

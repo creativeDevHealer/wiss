@@ -57,9 +57,17 @@ This route is a launcher: it requests a 560 x 460 popup at
 reports that it has loaded. There is no **Open floating assistant** gate: if
 Chrome blocks or refuses the automatic popup, the assistant immediately runs
 in the current tab, including suggestions and the live-transcript switch.
+An unsuccessful automatic launch displays a window-opening error instead of
+silently looking like the intended full-page experience. After a refused launch,
+returning to the tab from site settings retries once per return. There is no
+timer-based retry, and closing an opened popup does not trigger reopening.
 To permit automatic separate windows from chat links, allow **Pop-ups and
 redirects** for the deployed Wiss origin in Chrome's site settings. JavaScript
 cannot bypass this browser permission, and PiP requires a user gesture.
+The permission must match the address-bar origin (for example,
+`https://wiss-seven.vercel.app`, not a different Wiss domain). Reload the
+launcher or reopen the chat link after granting it. API sign-in redirects
+preserve `/float` for a launcher and `?window=1` only for a standalone popup.
 The inline assistant's optional pop-out icon prefers Chrome's Document
 Picture-in-Picture window, falling back to an ordinary popup. Suggestions and
 transcript visibility survive moving into PiP and back. PiP keeps its owning
