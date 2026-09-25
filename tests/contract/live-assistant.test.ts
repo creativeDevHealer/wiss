@@ -8,7 +8,7 @@ import { readOwnedSession, type SessionRow } from "../../src/lib/server/sessions
 import { ProblemError } from "../../src/lib/server/problem";
 import { bot } from "../../src/lib/server/adapters/bot";
 import { applyBotState, botJoinMessage, captureHandlers } from "../../src/lib/server/workers/capture";
-import { QUEUES, type JobRow } from "../../src/lib/server/jobs";
+import { policyFor, QUEUES, type JobRow } from "../../src/lib/server/jobs";
 import { handleFeedback, handleHelpNow, handleInterim, handleMute, handleSpeaking, handleWindow, loadContext } from "../../src/lib/server/realtime/pipeline";
 import { openAssistantStream } from "../../src/lib/server/realtime/sse";
 import { jsonBody, withFetch } from "./harness";
@@ -167,13 +167,23 @@ test("a rejected live configuration still transitions to joining with the live f
   assert.equal(joined, true);
 });
 
-test("native join messages do not trigger a duplicate live chat command on admission", async () => {
+test("native join messages schedule one delayed check atomically with admission", async () => {
   let status = row.status;
+  let queued = 0;
   await withDatabase((sql, params) => {
     if (sql.startsWith("update app.sessions")) {
       if (!(params[1] as string[]).includes(status)) return [];
       status = params[2] as SessionRow["status"];
       return [{ ...row, status }];
+    }
+    if (sql.startsWith("insert into jobs.queue")) {
+      assert.equal(status, "capturing");
+      assert.equal(params[0], QUEUES.captureAnnounce);
+      assert.deepEqual(JSON.parse(String(params[1])), { session_id: SESSION, workspace_id: WORKSPACE });
+      assert.equal(params[3], 20);
+      assert.equal(params[4], 4);
+      queued++;
+      return [{}];
     }
     if (sql.includes("from app.users u")) return [];
     throw new Error(`Unexpected query: ${sql}`);
@@ -185,37 +195,135 @@ test("native join messages do not trigger a duplicate live chat command on admis
       await applyBotState(row, { state: "capturing", joinMessageConfigured: true });
       assert.equal(mock.calls.length, 1);
       assert.equal(mock.calls[0].url, `${BOT_URL}/send_image`);
+      assert.equal(queued, 1);
     });
   });
 });
 
-test("bots without a native join message post once after admission, not while joining or waiting", async () => {
+test("bots without a native message also wait for chat readiness after admission", async () => {
   let status = row.status;
+  let queued = 0;
   await withDatabase((sql, params) => {
     if (sql.startsWith("update app.sessions")) {
       if (!(params[1] as string[]).includes(status)) return [];
       status = params[2] as SessionRow["status"];
       return [{ ...row, status }];
     }
+    if (sql.startsWith("insert into jobs.queue")) {
+      assert.equal(params[0], QUEUES.captureAnnounce);
+      queued++;
+      return [{}];
+    }
     if (sql.includes("from app.users u")) return [];
     if (sql.includes("announce_on_join")) return [{ announce: true }];
     throw new Error(`Unexpected query: ${sql}`);
   }, async () => {
     await withFetch([
-      { method: "POST", url: `${BOT_URL}/send_message`, response: { json: { status: "accepted" } } },
       { method: "POST", url: `${BOT_URL}/send_image`, response: { json: { status: "accepted" } } },
     ], async (mock) => {
       await applyBotState(row, { state: "joining" });
       await applyBotState(row, { state: "waiting_room" });
       assert.equal(mock.calls.length, 0);
+      assert.equal(queued, 0);
       await applyBotState({ ...row, status }, { state: "capturing" });
-      assert.equal(mock.calls[0].url, `${BOT_URL}/send_message`);
-      assert.ok(String(jsonBody(mock.calls[0]).message).includes(INVITE));
       await applyBotState(row, { state: "capturing" });
       await applyBotState({ ...row, status }, { state: "capturing" });
-      assert.equal(mock.calls.filter(call => call.url.endsWith("/send_message")).length, 1);
+      assert.equal(mock.calls.filter(call => call.url.endsWith("/send_message")).length, 0);
+      assert.equal(queued, 1);
     });
   });
+});
+
+const announcementJob: JobRow = {
+  id: 2, queue: QUEUES.captureAnnounce, payload: { session_id: SESSION, workspace_id: WORKSPACE },
+  idempotency_key: "announcement", attempts: 1, max_attempts: 4,
+};
+const runAnnouncement = () => captureHandlers[QUEUES.captureAnnounce].run(announcementJob.payload, announcementJob);
+const activeBot = { method: "GET", url: `${BOT_URL}/detail`, response: { json: { bot_details: {
+  BotID: BOT_ID, Status: "Recording", BotMessage: message(),
+} } } };
+function announcementRows(sql: string, params: readonly unknown[]) {
+  if (sql.startsWith("select * from app.sessions")) {
+    assert.match(sql, /workspace_id = \$2 and deleted_at is null/);
+    assert.deepEqual(params, [SESSION, WORKSPACE]);
+    return [{ ...row, status: "capturing" }];
+  }
+  if (sql.includes("announce_on_join")) return [{ announce: true }];
+  throw new Error(`Unexpected query: ${sql}`);
+}
+
+test("a native assistant invitation observed in chat is never resent", async () => {
+  await withDatabase(announcementRows, () => withFetch([
+    activeBot,
+    { method: "GET", url: `${BOT_URL}/get_chats`, response: { json: { chatMessages: [{ text: `Welcome!\n${INVITE}` }] } } },
+  ], async mock => {
+    assert.deepEqual(await runAnnouncement(), { announcement: "observed" });
+    assert.equal(mock.calls.some(call => call.method === "POST"), false);
+  }));
+});
+
+test("a configured but absent native message falls back, and transient failures are retried", async () => {
+  assert.equal(policyFor(QUEUES.captureAnnounce).maxAttempts, 4);
+  assert.equal(policyFor(QUEUES.captureAnnounce).backoff(1), 30);
+  assert.equal(captureHandlers[QUEUES.captureAnnounce].deadLetterCode, undefined, "chat failure cannot fail the recording");
+  await withDatabase(announcementRows, () => withFetch([
+    activeBot,
+    { method: "GET", url: `${BOT_URL}/get_chats`, response: { json: { chatMessages: [] } } },
+    { method: "POST", url: `${BOT_URL}/send_message`, response: [
+      { status: 503, json: { error: "Delivery failed", detail: "timed out" } },
+      { json: { status: "accepted", bot_id: BOT_ID, command: "sendmsg" } },
+    ] },
+  ], async mock => {
+    await assert.rejects(runAnnouncement(), /announcement was not accepted/);
+    assert.deepEqual(await runAnnouncement(), { announcement: "accepted" });
+    const sent = mock.calls.filter(call => call.url.endsWith("/send_message"));
+    assert.equal(sent.length, 2);
+    assert.ok(String(jsonBody(sent[1]).message).includes(INVITE));
+  }));
+});
+
+test("a timeout followed by a visible invitation does not send a duplicate", async () => {
+  await withDatabase(announcementRows, () => withFetch([
+    activeBot,
+    { method: "GET", url: `${BOT_URL}/get_chats`, response: [
+      { json: { chatMessages: [] } },
+      { json: { chatMessages: [{ text: message() }] } },
+    ] },
+    { method: "POST", url: `${BOT_URL}/send_message`, response: { timeout: true } },
+  ], async mock => {
+    await assert.rejects(runAnnouncement(), /announcement was not accepted/);
+    assert.deepEqual(await runAnnouncement(), { announcement: "observed" });
+    assert.equal(mock.calls.filter(call => call.method === "POST").length, 1);
+  }));
+});
+
+test("unavailable chat history does not permanently suppress the assistant link", async () => {
+  await withDatabase(announcementRows, () => withFetch([
+    activeBot,
+    { method: "GET", url: `${BOT_URL}/get_chats`, response: { status: 404 } },
+    { method: "POST", url: `${BOT_URL}/send_message`, response: { json: { status: "accepted" } } },
+  ], async () => assert.deepEqual(await runAnnouncement(), { announcement: "accepted" })));
+});
+
+test("announcement jobs stop when the session is gone, finished, or leaving", async () => {
+  for (const session of [null, { ...row, status: "ready" }, { ...row, status: "capturing", leave_requested_at: new Date() }]) {
+    await withDatabase(() => session ? [session] : [], () => withFetch([], async () => {
+      assert.deepEqual(await runAnnouncement(), { skipped: "not_capturing" });
+    }));
+  }
+  for (const Status of ["Leaving", "Done", "Denied"]) {
+    await withDatabase(announcementRows, () => withFetch([
+      { ...activeBot, response: { json: { bot_details: { BotID: BOT_ID, Status } } } },
+    ], async () => assert.deepEqual(await runAnnouncement(), { skipped: "meeting_ended" })));
+  }
+});
+
+test("permanent chat permission errors do not exhaust retries or change capture state", async () => {
+  await withDatabase(announcementRows, () => withFetch([
+    activeBot,
+    { method: "GET", url: `${BOT_URL}/get_chats`, response: { json: { chatMessages: [] } } },
+    { method: "POST", url: `${BOT_URL}/send_message`, response: { status: 403 } },
+  ], async () => assert.deepEqual(await runAnnouncement(), { announcement: "failed" })));
 });
 
 function assistantRows(sql: string) {

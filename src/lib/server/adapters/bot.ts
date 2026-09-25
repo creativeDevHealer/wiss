@@ -119,7 +119,9 @@ export interface BotAdapter {
   participants(externalBotId: string): Promise<ProviderParticipant[]>;
   /** Display the configured branding in the bot's camera tile, where supported. */
   showImage?(externalBotId: string, durationSeconds: number): Promise<void>;
-  announce(externalBotId: string, text: string): Promise<{ sent: boolean; reason?: "unsupported" | "failed" }>;
+  /** Null means the provider cannot yet supply the chat log. Never infer delivery from configuration. */
+  hasChatMessage?(externalBotId: string, text: string): Promise<boolean | null>;
+  announce(externalBotId: string, text: string): Promise<{ sent: boolean; reason?: "unsupported" | "failed"; retryable?: boolean }>;
 }
 
 // ---------------------------------------------------------------------------

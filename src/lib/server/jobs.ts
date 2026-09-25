@@ -12,6 +12,7 @@ import { withService, withServiceTx, type Db } from "./db";
 
 export const QUEUES = {
   captureDispatch: "capture.dispatch",
+  captureAnnounce: "capture.announce",
   captureScan: "maintenance.capture_scan",
   ingestFinalise: "ingest.finalise",
   asrBatch: "asr.batch",
@@ -83,6 +84,7 @@ const EXPONENTIAL = (capSeconds: number) => (attempt: number) =>
 
 const POLICIES: Record<string, Policy> = {
   [QUEUES.captureDispatch]: { maxAttempts: 3, backoff: FIXED(10) },
+  [QUEUES.captureAnnounce]: { maxAttempts: 4, backoff: FIXED(30) },
   [QUEUES.ingestFinalise]: { maxAttempts: 6, backoff: EXPONENTIAL(600) },
   [QUEUES.asrBatch]: { maxAttempts: 3, backoff: EXPONENTIAL(900) },
   [QUEUES.summarise]: { maxAttempts: 3, backoff: EXPONENTIAL(300) },

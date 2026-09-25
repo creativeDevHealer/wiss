@@ -46,25 +46,33 @@ custom profile photo requires a configured signed-in Google account, which is
 not enabled in this integration.
 
 The assistant chat invitation is passed as `bot_message` when creating a
-MeetStream bot. MeetStream posts it on admission, without a callback worker or
-live `send_message` request. Polling reads the persisted `BotMessage` field to
-avoid posting a second announcement. It points directly to the compact
+MeetStream bot. MeetStream should post it on admission. Wiss also enqueues a
+`capture.announce` job in the admission transaction, due 20 seconds later.
+The job checks `get_chats` for this session's assistant link before sending a
+fallback `send_message`. A stored `BotMessage` is configuration, not proof of
+delivery. The invitation points directly to the compact
 `/live/<id>/float` view and preserves that destination through sign-in.
 The URL is not a public share or bearer credential. Only `owner_user_id` may use
 the assistant, its SSE stream, its actions and the live transcript endpoint;
 workspace administration and meeting shares do not grant that access.
 Disabling the recording notice omits that text but still sends the assistant link.
 
-If a chat link is missing, inspect `/bots/<id>/detail` for a non-empty
-`bot_details.BotMessage` containing the assistant URL. An empty value means the
-bot was created before this change, or by a deployment still running the old
-dispatch code. Redeploy the app/worker and create a new bot; deployment cannot
-retroactively change a running bot's initial message. Older bots retain a
-best-effort `send_message` fallback on admission. A 503 `Delivery failed` /
-`timed out` response means MeetStream's live command failed, not successful chat
-delivery; search logs for `meeting chat command refused`. Even an accepted
-command is not a delivery receipt. Check host chat permissions and contact
-MeetStream if a configured native message still does not appear.
+If a chat link is missing, inspect the `capture.announce` queue and dead letters,
+then `/bots/<id>/detail` and `/bots/<id>/get_chats`. Transient chat failures retry
+up to four attempts, 30 seconds apart (subject to worker cadence). Recording
+continues even if every chat attempt fails. Completed/leaving meetings are
+skipped, as are permanent permission or unsupported-command failures.
+Search logs for `meeting chat command refused` and
+`bot join announcement was not sent`. An HTTP success counts as accepted only
+when the provider's response confirms acceptance; it is not a delivery receipt.
+If chat history is unavailable, Wiss still tries the fallback; this can repeat
+a native invitation that was delivered but cannot be observed. No further
+automatic sends occur after the fallback is accepted.
+Deploy both app and worker and create a new meeting to test; already-admitted
+bots do not retroactively get the new admission job. No new environment
+variables or migrations are needed. Check host chat permissions and contact
+MeetStream if accepted commands still do not appear. Provider chat behavior:
+[MeetStream chat and visuals](https://docs.meetstream.ai/guides/features/chat-and-visuals).
 
 1. Confirm it is the provider: `ops.mjs dead --queue capture.dispatch` — the
    `last_error` column carries the provider's status and message — and

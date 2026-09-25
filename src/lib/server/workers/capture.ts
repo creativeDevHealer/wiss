@@ -152,17 +152,38 @@ async function joinMessageForSession(session: SessionRow): Promise<string | null
   });
 }
 
-/** Fallback for bots created without a native join message. */
-async function announceJoin(session: SessionRow): Promise<string> {
-  if (!bot(session.external_bot_id).supportsAnnounce || !session.external_bot_id) return "unsupported";
-  const text = await joinMessageForSession(session);
-  if (!text) return "no_public_link";
-  const result = await bot(session.external_bot_id).announce(session.external_bot_id, text);
-  if (!result.sent) {
-    log.warn("bot join announcement was not sent", { session_id: session.id, reason: result.reason ?? "failed" });
+/** Admission and chat readiness are separate; retry chat without retrying capture. */
+const announceJoin: Handler = async (payload) => {
+  const session = await withService(db =>
+    // Tenant predicate: the session id and workspace recorded by the admission transaction.
+    db.maybe<SessionRow>(
+      "select * from app.sessions where id = $1 and workspace_id = $2 and deleted_at is null",
+      [payload.session_id, payload.workspace_id],
+    ),
+  );
+  if (!session || session.status !== "capturing" || session.leave_requested_at) return { skipped: "not_capturing" };
+  const adapter = bot(session.external_bot_id);
+  if (!adapter.supportsAnnounce || !session.external_bot_id) return { skipped: "unsupported" };
+  const state = await adapter.status(session.external_bot_id);
+  if (state.state === "done" || state.state === "failed" || (state.state === "capturing" && state.ending)) {
+    return { skipped: "meeting_ended" };
   }
-  return result.sent ? "sent" : (result.reason ?? "failed");
-}
+  if (state.state !== "capturing") throw new Error("meeting chat is not ready");
+  const text = await joinMessageForSession(session);
+  if (!text) return { skipped: "no_public_link" };
+  // Match the session's link even if the provider reformats the surrounding notice.
+  const destination = text.match(/https:\/\/\S+\/live\/\S+\/float/)?.[0] ?? text;
+  const observed = await adapter.hasChatMessage?.(session.external_bot_id, destination);
+  if (observed === true) return { announcement: "observed" };
+  if (observed === null) {
+    log.warn("meeting chat history unavailable; trying announcement fallback", { session_id: session.id });
+  }
+  const result = await adapter.announce(session.external_bot_id, text);
+  if (result.sent) return { announcement: "accepted" };
+  log.warn("bot join announcement was not sent", { session_id: session.id, reason: result.reason ?? "failed" });
+  if (result.reason === "unsupported" || result.retryable === false) return { announcement: result.reason ?? "failed" };
+  throw new Error("bot join announcement was not accepted");
+};
 
 /**
  * One provider state, applied to one session. Idempotent: every transition is
@@ -193,11 +214,20 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
     case "capturing": {
       if (session.status !== "joining" && session.status !== "waiting_room") return session.status;
       // Tenant predicate: the session id from the row being applied.
-      const moved = await withServiceTx((db) =>
-        transition(db, session.id, ["joining", "waiting_room"], "capturing", {
+      const moved = await withServiceTx(async (db) => {
+        const admitted = await transition(db, session.id, ["joining", "waiting_room"], "capturing", {
           started_at: state.startedAt ? new Date(state.startedAt) : new Date(),
-        }),
-      );
+        });
+        const adapter = bot(session.external_bot_id);
+        if (admitted && !state.ending && !admitted.leave_requested_at && adapter.supportsAnnounce &&
+          (!state.joinMessageConfigured || adapter.hasChatMessage)) {
+          await enqueue(db, QUEUES.captureAnnounce, { session_id: admitted.id, workspace_id: admitted.workspace_id }, {
+            key: idempotencyKey(QUEUES.captureAnnounce, [admitted.id, admitted.external_bot_id]),
+            delaySeconds: 20,
+          });
+        }
+        return admitted;
+      });
       if (moved) {
         // "Joined" is said when it is true — at admission, not at dispatch.
         await notify(session.owner_user_id, {
@@ -207,11 +237,6 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
           sessionId: session.id,
           workspaceId: session.workspace_id,
         });
-        // MeetStream posts bot_message itself on admission, independent of the
-        // callback worker and its separate live-command transport.
-        if (!state.joinMessageConfigured) {
-          await announceJoin(moved).catch(() => log.warn("bot join announcement failed", { session_id: session.id }));
-        }
         // A bot avatar and its camera frame are separate provider features.
         const adapter = bot(moved.external_bot_id);
         if (adapter.showImage && moved.external_bot_id) {
@@ -801,6 +826,7 @@ const finaliseIngest: Handler = async (payload) => {
 
 export const captureHandlers: HandlerMap = {
   [QUEUES.captureDispatch]: { run: dispatchBot, deadLetterCode: "dispatch_timeout" },
+  [QUEUES.captureAnnounce]: { run: announceJoin },
   [QUEUES.captureScan]: { run: scanCaptures },
   [QUEUES.captureBotEvent]: { run: handleBotEvent },
   [QUEUES.ingestFinalise]: { run: finaliseIngest, deadLetterCode: "media_unreadable" },

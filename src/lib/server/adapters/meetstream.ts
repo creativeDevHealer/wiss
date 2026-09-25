@@ -383,12 +383,38 @@ export function meetstreamAdapter(): BotAdapter {
       if (!res.ok) throw await refusal(res, "image");
     },
 
+    async hasChatMessage(id, text) {
+      try {
+        const res = await request(`${pathFor(id)}/get_chats`);
+        if (!res.ok) return null;
+        const body = await object(res);
+        if (!Array.isArray(body.chatMessages)) return null;
+        const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+        const expected = normalize(text);
+        if (!expected) return null;
+        return body.chatMessages.some(value => value && typeof value.text === "string" && normalize(value.text).includes(expected));
+      } catch {
+        return null;
+      }
+    },
+
     async announce(id, message) {
       try {
         const res = await request(`${pathFor(id)}/send_message`, { method: "POST", body: JSON.stringify({ message }) });
-        if (res.ok) return { sent: true };
+        if (res.ok) {
+          const body = await object(res);
+          if (body.status === "accepted" &&
+            (body.bot_id === undefined || body.bot_id === decodeBotId(id)?.meetingId) &&
+            (body.command === undefined || body.command === "sendmsg")) return { sent: true };
+          log.warn("meeting chat command was not accepted", { provider: "meetstream", bot_id: id });
+          return { sent: false, reason: "failed" };
+        }
         log.warn("meeting chat command refused", { provider: "meetstream", bot_id: id, status: res.status });
-        return { sent: false, reason: [405, 422, 501].includes(res.status) ? "unsupported" : "failed" };
+        if ([405, 501].includes(res.status)) return { sent: false, reason: "unsupported" };
+        return {
+          sent: false, reason: "failed",
+          ...([400, 401, 403, 404, 422].includes(res.status) ? { retryable: false } : {}),
+        };
       } catch {
         log.warn("meeting chat command failed", { provider: "meetstream", bot_id: id });
         return { sent: false, reason: "failed" };

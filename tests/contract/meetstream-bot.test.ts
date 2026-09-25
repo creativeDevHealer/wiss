@@ -466,6 +466,30 @@ test("chat command failures are reported without logging message content or cred
   assert.equal(logs.join(" ").includes("test-meetstream-key"), false);
 });
 
+test("a successful HTTP response without an accepted chat command is a failure", async () => {
+  for (const json of [{}, { status: "failed" }, { status: "accepted", bot_id: "another-bot" }, { status: "accepted", command: "sendimg" }]) {
+    await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_message`, response: { json } }], async () => {
+      assert.deepEqual(await bot().announce(ID, "invitation"), { sent: false, reason: "failed" });
+    });
+  }
+});
+
+test("chat history distinguishes an observed message, an empty log and unavailable data", async () => {
+  for (const [response, expected] of [
+    [{ json: { chatMessages: [{ text: "Welcome!\nOpen the assistant" }] } }, true],
+    [{ json: { chatMessages: [{ text: "Another message" }] } }, false],
+    [{ json: { chatMessages: [] } }, false],
+    [{ json: { bot_message: "Open the assistant" } }, null],
+    [{ status: 404 }, null],
+    [{ timeout: true as const }, null],
+  ] as const) {
+    await withFetch([{ method: "GET", url: `${BASE}/bots/${UUID}/get_chats`, response }], async mock => {
+      assert.equal(await bot().hasChatMessage!(ID, "Open the assistant"), expected);
+      assert.equal(mock.calls[0].headers.authorization, "Token test-meetstream-key");
+    });
+  }
+});
+
 test("the video-optimized meeting cover is sent to the bot camera for the session cap", async () => {
   await withFetch([{ method: "POST", url: `${BASE}/bots/${UUID}/send_image`, response: { json: { status: "accepted" } } }], async (mock) => {
     await bot().showImage!(ID, 3600);
