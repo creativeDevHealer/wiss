@@ -159,7 +159,14 @@ function AssistantEntry({ id }: { id: string }) {
         </main>
       ) : settled && host ? (
         <>
-          {failed ? <p role="alert" className="p-3 text-sm text-[var(--ink-2)]">{t("cap.liveAssistant.windowUnavailable")}</p> : null}
+          {/* Chrome blocks a popup opened without a click, and a chat link's new
+              tab carries none. Only the user's site permission can make it automatic. */}
+          {failed ? (
+            <div role="alert" className="space-y-1 p-3 text-sm text-[var(--ink-2)]">
+              <p>{t("cap.liveAssistant.windowUnavailable")}</p>
+              <p className="text-[var(--muted)]">{t("cap.liveAssistant.windowBlockedHint")}</p>
+            </div>
+          ) : null}
           <div ref={dock} />
         </>
       ) : <main id="main" className="grid min-h-dvh place-items-center"><Spinner /></main>}
