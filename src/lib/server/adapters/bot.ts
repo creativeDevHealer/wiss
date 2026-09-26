@@ -99,6 +99,19 @@ export interface ProviderParticipant {
   response: string | null;
 }
 
+/**
+ * Who the provider says is in the meeting right now, besides this bot.
+ * Counts only: names never leave the adapter through here.
+ */
+export interface BotPresence {
+  /** Entries for anyone other than this bot, whatever their status. */
+  humans: number;
+  /** Of those, the ones still in the meeting. */
+  present: number;
+  /** Field names and status values seen, for the log. Never names. */
+  shape: { keys: string[]; statuses: string[] };
+}
+
 export type RecordingFetch =
   | { state: "ready"; body: Buffer; mime: string; recordingId: string | null }
   | { state: "pending"; detail?: string }
@@ -126,6 +139,11 @@ export interface BotAdapter {
   fetchRecording(externalBotId: string, options?: { allowAudioFallback?: boolean }): Promise<RecordingFetch>;
   transcript(externalBotId: string): Promise<ProviderTranscript>;
   participants(externalBotId: string): Promise<ProviderParticipant[]>;
+  /**
+   * Who is still in the meeting, for leaving an empty room when the
+   * provider's own timer does not. Null when the provider cannot say.
+   */
+  presence?(externalBotId: string): Promise<BotPresence | null>;
   /** Display the configured branding in the bot's camera tile, where supported. */
   showImage?(externalBotId: string, durationSeconds: number): Promise<void>;
   /** Null means the provider cannot yet supply the chat log. Never infer delivery from configuration. */

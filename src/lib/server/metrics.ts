@@ -153,6 +153,7 @@ export function captureAvailability(): number | null {
 const QUEUE_PROVIDER: Record<string, string> = {
   "capture.dispatch": "bot",
   "capture.bot_event": "bot",
+  "capture.empty_check": "bot",
   "ingest.finalise": "storage",
   "asr.batch": "asr",
   "understand.summarise": "llm",

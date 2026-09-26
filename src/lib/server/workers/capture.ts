@@ -1,6 +1,6 @@
 import "server-only";
 import { withService, withServiceTx } from "../db";
-import { enqueue, idempotencyKey, QUEUES } from "../jobs";
+import { enqueue, enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { failSession, transition, type SessionRow } from "../sessions";
 import { availableForSession } from "../quota";
 import { BUCKETS, getObject, getVerified, objectKey, putObject, removeObjects } from "../storage";
@@ -22,6 +22,8 @@ import type { Handler, HandlerMap } from "./types";
  * Two paths report what the bot is doing, and both end in applyBotState():
  *   capture.bot_event   a signed provider webhook (the fast path, §15.4);
  *   capture_scan        a poll every 30 s (the fallback when a webhook is lost).
+ * The scan also asks who is still in the meeting, and capture.empty_check
+ * removes a bot left alone past BOT_EMPTY_LEAVE_SECONDS.
  * Neither trusts the event itself for state: both ask the provider for the
  * meeting's current status and apply it with guarded transitions, so a late or
  * duplicated event is a no-op rather than a regression (§7.1, [ADR-08]).
@@ -465,6 +467,16 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   const now = Date.now();
   const started = new Date(session.started_at ?? session.status_changed_at).getTime();
   if (now - started > session.plan_cap * 1000) return requestLeave(session, "hard_cap");
+  if (await aloneInMeeting(session)) {
+    // Alone now; leave only if still alone BOT_EMPTY_LEAVE_SECONDS later. One
+    // re-check per window, so a room that empties again gets a fresh one.
+    const wait = env.botEmptyLeaveSeconds;
+    await enqueueNow(QUEUES.captureEmptyCheck, { session_id: session.id }, {
+      key: idempotencyKey(QUEUES.captureEmptyCheck, [session.id, Math.floor(now / (wait * 1000))]),
+      delaySeconds: wait,
+    });
+    return "capturing:alone";
+  }
 
   // Batch-only providers cannot supply an interim snapshot. The plan cap
   // applies to every provider, independently of transcript availability.
@@ -493,6 +505,47 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   }
   return "capturing";
 }
+
+/**
+ * Whether everyone but the bot has left. The provider is asked to leave an
+ * empty room itself (everyone_left_timeout at dispatch), but a person Google
+ * Meet removes for inactivity can leave the bot recording alone, so the scan
+ * checks too. Only a room someone was in counts: a bot early to its meeting is
+ * the provider's no-one-joined timeout's business.
+ */
+async function aloneInMeeting(session: SessionRow): Promise<boolean> {
+  const adapter = bot(session.external_bot_id);
+  if (!adapter.presence) return false;
+  const presence = await adapter.presence(session.external_bot_id!).catch((err) => {
+    console.warn(`[capture] presence ${session.id}:`, (err as Error).message);
+    return null;
+  });
+  if (!presence) return false;
+  log.info("bot presence", {
+    session_id: session.id,
+    humans: presence.humans,
+    present: presence.present,
+    keys: presence.shape.keys.join(","),
+    statuses: presence.shape.statuses.join(","),
+  });
+  return presence.humans > 0 && presence.present === 0;
+}
+
+/** capture.empty_check — the bot has been alone since the check was scheduled; leave if it still is. */
+const checkEmptyRoom: Handler = async (payload) => {
+  const sessionId = String(payload.session_id ?? "");
+  const session = await withService((db) =>
+    // Tenant predicate: the session's primary key, from the job this scan scheduled.
+    db.maybe<SessionRow>(
+      "select * from app.sessions where id = $1 and deleted_at is null and status = 'capturing' and external_bot_id is not null",
+      [sessionId],
+    ),
+  );
+  if (!session) return { skipped: "not_capturing" };
+  if (session.leave_requested_at) return { skipped: "leaving" };
+  if (!(await aloneInMeeting(session))) return { skipped: "not_alone" };
+  return { outcome: await requestLeave(session, "everyone_left") };
+};
 
 // ---------------------------------------------------------------------------
 // maintenance.capture_scan — the polling fallback
@@ -832,6 +885,7 @@ export const captureHandlers: HandlerMap = {
   [QUEUES.captureDispatch]: { run: dispatchBot, deadLetterCode: "dispatch_timeout" },
   [QUEUES.captureAnnounce]: { run: announceJoin },
   [QUEUES.captureScan]: { run: scanCaptures },
+  [QUEUES.captureEmptyCheck]: { run: checkEmptyRoom },
   [QUEUES.captureBotEvent]: { run: handleBotEvent },
   [QUEUES.ingestFinalise]: { run: finaliseIngest, deadLetterCode: "media_unreadable" },
 };

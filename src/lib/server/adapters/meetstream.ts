@@ -5,7 +5,7 @@ import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
 import { log } from "../log";
 import { meetstreamAudioBridgeToken, meetstreamLiveToken } from "./meetstream-live";
-import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotState, type ProviderTranscript } from "./bot";
+import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotPresence, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, providerErrorCode, transportKind } from "./failure";
 
 interface MeetstreamDetails {
@@ -99,6 +99,43 @@ export function parseMeetstreamTranscript(payload: unknown): ProviderTranscript 
     });
   }
   return { ...EMPTY_TRANSCRIPT, segments: segments.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms) };
+}
+
+/** A participant status that means the person is no longer in the meeting. */
+const GONE_STATUS = /(^|[^a-z])(left|leave|leaving|disconnected|removed|kicked|inactive|offline|ended|exited|gone|dropped)([^a-z]|$)/i;
+/** A leave timestamp field, in either naming style: leave_call_time, leftAt, leave_time. */
+const LEAVE_TIME_KEY = /^(leave|left)(_?call)?_?(time|at|timestamp)$/i;
+/** A boolean that is false once the person has gone: in_meeting, isInCall, is_present, active. */
+const PRESENT_FLAG_KEY = /^(is_?)?(in_?(meeting|call)|present|active)$/i;
+
+/**
+ * Who get_participants says is still in the meeting. MeetStream lists
+ * participants with a status; a person counts as gone only when an entry says
+ * so, and this bot's own entry never counts.
+ */
+export function meetstreamPresence(payload: unknown[], botName: string): BotPresence {
+  const self = botName.trim().toLowerCase();
+  const keys = new Set<string>();
+  const statuses = new Set<string>();
+  let humans = 0;
+  let present = 0;
+  for (const value of payload) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const p = value as Record<string, unknown>;
+    for (const key of Object.keys(p)) keys.add(key);
+    const name = [p.fullName, p.displayName, p.name].find((n): n is string => typeof n === "string" && !!n.trim());
+    if (p.is_bot === true || p.isBot === true || (name && name.trim().toLowerCase() === self)) continue;
+    humans++;
+    const status = typeof p.status === "string" ? p.status.trim() : "";
+    if (status) statuses.add(status.toLowerCase().slice(0, 32));
+    const left =
+      GONE_STATUS.test(status) ||
+      Object.entries(p).some(([key, v]) =>
+        (LEAVE_TIME_KEY.test(key) && ((typeof v === "string" && !!v.trim()) || (typeof v === "number" && v > 0))) ||
+        (PRESENT_FLAG_KEY.test(key) && v === false));
+    if (!left) present++;
+  }
+  return { humans, present, shape: { keys: [...keys].sort().slice(0, 40), statuses: [...statuses].sort().slice(0, 10) } };
 }
 
 export function meetstreamAdapter(): BotAdapter {
@@ -371,6 +408,15 @@ export function meetstreamAdapter(): BotAdapter {
         if (typeof name === "string" && name.trim()) names.add(name.trim());
       }
       return [...names].map((name) => ({ name, email: null, source: null, response: null }));
+    },
+
+    async presence(id) {
+      const res = await request(`${pathFor(id)}/get_participants`);
+      if (res.status === 404 || res.status === 410) return null;
+      if (!res.ok) throw await refusal(res, "participants");
+      const body = await json(res);
+      if (!Array.isArray(body)) throw new BotError("internal_error", "meetstream participants returned a malformed payload", true);
+      return meetstreamPresence(body, env.botDisplayName);
     },
 
     async showImage(id, durationSeconds) {

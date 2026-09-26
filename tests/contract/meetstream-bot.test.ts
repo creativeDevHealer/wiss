@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
-import { mapMeetstreamBot, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
+import { mapMeetstreamBot, meetstreamPresence, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
 import { meetstreamEvent } from "../../src/lib/server/adapters/meetstream-webhook";
 import { meetstreamLiveToken } from "../../src/lib/server/adapters/meetstream-live";
 import { capabilities } from "../../src/lib/server/env";
@@ -435,6 +435,50 @@ test("transcript retrieval resolves persisted transcription runs after a process
 test("participant names deduplicate without invented contact details", async () => {
   await withFetch([{ method: "GET", url: `${BASE}/bots/${UUID}/get_participants`, response: { json: [{ fullName: "Alice", displayName: "A" }, { displayName: "Bob" }, { fullName: "Alice" }] } }], async () => {
     assert.deepEqual(await bot().participants(ID), ["Alice", "Bob"].map((name) => ({ name, email: null, source: null, response: null })));
+  });
+});
+
+test("presence counts people still in the meeting, never the bot itself", () => {
+  const BOT = "Wiss Notetaker (recording)";
+  const counts = (entries: unknown[]) => {
+    const { humans, present } = meetstreamPresence(entries, BOT);
+    return { humans, present };
+  };
+  // The one person was removed by Google Meet for inactivity: the bot is alone.
+  assert.deepEqual(counts([{ fullName: BOT, status: "active" }, { fullName: "Alice", status: "left" }]), { humans: 1, present: 0 });
+  assert.deepEqual(counts([{ displayName: BOT, status: "active" }, { fullName: "Alice", status: "active" }]), { humans: 1, present: 1 });
+  // Nobody has joined yet: not an emptied room, so not this check's business.
+  assert.deepEqual(counts([{ fullName: BOT, status: "active" }]), { humans: 0, present: 0 });
+  assert.deepEqual(counts([]), { humans: 0, present: 0 });
+  // Rejoining leaves an old "left" entry beside a live one.
+  assert.deepEqual(counts([{ fullName: "Alice", status: "left" }, { fullName: "Alice", status: "joined" }]), { humans: 2, present: 1 });
+  for (const status of ["LEFT", "user_left", "disconnected", "inactive", "removed"]) {
+    assert.equal(counts([{ fullName: "Alice", status }]).present, 0, status);
+  }
+  for (const status of ["active", "joined", "in_meeting", ""]) {
+    assert.equal(counts([{ fullName: "Alice", status }]).present, 1, status);
+  }
+  assert.equal(counts([{ fullName: "Alice", leave_call_time: "2026-09-26T05:10:00Z" }]).present, 0);
+  assert.equal(counts([{ fullName: "Alice", leave_call_time: null, join_call_time: "2026-09-26T05:00:00Z" }]).present, 1);
+  assert.equal(counts([{ fullName: "Alice", in_meeting: false }]).present, 0);
+  assert.equal(counts([{ fullName: "Other bot", is_bot: true }]).humans, 0);
+  assert.equal(counts([null, "x", [1]]).humans, 0);
+});
+
+test("presence reports field names and statuses for the log, never names", () => {
+  const { shape } = meetstreamPresence([{ fullName: "Alice Secret", displayName: "Alice", status: "Left", streamId: "s1" }], "Bot");
+  assert.deepEqual(shape, { keys: ["displayName", "fullName", "status", "streamId"], statuses: ["left"] });
+  assert.ok(!JSON.stringify(shape).includes("Alice"));
+});
+
+test("presence reads get_participants, and a missing list is unknown", async () => {
+  await withFetch([{ method: "GET", url: `${BASE}/bots/${UUID}/get_participants`, response: { json: [{ fullName: "Wiss Notetaker (recording)", status: "active" }, { fullName: "Alice", status: "left" }] } }], async () => {
+    const presence = await bot().presence!(ID);
+    assert.equal(presence?.humans, 1);
+    assert.equal(presence?.present, 0);
+  });
+  await withFetch([{ method: "GET", url: `${BASE}/bots/${UUID}/get_participants`, response: { status: 404, json: { detail: "not found" } } }], async () => {
+    assert.equal(await bot().presence!(ID), null);
   });
 });
 

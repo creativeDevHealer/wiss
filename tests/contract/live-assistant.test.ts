@@ -136,9 +136,88 @@ test("MeetStream capture scans do not request a silence-based leave", async () =
     await withFetch([{
       method: "GET", url: `${BOT_URL}/detail`,
       response: { json: { bot_details: { BotID: BOT_ID, Status: "Recording" } } },
+    }, {
+      method: "GET", url: `${BOT_URL}/get_participants`,
+      response: { json: [{ fullName: "Wiss Notetaker (recording)", status: "active" }, { fullName: "Alice", status: "active" }] },
     }], async (mock) => {
       assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:capturing`] });
-      assert.equal(mock.calls.length, 1, "no remove_bot or transcript request");
+      assert.deepEqual(mock.calls.map((call) => call.url), [`${BOT_URL}/detail`, `${BOT_URL}/get_participants`], "no remove_bot or transcript request");
+    });
+  });
+});
+
+const BOT_ENTRY = { fullName: "Wiss Notetaker (recording)", status: "active" };
+const participants = (json: unknown[]) => ({ method: "GET" as const, url: `${BOT_URL}/get_participants`, response: { json } });
+const recording = { method: "GET" as const, url: `${BOT_URL}/detail`, response: { json: { bot_details: { BotID: BOT_ID, Status: "Recording" } } } };
+const emptyCheckJob: JobRow = { id: 3, queue: QUEUES.captureEmptyCheck, payload: { session_id: SESSION }, idempotency_key: "empty-test", attempts: 1, max_attempts: 3 };
+const runEmptyCheck = () => captureHandlers[QUEUES.captureEmptyCheck].run(emptyCheckJob.payload, emptyCheckJob);
+
+test("a scan that finds the bot alone schedules a delayed re-check instead of leaving at once", async () => {
+  const enqueued: unknown[][] = [];
+  await withDatabase((sql, params) => {
+    if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "capturing", started_at: new Date(Date.now() - 10 * 60_000) }];
+    if (sql.startsWith("insert into jobs.queue")) { enqueued.push([...params]); return []; }
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    // Google Meet removed the only person for inactivity; the bot stayed.
+    await withFetch([recording, participants([BOT_ENTRY, { fullName: "Alice", status: "left" }])], async (mock) => {
+      assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:capturing:alone`] });
+      assert.ok(!mock.calls.some((call) => call.url.endsWith("/remove_bot")), "the leave waits for the re-check");
+    });
+  });
+  assert.equal(enqueued.length, 1);
+  assert.equal(enqueued[0][0], QUEUES.captureEmptyCheck);
+  assert.deepEqual(JSON.parse(String(enqueued[0][1])), { session_id: SESSION });
+  assert.equal(enqueued[0][3], 60, "BOT_EMPTY_LEAVE_SECONDS");
+});
+
+test("a bot early to its meeting is not an empty room", async () => {
+  await withDatabase((sql) => {
+    if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "capturing", started_at: new Date(Date.now() - 2 * 60_000) }];
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    for (const list of [[BOT_ENTRY], []]) {
+      await withFetch([recording, participants(list)], async () => {
+        assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:capturing`] });
+      });
+    }
+  });
+});
+
+test("the re-check removes a bot still alone, and spares one someone rejoined", async () => {
+  let leaveRequested = 0;
+  const answer = (sql: string, params: readonly unknown[]) => {
+    if (sql.startsWith("select * from app.sessions where id = $1")) {
+      assert.deepEqual(params, [SESSION]);
+      return [{ ...row, status: "capturing", started_at: new Date(Date.now() - 10 * 60_000) }];
+    }
+    if (sql.startsWith("update app.sessions set leave_requested_at")) { leaveRequested++; return []; }
+    throw new Error(`Unexpected query: ${sql}`);
+  };
+  await withDatabase(answer, async () => {
+    await withFetch([participants([BOT_ENTRY, { fullName: "Alice", status: "active" }])], async (mock) => {
+      assert.deepEqual(await runEmptyCheck(), { skipped: "not_alone" });
+      assert.ok(!mock.calls.some((call) => call.url.endsWith("/remove_bot")));
+    });
+    await withFetch([
+      participants([BOT_ENTRY, { fullName: "Alice", status: "left" }]),
+      { method: "GET", url: `${BOT_URL}/remove_bot`, response: { json: { success: true } } },
+    ], async (mock) => {
+      assert.deepEqual(await runEmptyCheck(), { outcome: "leaving:everyone_left" });
+      assert.equal(mock.calls.filter((call) => call.url.endsWith("/remove_bot")).length, 1);
+    });
+  });
+  assert.equal(leaveRequested, 1);
+});
+
+test("the re-check does nothing once the meeting has moved on", async () => {
+  await withDatabase((sql) => {
+    if (sql.startsWith("select * from app.sessions where id = $1")) return [];
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([], async (mock) => {
+      assert.deepEqual(await runEmptyCheck(), { skipped: "not_capturing" });
+      assert.equal(mock.calls.length, 0);
     });
   });
 });

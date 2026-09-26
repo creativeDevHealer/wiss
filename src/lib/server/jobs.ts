@@ -14,6 +14,8 @@ export const QUEUES = {
   captureDispatch: "capture.dispatch",
   captureAnnounce: "capture.announce",
   captureScan: "maintenance.capture_scan",
+  /** A delayed re-check that the bot is alone before it is asked to leave. */
+  captureEmptyCheck: "capture.empty_check",
   ingestFinalise: "ingest.finalise",
   asrBatch: "asr.batch",
   summarise: "understand.summarise",
@@ -85,6 +87,8 @@ const EXPONENTIAL = (capSeconds: number) => (attempt: number) =>
 const POLICIES: Record<string, Policy> = {
   [QUEUES.captureDispatch]: { maxAttempts: 3, backoff: FIXED(10) },
   [QUEUES.captureAnnounce]: { maxAttempts: 4, backoff: FIXED(30) },
+  // An empty room is re-checked on the next scan anyway; a stale retry is pointless.
+  [QUEUES.captureEmptyCheck]: { maxAttempts: 3, backoff: FIXED(20) },
   [QUEUES.ingestFinalise]: { maxAttempts: 6, backoff: EXPONENTIAL(600) },
   [QUEUES.asrBatch]: { maxAttempts: 3, backoff: EXPONENTIAL(900) },
   [QUEUES.summarise]: { maxAttempts: 3, backoff: EXPONENTIAL(300) },
