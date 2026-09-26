@@ -150,8 +150,8 @@ test("MeetStream capture scans do not request a silence-based leave", async () =
 const BOT_ENTRY = { fullName: "Wiss Notetaker (recording)", status: "active" };
 const participants = (json: unknown[]) => ({ method: "GET" as const, url: `${BOT_URL}/get_participants`, response: { json } });
 const recording = { method: "GET" as const, url: `${BOT_URL}/detail`, response: { json: { bot_details: { BotID: BOT_ID, Status: "Recording" } } } };
-const emptyCheckJob: JobRow = { id: 3, queue: QUEUES.captureEmptyCheck, payload: { session_id: SESSION }, idempotency_key: "empty-test", attempts: 1, max_attempts: 3 };
-const runEmptyCheck = () => captureHandlers[QUEUES.captureEmptyCheck].run(emptyCheckJob.payload, emptyCheckJob);
+const emptyCheckJob: JobRow = { id: 3, queue: QUEUES.captureEmptyCheck, payload: { session_id: SESSION, humans: 1 }, idempotency_key: "empty-test", attempts: 1, max_attempts: 3 };
+const runEmptyCheck = (payload: Record<string, unknown> = emptyCheckJob.payload) => captureHandlers[QUEUES.captureEmptyCheck].run(payload, { ...emptyCheckJob, payload });
 
 test("a scan that finds the bot alone schedules a delayed re-check instead of leaving at once", async () => {
   const enqueued: unknown[][] = [];
@@ -168,7 +168,7 @@ test("a scan that finds the bot alone schedules a delayed re-check instead of le
   });
   assert.equal(enqueued.length, 1);
   assert.equal(enqueued[0][0], QUEUES.captureEmptyCheck);
-  assert.deepEqual(JSON.parse(String(enqueued[0][1])), { session_id: SESSION });
+  assert.deepEqual(JSON.parse(String(enqueued[0][1])), { session_id: SESSION, humans: 1 });
   assert.equal(enqueued[0][3], 60, "BOT_EMPTY_LEAVE_SECONDS");
 });
 
@@ -242,11 +242,17 @@ test("the re-check removes a bot still alone, and spares one someone rejoined", 
     throw new Error(`Unexpected query: ${sql}`);
   };
   await withDatabase(answer, async () => {
-    await withFetch([participants([BOT_ENTRY, { fullName: "Alice", status: "active" }])], async (mock) => {
+    await withFetch([recording, participants([BOT_ENTRY, { fullName: "Alice", status: "active" }])], async (mock) => {
       assert.deepEqual(await runEmptyCheck(), { skipped: "not_alone" });
       assert.ok(!mock.calls.some((call) => call.url.endsWith("/remove_bot")));
     });
+    // Alice came back and left again during the wait: a fresh wait, not a leave.
+    await withFetch([recording, participants([BOT_ENTRY, { fullName: "Alice", status: "left" }, { fullName: "Alice", status: "left" }])], async (mock) => {
+      assert.deepEqual(await runEmptyCheck(), { skipped: "changed" });
+      assert.ok(!mock.calls.some((call) => call.url.endsWith("/remove_bot")));
+    });
     await withFetch([
+      recording,
       participants([BOT_ENTRY, { fullName: "Alice", status: "left" }]),
       { method: "GET", url: `${BOT_URL}/remove_bot`, response: { json: { success: true } } },
     ], async (mock) => {
@@ -255,6 +261,21 @@ test("the re-check removes a bot still alone, and spares one someone rejoined", 
     });
   });
   assert.equal(leaveRequested, 1);
+});
+
+test("the re-check leaves a bot the provider has already stopped alone", async () => {
+  for (const [provider_completed_at, status] of [[new Date(), "Recording"], [null, "Leaving"], [null, "Stopped"]] as const) {
+    await withDatabase((sql) => {
+      if (sql.startsWith("select * from app.sessions where id = $1")) return [{ ...row, status: "capturing", started_at: new Date(Date.now() - 10 * 60_000), provider_completed_at }];
+      throw new Error(`Unexpected query: ${sql}`);
+    }, async () => {
+      await withFetch([{ method: "GET", url: `${BOT_URL}/detail`, response: { json: { bot_details: { BotID: BOT_ID, Status: status } } } }], async (mock) => {
+        const result = (await runEmptyCheck()) as { skipped?: string };
+        assert.ok(result.skipped === "leaving" || result.skipped === "not_capturing", JSON.stringify(result));
+        assert.ok(!mock.calls.some((call) => /get_participants|remove_bot/.test(call.url)));
+      });
+    });
+  }
 });
 
 test("the re-check does nothing once the meeting has moved on", async () => {

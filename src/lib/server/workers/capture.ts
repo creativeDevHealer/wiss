@@ -467,11 +467,12 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   const now = Date.now();
   const started = new Date(session.started_at ?? session.status_changed_at).getTime();
   if (now - started > session.plan_cap * 1000) return requestLeave(session, "hard_cap");
-  if (await aloneInMeeting(session)) {
+  const alone = await aloneInMeeting(session);
+  if (alone) {
     // Alone now; leave only if still alone BOT_EMPTY_LEAVE_SECONDS later. One
     // re-check per window, so a room that empties again gets a fresh one.
     const wait = env.botEmptyLeaveSeconds;
-    await enqueueNow(QUEUES.captureEmptyCheck, { session_id: session.id }, {
+    await enqueueNow(QUEUES.captureEmptyCheck, { session_id: session.id, humans: alone.humans }, {
       key: idempotencyKey(QUEUES.captureEmptyCheck, [session.id, Math.floor(now / (wait * 1000))]),
       delaySeconds: wait,
     });
@@ -519,14 +520,14 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
  * list when they go. Seeing anyone cancels a pending re-check, so the bot
  * leaves only if no scan saw a person for the whole wait.
  */
-async function aloneInMeeting(session: SessionRow): Promise<boolean> {
+async function aloneInMeeting(session: SessionRow): Promise<{ humans: number } | null> {
   const adapter = bot(session.external_bot_id);
-  if (!adapter.presence) return false;
+  if (!adapter.presence) return null;
   const presence = await adapter.presence(session.external_bot_id!).catch((err) => {
     console.warn(`[capture] presence ${session.id}:`, (err as Error).message);
     return null;
   });
-  if (!presence) return false;
+  if (!presence) return null;
   log.info("bot presence", {
     session_id: session.id,
     humans: presence.humans,
@@ -548,10 +549,10 @@ async function aloneInMeeting(session: SessionRow): Promise<boolean> {
         [session.id, captureStart],
       );
     }).catch((err) => console.warn(`[capture] presence record ${session.id}:`, (err as Error).message));
-    return false;
+    return null;
   }
   const seenThisCapture = !!session.humans_seen_at && new Date(session.humans_seen_at) >= captureStart;
-  return presence.humans > 0 || seenThisCapture;
+  return presence.humans > 0 || seenThisCapture ? { humans: presence.humans } : null;
 }
 
 /**
@@ -569,8 +570,16 @@ const checkEmptyRoom: Handler = async (payload) => {
     ),
   );
   if (!session) return { skipped: "not_capturing" };
-  if (session.leave_requested_at) return { skipped: "leaving" };
-  if (!(await aloneInMeeting(session))) return { skipped: "not_alone" };
+  if (session.leave_requested_at || session.provider_completed_at) return { skipped: "leaving" };
+  // The row stays 'capturing' through the recording grace window: ask the
+  // provider, as the scan does, whether the bot is still in the meeting.
+  const state = await bot(session.external_bot_id).status(session.external_bot_id!);
+  if (state.state !== "capturing" || state.ending) return { skipped: "not_capturing" };
+  const alone = await aloneInMeeting(session);
+  if (!alone) return { skipped: "not_alone" };
+  // More entries than the scan saw: someone came and went during the wait.
+  // The next scan starts a fresh one from their departure.
+  if (alone.humans > Number(payload.humans ?? 0)) return { skipped: "changed" };
   return { outcome: await requestLeave(session, "everyone_left") };
 };
 

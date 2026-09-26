@@ -108,18 +108,41 @@ export function parseMeetstreamTranscript(payload: unknown): ProviderTranscript 
  */
 const GONE_STATUS = /(^|[^a-z])(left|leave|leaving|disconnected|removed|kicked|offline|ended|exited|gone|dropped)([^a-z]|$)/i;
 const NOT_IN_STATUS = /(^|[^a-z])not_?(in|present|joined)([^a-z]|$)/i;
-/** A leave timestamp field, in either naming style: leave_call_time, leftAt, leave_time. */
+/** A status that says the person is there now; it outranks any leftover leave time. */
+const PRESENT_STATUS = /(^|[^a-z])(active|joined|in_?meeting|in_?call|present|connected|online|speaking|muted|unmuted)([^a-z]|$)/i;
+/** Timestamp fields, in either naming style: leave_call_time, leftAt, join_time. */
 const LEAVE_TIME_KEY = /^(leave|left)(_?call)?_?(time|at|timestamp)$/i;
-/** A boolean that is false once the person has gone: in_meeting, isInCall, is_present. */
+const JOIN_TIME_KEY = /^(join|joined)(_?call)?_?(time|at|timestamp)$/i;
+/** A boolean for being in the meeting: in_meeting, isInCall, is_present. */
 const PRESENT_FLAG_KEY = /^(is_?)?(in_?(meeting|call)|present)$/i;
+/**
+ * Other notetakers. Two recording bots would otherwise keep each other in an
+ * empty meeting; "notetaker" also covers this bot under any display name.
+ */
+const BOT_NAME = /(^|[^a-z])(notetaker|note taker|otter(\.ai)?|fireflies|fathom|read\.ai|tl;?dv|meetgeek|avoma|bot)([^a-z]|$)/i;
+
+/** A timestamp as milliseconds, or null for a placeholder ("None", "", 0) that names no time. */
+function instant(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value < 1e12 ? value * 1000 : value;
+  if (typeof value !== "string" || !/\d{4}-\d{2}-\d{2}/.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** "Name (You)" and "Name" are the same entry; so is a renamed "Wiss Notetaker". */
+function sameName(a: string, b: string): boolean {
+  const bare = (n: string) => n.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+  return !!bare(a) && bare(a) === bare(b);
+}
 
 /**
  * Who get_participants says is still in the meeting. MeetStream lists
- * participants with a status; a person counts as gone only when an entry says
- * so, and this bot's own entry never counts.
+ * participants with a status. A person counts as gone only on clear evidence
+ * — a departure status, a not-in-meeting flag, or a leave time later than
+ * their join time — and a status saying they are there outranks a stale leave
+ * time. This bot's own entry and other notetakers never count.
  */
 export function meetstreamPresence(payload: unknown[], botName: string): BotPresence {
-  const self = botName.trim().toLowerCase();
   const keys = new Set<string>();
   const statuses = new Set<string>();
   let humans = 0;
@@ -129,17 +152,20 @@ export function meetstreamPresence(payload: unknown[], botName: string): BotPres
     const p = value as Record<string, unknown>;
     for (const key of Object.keys(p)) keys.add(key);
     const name = [p.fullName, p.displayName, p.name].find((n): n is string => typeof n === "string" && !!n.trim());
-    if (p.is_bot === true || p.isBot === true || (name && name.trim().toLowerCase() === self)) continue;
+    if (p.is_bot === true || p.isBot === true || (name && (sameName(name, botName) || BOT_NAME.test(name)))) continue;
     humans++;
     const status = typeof p.status === "string" ? p.status.trim() : "";
     if (status) statuses.add(status.toLowerCase().slice(0, 32));
     const words = status.replace(/([a-z])([A-Z])/g, "$1_$2");
-    const left =
-      GONE_STATUS.test(words) || NOT_IN_STATUS.test(words) ||
-      Object.entries(p).some(([key, v]) =>
-        (LEAVE_TIME_KEY.test(key) && ((typeof v === "string" && !!v.trim()) || (typeof v === "number" && v > 0))) ||
-        (PRESENT_FLAG_KEY.test(key) && v === false));
-    if (!left) present++;
+    const entries = Object.entries(p);
+    const flag = entries.find(([key, v]) => PRESENT_FLAG_KEY.test(key) && typeof v === "boolean")?.[1] as boolean | undefined;
+    const latest = (key: RegExp) => Math.max(-1, ...entries.filter(([k]) => key.test(k)).map(([, v]) => instant(v) ?? -1));
+    const leftAt = latest(LEAVE_TIME_KEY);
+    let gone: boolean;
+    if (GONE_STATUS.test(words) || NOT_IN_STATUS.test(words)) gone = true;
+    else if (PRESENT_STATUS.test(words) || flag === true) gone = false;
+    else gone = flag === false || (leftAt > 0 && leftAt > latest(JOIN_TIME_KEY));
+    if (!gone) present++;
   }
   return { humans, present, shape: { keys: [...keys].sort().slice(0, 40), statuses: [...statuses].sort().slice(0, 10) } };
 }

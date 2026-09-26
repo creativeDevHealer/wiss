@@ -463,7 +463,22 @@ test("presence counts people still in the meeting, never the bot itself", () => 
   assert.equal(counts([{ fullName: "Alice", leave_call_time: "2026-09-26T05:10:00Z" }]).present, 0);
   assert.equal(counts([{ fullName: "Alice", leave_call_time: null, join_call_time: "2026-09-26T05:00:00Z" }]).present, 1);
   assert.equal(counts([{ fullName: "Alice", in_meeting: false }]).present, 0);
+  assert.equal(counts([{ fullName: "Alice", in_meeting: true, leave_call_time: "2026-09-26T05:10:00Z" }]).present, 1);
+  // A rejoin that updates one entry keeps the old leave time: the status wins,
+  // and without one the later of join and leave does.
+  assert.equal(counts([{ fullName: "Alice", status: "active", join_call_time: "2026-09-26T05:11:00Z", leave_call_time: "2026-09-26T05:10:00Z" }]).present, 1);
+  assert.equal(counts([{ fullName: "Alice", join_call_time: "2026-09-26T05:11:00Z", leave_call_time: "2026-09-26T05:10:00Z" }]).present, 1);
+  assert.equal(counts([{ fullName: "Alice", join_call_time: "2026-09-26T05:00:00Z", leave_call_time: "2026-09-26T05:10:00Z" }]).present, 0);
+  assert.equal(counts([{ fullName: "Alice", join_call_time: 1790000000, leave_call_time: 1790000600 }]).present, 0);
+  for (const placeholder of ["None", "null", "0", " "]) {
+    assert.equal(counts([{ fullName: "Alice", leave_call_time: placeholder }]).present, 1, placeholder);
+  }
   assert.equal(counts([{ fullName: "Other bot", is_bot: true }]).humans, 0);
+  // This bot under a suffix or a new name, and other notetakers, are not people.
+  for (const name of [`${BOT} (You)`, "Wiss Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Read.ai meeting notes", "tl;dv"]) {
+    assert.equal(counts([{ fullName: name, status: "active" }]).humans, 0, name);
+  }
+  assert.deepEqual(counts([BOT, "Otter.ai", "Alice"].map((fullName, i) => ({ fullName, status: i === 2 ? "left" : "active" }))), { humans: 1, present: 0 });
   assert.equal(counts([null, "x", [1]]).humans, 0);
 });
 
