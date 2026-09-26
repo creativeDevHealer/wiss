@@ -12,6 +12,7 @@ import {
   TriangleAlert,
   Users,
 } from "@/components/icons";
+import { EmbeddedCheckoutDialog, type EmbeddedCheckoutSession } from "@/components/billing/EmbeddedCheckoutDialog";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Chip, Field, Input, Pill, SectionCard, Toggle } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -898,13 +899,24 @@ function TopUpCard({ plan, isAdmin }: { plan: LivePlan | null; isAdmin: boolean 
   const [hours, setHours] = useState(5);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
+  const [embedded, setEmbedded] = useState<EmbeddedCheckoutSession | null>(null);
   const rate = plan && plan.overage_cents_hour > 0 ? plan.overage_cents_hour : null;
 
-  async function buy() {
+  async function buy(hosted = false) {
     setBusy(true);
     setNote(null);
     try {
-      const res = await api<{ url: string }>("/billing/topup", { method: "POST", json: { hours } });
+      const res = await api<{ url: string | null; client_secret?: string | null; publishable_key?: string | null }>(
+        "/billing/topup",
+        { method: "POST", json: { hours, ...(hosted ? { hosted: true } : {}) } },
+      );
+      // The card form in a dialog here; the provider's own page only as a fallback.
+      if (res.client_secret && res.publishable_key) {
+        setEmbedded({ clientSecret: res.client_secret, publishableKey: res.publishable_key });
+        setBusy(false);
+        return;
+      }
+      if (!res.url) throw new Error("no checkout page");
       window.location.href = res.url;
     } catch (err) {
       setNote({ tone: "error", text: errorText(t, err, "plat.billing.topup.failed") });
@@ -951,6 +963,16 @@ function TopUpCard({ plan, isAdmin }: { plan: LivePlan | null; isAdmin: boolean 
           {t("plat.billing.topup.cardSaved")}
         </p>
         <NoteLine note={note} />
+        <EmbeddedCheckoutDialog
+          session={embedded}
+          onClose={() => setEmbedded(null)}
+          // Paid: the page reloads with the success note and the new balance.
+          onComplete={() => window.location.assign("/settings?tab=billing&topup=success")}
+          onFallback={() => {
+            setEmbedded(null);
+            void buy(true);
+          }}
+        />
         <Button size="sm" onClick={() => void buy()} disabled={busy || !isAdmin || rate === null}>
           {busy ? t("plat.billing.topup.opening") : t("plat.billing.topup.pay")}
         </Button>

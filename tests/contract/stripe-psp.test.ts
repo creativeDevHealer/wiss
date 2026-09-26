@@ -60,6 +60,7 @@ test("createSubscriptionCheckout posts a card-gated trial checkout, form-encoded
     assert.deepEqual(result, {
       id: "cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ",
       url: "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ#fidkdWxOYHwnPyd1blpxYHZxWjA0",
+      clientSecret: null,
     });
 
     assert.equal(mock.calls.length, 1);
@@ -120,6 +121,51 @@ test("createPaymentCheckout prices inline in lower-case currency and keeps the c
     assert.equal(form.get("payment_intent_data[metadata][workspace_id]"), WS);
     assert.equal(form.get("custom_text[submit][message]"), null);
     assert.equal(mock.calls[0].headers["idempotency-key"], `topup:${WS}:1`);
+  });
+});
+
+test("an embedded checkout asks for Stripe's form in the page and returns its client secret", async () => {
+  // Stripe's embedded session: no hosted url, a client secret for Stripe.js.
+  const embedded = {
+    ...(fixture("stripe", "checkout-session") as Record<string, unknown>),
+    ui_mode: "embedded",
+    url: null,
+    client_secret: "cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ_secret_Zyx987",
+  };
+  const RETURN = "https://app.wiss.test/settings?tab=billing&checkout=success";
+  await withFetch([
+    { method: "POST", url: `${API}/checkout/sessions`, response: { json: embedded } },
+    { method: "POST", url: `${API}/checkout/sessions`, response: { json: embedded } },
+  ], async (mock) => {
+    const result = await psp().createSubscriptionCheckout({ ...CHECKOUT_INPUT, embedded: { returnUrl: RETURN } });
+    assert.deepEqual(result, {
+      id: "cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ",
+      url: null,
+      clientSecret: "cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ_secret_Zyx987",
+    });
+    const form = formBody(mock.calls[0]);
+    assert.equal(form.get("ui_mode"), "embedded");
+    assert.equal(form.get("return_url"), RETURN);
+    assert.equal(form.get("redirect_on_completion"), "if_required");
+    // Stripe rejects success_url and cancel_url on an embedded session.
+    assert.equal(form.get("success_url"), null);
+    assert.equal(form.get("cancel_url"), null);
+    // The rest of the checkout is unchanged: the same trial, terms and metadata.
+    assert.equal(form.get("mode"), "subscription");
+    assert.equal(form.get("subscription_data[trial_end]"), "1758264000");
+    assert.equal(form.get("custom_text[submit][message]"), CHECKOUT_INPUT.submitMessage);
+
+    await psp().createPaymentCheckout({
+      embedded: { returnUrl: "https://app.wiss.test/settings?tab=billing&topup=success" },
+      unitAmountAgorot: 4500, quantity: 2, currency: "ILS", productName: "10 שעות", description: "שעות",
+      customerId: CUS, customerEmail: "dana@example.com", saveCard: true,
+      successUrl: "https://app.wiss.test/billing?topup=ok", cancelUrl: "https://app.wiss.test/billing",
+      clientReferenceId: WS, metadata: { workspace_id: WS, kind: "topup" }, submitMessage: null, idempotencyKey: `topup:${WS}:2`,
+    });
+    const topup = formBody(mock.calls[1]);
+    assert.equal(topup.get("ui_mode"), "embedded");
+    assert.equal(topup.get("mode"), "payment");
+    assert.equal(topup.get("success_url"), null);
   });
 });
 

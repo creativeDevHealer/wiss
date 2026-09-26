@@ -53,8 +53,19 @@ export interface PspPaymentMethod {
 
 export interface PspCheckout {
   id: string;
-  url: string;
+  /** The provider's hosted page; null for an embedded checkout. */
+  url: string | null;
+  /** What the browser mounts the provider's embedded form with; null for a hosted page. */
+  clientSecret: string | null;
 }
+
+/**
+ * Where a checkout shows its card form. Hosted: the provider's own page, which
+ * returns to successUrl or cancelUrl. Embedded: the provider's form inside a
+ * dialog on this site; returnUrl is used only when a payment method has to
+ * leave the page (a bank redirect), otherwise the dialog reports completion.
+ */
+export type CheckoutPage = { embedded: { returnUrl: string } } | { embedded?: undefined };
 
 export type PspEvent =
   | {
@@ -114,8 +125,8 @@ export interface PaymentProvider {
   readonly name: string;
   readonly configured: boolean;
 
-  /** A hosted page that starts a subscription; card entry happens there. */
-  createSubscriptionCheckout(input: {
+  /** A checkout that starts a subscription; card entry happens there. */
+  createSubscriptionCheckout(input: CheckoutPage & {
     priceId: string;
     customerId: string | null;
     customerEmail: string;
@@ -134,8 +145,8 @@ export interface PaymentProvider {
     idempotencyKey: string;
   }): Promise<PspCheckout>;
 
-  /** A hosted page for a one-off purchase (top-up hours). */
-  createPaymentCheckout(input: {
+  /** A checkout for a one-off purchase (top-up hours). */
+  createPaymentCheckout(input: CheckoutPage & {
     unitAmountAgorot: number;
     quantity: number;
     currency: string;
@@ -276,6 +287,17 @@ function withMetadata(prefix: string, metadata: Record<string, string>): Record<
   return out;
 }
 
+/** Stripe's fields for where the card form lives: its hosted page, or embedded in ours. */
+function pageFields(input: CheckoutPage & { successUrl: string; cancelUrl: string }): Record<string, string> {
+  if (!input.embedded) return { success_url: input.successUrl, cancel_url: input.cancelUrl };
+  return {
+    ui_mode: "embedded",
+    return_url: input.embedded.returnUrl,
+    // Cards and wallets finish inside the form; only redirect-based methods leave.
+    redirect_on_completion: "if_required",
+  };
+}
+
 function stripeProvider(): PaymentProvider {
   return {
     name: "stripe",
@@ -288,8 +310,7 @@ function stripeProvider(): PaymentProvider {
         mode: "subscription",
         "line_items[0][price]": input.priceId,
         "line_items[0][quantity]": "1",
-        success_url: input.successUrl,
-        cancel_url: input.cancelUrl,
+        ...pageFields(input),
         client_reference_id: input.clientReferenceId,
         // Card required even for a trial: a card-gated trial is what FR-BIL-016 describes.
         payment_method_collection: "always",
@@ -304,11 +325,11 @@ function stripeProvider(): PaymentProvider {
         form["subscription_data[trial_settings][end_behavior][missing_payment_method]"] = "cancel";
       }
       if (input.submitMessage) form["custom_text[submit][message]"] = input.submitMessage.slice(0, 1200);
-      const session = await stripe<{ id: string; url: string }>("checkout/sessions", {
+      const session = await stripe<{ id: string; url: string | null; client_secret?: string | null }>("checkout/sessions", {
         form,
         idempotencyKey: input.idempotencyKey,
       });
-      return { id: session.id, url: session.url };
+      return { id: session.id, url: session.url ?? null, clientSecret: session.client_secret ?? null };
     },
 
     async createPaymentCheckout(input) {
@@ -319,8 +340,7 @@ function stripeProvider(): PaymentProvider {
         "line_items[0][price_data][product_data][name]": input.productName,
         "line_items[0][price_data][product_data][description]": input.description,
         "line_items[0][quantity]": String(input.quantity),
-        success_url: input.successUrl,
-        cancel_url: input.cancelUrl,
+        ...pageFields(input),
         client_reference_id: input.clientReferenceId,
         ...withMetadata("metadata", input.metadata),
         // The payment itself carries the workspace too, so payment events resolve.
@@ -331,11 +351,11 @@ function stripeProvider(): PaymentProvider {
       };
       if (input.saveCard) form["payment_intent_data[setup_future_usage]"] = "off_session";
       if (input.submitMessage) form["custom_text[submit][message]"] = input.submitMessage.slice(0, 1200);
-      const session = await stripe<{ id: string; url: string }>("checkout/sessions", {
+      const session = await stripe<{ id: string; url: string | null; client_secret?: string | null }>("checkout/sessions", {
         form,
         idempotencyKey: input.idempotencyKey,
       });
-      return { id: session.id, url: session.url };
+      return { id: session.id, url: session.url ?? null, clientSecret: session.client_secret ?? null };
     },
 
     async ensureRecurringPrice(input) {

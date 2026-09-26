@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
+import { EmbeddedCheckoutDialog, type EmbeddedCheckoutSession } from "@/components/billing/EmbeddedCheckoutDialog";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -93,6 +94,7 @@ function Checkout() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TKey | null>(null);
   const [changed, setChanged] = useState(false);
+  const [embedded, setEmbedded] = useState<EmbeddedCheckoutSession | null>(null);
 
   const money = (agorot: number | null | undefined) => formatAgorot(agorot, t.locale);
   const date = (iso: string) => formatIsraelDate(iso, t.locale);
@@ -168,14 +170,25 @@ function Checkout() {
 
   const cadence = t(quote.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly");
 
-  async function pay() {
+  async function pay(hosted = false) {
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ url?: string; updated?: boolean }>("/billing/checkout", {
+      const res = await api<{
+        url?: string | null;
+        client_secret?: string | null;
+        publishable_key?: string | null;
+        updated?: boolean;
+      }>("/billing/checkout", {
         method: "POST",
-        json: { plan_code: code, interval, accepted_terms: true },
+        json: { plan_code: code, interval, accepted_terms: true, ...(hosted ? { hosted: true } : {}) },
       });
+      // The card form in a dialog here; the provider's own page only as a fallback.
+      if (res.client_secret && res.publishable_key) {
+        setEmbedded({ clientSecret: res.client_secret, publishableKey: res.publishable_key });
+        setBusy(false);
+        return;
+      }
       if (res.url) {
         window.location.href = res.url;
         return;
@@ -204,6 +217,16 @@ function Checkout() {
   return (
     <>
       <PageHeader title={t("plat.checkout.title")} backHref="/pricing" />
+      <EmbeddedCheckoutDialog
+        session={embedded}
+        onClose={() => setEmbedded(null)}
+        // Paid: the billing page says so and reloads as the webhook lands.
+        onComplete={() => window.location.assign("/settings?tab=billing&checkout=success")}
+        onFallback={() => {
+          setEmbedded(null);
+          void pay(true);
+        }}
+      />
       <main id="main" className="mx-auto max-w-xl px-6 py-8">
         <section className="surface p-6" aria-labelledby="checkout-title">
           <h2 id="checkout-title" className="text-[1.25rem] font-extrabold text-[var(--ink)]">

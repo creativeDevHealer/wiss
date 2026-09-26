@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@opentelemetry/api": "^1.9.1",
+    "@stripe/stripe-js": "^4.10.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.116.0",
     "@vercel/otel": "^1.14.2",

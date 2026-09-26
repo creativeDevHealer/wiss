@@ -267,7 +267,28 @@ async function classifyItems(
 }
 
 /**
- * POST /billing/checkout — hands off to the provider's hosted page, or, for a
+ * The card form in a dialog on this site when the browser can load the
+ * provider's script (a publishable key is configured and the client did not ask
+ * for the hosted page, as it does when an ad blocker stops that script), and
+ * the provider's hosted page otherwise. Either way the webhook applies the result.
+ */
+function checkoutPage(hosted: boolean, returnPath: string) {
+  return !hosted && env.pspPublishableKey ? { embedded: { returnUrl: `${env.appUrl}${returnPath}` } } : {};
+}
+
+/** The response fields that let the browser open whichever page was made. */
+function checkoutHandoff(checkout: { id: string; url: string | null; clientSecret: string | null }) {
+  return {
+    checkout_id: checkout.id,
+    url: checkout.url,
+    client_secret: checkout.clientSecret,
+    // Public by design; sent with the secret so the page needs no build-time key.
+    publishable_key: checkout.clientSecret ? env.pspPublishableKey ?? null : null,
+  };
+}
+
+/**
+ * POST /billing/checkout — hands off to the provider's card form, or, for a
  * workspace already subscribed, swaps the plan on its subscription (one
  * subscription per workspace; a second checkout would bill twice).
  *
@@ -280,6 +301,7 @@ export const POST_checkout = route(
     const body = await readJson(request);
     const planCode = field.string(body, "plan_code", { max: 40 });
     const interval = field.enum(body, "interval", ["monthly", "annual"] as const, "monthly");
+    const hosted = field.bool(body, "hosted", false);
     // Spec §14: checkout shows the terms and requires them accepted. Enforced
     // here, not only by a checkbox, so no client can skip it.
     if (body.accepted_terms !== true) {
@@ -327,6 +349,7 @@ export const POST_checkout = route(
     // Tenant predicate: the caller's own workspace.
     const customerId = await withService((db) => customerIdFor(db, principal.workspaceId));
     const checkout = await psp().createSubscriptionCheckout({
+      ...checkoutPage(hosted, "/settings?tab=billing&checkout=success"),
       priceId,
       customerId,
       customerEmail: principal.email,
@@ -342,7 +365,7 @@ export const POST_checkout = route(
       // exists until it is paid, and the route's idempotency covers retries.
       idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${termsAcceptedAt}`,
     });
-    return { checkout_id: checkout.id, url: checkout.url, ...quoteJson(q) };
+    return { ...checkoutHandoff(checkout), ...quoteJson(q) };
   },
   { idempotent: true },
 );
@@ -421,6 +444,7 @@ export const POST_topup = route(
     requireAdmin(principal);
     const body = await readJson(request);
     const hours = field.int(body, "hours", { min: 1, max: 500 });
+    const hosted = field.bool(body, "hosted", false);
 
     const provider = psp();
     if (!provider.configured) throw problem.notConfigured("Billing (STRIPE_SECRET_KEY)");
@@ -448,6 +472,7 @@ export const POST_topup = route(
     // page itself, before the card is charged (FR-BIL-003).
     const lastDay = formatDateHe(new Date(new Date(ctx.resets_at).getTime() - 1000));
     const checkout = await provider.createPaymentCheckout({
+      ...checkoutPage(hosted, "/settings?tab=billing&topup=success"),
       unitAmountAgorot: ctx.rate,
       quantity: hours,
       currency: ctx.currency,
@@ -467,7 +492,8 @@ export const POST_topup = route(
         period: ctx.period,
       },
       submitMessage: `השעות תקפות עד ${lastDay} ואינן עוברות לחודש הבא, גם אם לא נוצלו.`,
-      idempotencyKey: `topup:${principal.workspaceId}:${hours}:${Math.floor(Date.now() / 60_000)}`,
+      // The page kind is part of the request, so it is part of the key.
+      idempotencyKey: `topup:${principal.workspaceId}:${hours}:${hosted ? "hosted" : "embedded"}:${Math.floor(Date.now() / 60_000)}`,
     });
 
     await audit({
@@ -477,8 +503,7 @@ export const POST_topup = route(
       metadata: { hours, stage: "checkout" },
     });
     return {
-      checkout_id: checkout.id,
-      url: checkout.url,
+      ...checkoutHandoff(checkout),
       amount_agorot: ctx.rate * hours,
       expires_at: new Date(ctx.resets_at).toISOString(),
     };

@@ -19,8 +19,10 @@ import type { NextConfig } from "next";
  * of the public pages for it is a decision for whoever owns performance.
  *
  * Until then the policy still blocks every script from anywhere but this
- * origin, plus plugins, framing, <base> injection and cross-origin form posts —
- * the injections 'unsafe-inline' does not re-open. 'unsafe-eval' and ws: are
+ * origin and Stripe's, plus plugins, framing, <base> injection and cross-origin
+ * form posts — the injections 'unsafe-inline' does not re-open. Stripe is the
+ * one third party: its script and card-form frames run the embedded checkout,
+ * so card data is entered in Stripe's frames and never in this page. 'unsafe-eval' and ws: are
  * admitted in development only, for hot reload.
  *
  * HSTS is sent only in production, where the site is served over HTTPS; on
@@ -29,16 +31,19 @@ import type { NextConfig } from "next";
 const dev = process.env.NODE_ENV !== "production";
 const supabase = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, "");
 const supabaseWs = supabase.replace(/^https:/, "wss:");
+const STRIPE_SCRIPT = "https://js.stripe.com https://*.js.stripe.com";
 
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline' ${STRIPE_SCRIPT}${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   // Google profile pictures arrive as avatar URLs after Google sign-in.
-  `img-src 'self' data: blob: ${supabase} https://*.googleusercontent.com`,
+  `img-src 'self' data: blob: ${supabase} https://*.googleusercontent.com https://*.stripe.com`,
   "font-src 'self' data:",
   `media-src 'self' blob: ${supabase}`,
-  `connect-src 'self' ${supabase} ${supabaseWs}${dev ? " ws: wss:" : ""}`,
+  `connect-src 'self' ${supabase} ${supabaseWs} https://api.stripe.com https://checkout.stripe.com${dev ? " ws: wss:" : ""}`,
+  // Embedded checkout's card form, and the bank's 3-D Secure step inside it.
+  `frame-src 'self' ${STRIPE_SCRIPT} https://checkout.stripe.com https://hooks.stripe.com`,
   // The recorder's audio worklet and any blob-backed worker.
   "worker-src 'self' blob:",
   "manifest-src 'self'",
@@ -61,10 +66,12 @@ const securityHeaders = [
   // Sign-in redirects rather than opening popups, so no window needs a handle
   // on this one; isolating it closes cross-window leaks such as tabnabbing.
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-  // The microphone and screen capture are what /record needs; nothing else.
+  // The microphone and screen capture are what /record needs; payment lets
+  // Stripe's embedded checkout offer Apple Pay and Google Pay. Nothing else.
   {
     key: "Permissions-Policy",
-    value: "camera=(), geolocation=(), payment=(), microphone=(self), display-capture=(self)",
+    value:
+      'camera=(), geolocation=(), payment=(self "https://js.stripe.com" "https://checkout.stripe.com"), microphone=(self), display-capture=(self)',
   },
   ...(dev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
 ];
