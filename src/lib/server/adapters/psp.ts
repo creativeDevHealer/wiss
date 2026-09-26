@@ -156,6 +156,20 @@ export interface PaymentProvider {
   /** The processor's hosted page for cards and billing details. */
   createPortalSession(customerId: string, returnUrl: string): Promise<{ url: string }>;
 
+  /**
+   * The id of an active recurring price for exactly this amount, creating the
+   * product and price when none exists. `lookupKey` names the slot (plan and
+   * interval), so a repeat call finds the same price instead of making another.
+   */
+  ensureRecurringPrice(input: {
+    lookupKey: string;
+    productId: string;
+    productName: string;
+    unitAmount: number;
+    currency: string;
+    interval: "month" | "year";
+  }): Promise<string>;
+
   /** null when the processor has no such subscription. */
   getSubscription(id: string): Promise<PspSubscription | null>;
   listSubscriptions(status: string, startingAfter: string | null): Promise<{ data: PspSubscription[]; hasMore: boolean }>;
@@ -322,6 +336,49 @@ function stripeProvider(): PaymentProvider {
         idempotencyKey: input.idempotencyKey,
       });
       return { id: session.id, url: session.url };
+    },
+
+    async ensureRecurringPrice(input) {
+      const currency = input.currency.toLowerCase();
+      const found = await stripe<{ data: Obj[] }>(
+        `prices?active=true&limit=1&lookup_keys[]=${encodeURIComponent(input.lookupKey)}`,
+      );
+      const current = found.data[0];
+      const recurring = (current?.recurring ?? {}) as Obj;
+      if (
+        current &&
+        num(current.unit_amount) === input.unitAmount &&
+        str(current.currency) === currency &&
+        str(recurring.interval) === input.interval &&
+        num(recurring.interval_count) === 1
+      ) {
+        return str(current.id)!;
+      }
+      try {
+        await stripe<Obj>(`products/${encodeURIComponent(input.productId)}`);
+      } catch (err) {
+        if (!(err instanceof PspError) || err.httpStatus !== 404) throw err;
+        await stripe<Obj>("products", {
+          form: { id: input.productId, name: input.productName },
+          idempotencyKey: `product:${input.productId}`,
+        });
+      }
+      // A changed amount gets a new price; the lookup key moves to it, and the
+      // old price keeps billing the subscriptions already on it.
+      const price = await stripe<Obj>("prices", {
+        form: {
+          product: input.productId,
+          currency,
+          unit_amount: String(input.unitAmount),
+          "recurring[interval]": input.interval,
+          lookup_key: input.lookupKey,
+          transfer_lookup_key: "true",
+          // Plan prices are VAT-inclusive.
+          tax_behavior: "inclusive",
+        },
+        idempotencyKey: `price:${input.lookupKey}:${input.unitAmount}:${currency}`,
+      });
+      return str(price.id)!;
     },
 
     async createPortalSession(customerId, returnUrl) {
@@ -543,6 +600,7 @@ function unimplementedProvider(name: string): PaymentProvider {
     createSubscriptionCheckout: refuse,
     createPaymentCheckout: refuse,
     createPortalSession: refuse,
+    ensureRecurringPrice: refuse,
     getSubscription: refuse,
     listSubscriptions: refuse,
     updateSubscription: refuse,

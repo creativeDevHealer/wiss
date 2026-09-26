@@ -231,7 +231,12 @@ export const GET_callback = publicRoute(async ({ params, url, principal }) => {
           ),
         )
       : null;
-    return NextResponse.redirect(redirectTarget(stored?.redirect_to, { error: error.slice(0, 60), kind }));
+    // Microsoft names the cause (admin consent required, tenant blocked, …) only
+    // as an AADSTS code in error_description; the code alone is safe to show.
+    const aadsts = url.searchParams.get("error_description")?.match(/AADSTS\d{4,6}/)?.[0];
+    return NextResponse.redirect(
+      redirectTarget(stored?.redirect_to, { error: error.slice(0, 60), kind, ...(aadsts ? { error_code: aadsts } : {}) }),
+    );
   }
   if (!code || !state) throw problem.validation("Missing code or state.");
 

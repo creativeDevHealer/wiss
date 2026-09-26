@@ -9,6 +9,7 @@ import { ensureGrant, listPublicPlans, readQuota, topUp, type Plan } from "../qu
 import { env } from "../env";
 import { enqueueNow, QUEUES } from "../jobs";
 import { recordNullPrice } from "../metrics";
+import { ensurePlanPrice } from "../pspPrices";
 import { psp, pspName, type PspEvent, type PspSubscription, type PspSubscriptionItem } from "../adapters/psp";
 import {
   customerIdFor,
@@ -152,7 +153,6 @@ async function buildQuote(workspaceId: string, planCode: string, interval: Inter
             agorot_per_year: (plan.monthly_price_cents - plan.annual_price_cents) * 12,
           }
         : null;
-    const priceId = interval === "annual" ? plan.psp_price_annual : plan.psp_price_monthly;
 
     const blocked: Quote["blocked"] =
       perMonth === null
@@ -163,9 +163,7 @@ async function buildQuote(workspaceId: string, planCode: string, interval: Inter
             ? "current_plan"
             : !psp().configured
               ? "not_configured"
-              : !priceId
-                ? "psp_price_missing"
-                : null;
+              : null;
 
     return {
       plan,
@@ -306,8 +304,9 @@ export const POST_checkout = route(
       throw problem.conflict("This is already the workspace's plan.", { code: "current_plan" });
     }
     if (q.blocked === "not_configured") throw problem.notConfigured("Billing (STRIPE_SECRET_KEY)");
-    const priceId = (interval === "annual" ? q.plan.psp_price_annual : q.plan.psp_price_monthly)!;
-    if (q.blocked === "psp_price_missing") {
+    // Created at the processor from the plan's own amount the first time it is needed.
+    const priceId = await ensurePlanPrice(q.plan, interval);
+    if (!priceId) {
       throw problem.conflict(`Plan ${planCode} has no ${interval} price configured at the payment provider.`, {
         code: "psp_price_missing",
       });
@@ -372,7 +371,9 @@ async function changePlan(
     ).count,
   }));
 
-  const seatPrice = q.interval === "annual" ? q.plan.psp_price_seat_annual : q.plan.psp_price_seat_monthly;
+  const seatPrice = classified.seat
+    ? await ensurePlanPrice(q.plan, q.interval === "annual" ? "seat_annual" : "seat_monthly")
+    : null;
   const keepSeats = classified.seat && q.plan.extra_seat_cents !== null && seatPrice ? classified.seat.quantity : 0;
   if (q.plan.seats_included + keepSeats < used) {
     throw problem.conflict("More people hold seats than that plan allows.", {

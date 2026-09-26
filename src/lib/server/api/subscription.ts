@@ -6,7 +6,8 @@ import { capabilities, env } from "../env";
 import { field, readJson, route } from "../http";
 import { notify } from "../notify";
 import { problem } from "../problem";
-import { requestAutoRecharge } from "../quota";
+import { readPlan, requestAutoRecharge } from "../quota";
+import { ensurePlanPrice } from "../pspPrices";
 import { psp } from "../adapters/psp";
 import { email, emailConfigured } from "../adapters/delivery";
 
@@ -992,15 +993,7 @@ export const POST_seats = route(
 
     // Tenant predicate: plan by code (reference data); memberships by the caller's workspace.
     const ctx = await withService(async (db) => {
-      const plan = await db.one<{
-        seats_included: number;
-        extra_seat_cents: number | null;
-        psp_price_seat_monthly: string | null;
-        psp_price_seat_annual: string | null;
-      }>(
-        "select seats_included, extra_seat_cents, psp_price_seat_monthly, psp_price_seat_annual from app.plans where code = $1",
-        [sub.plan_code],
-      );
+      const plan = await readPlan(db, sub.plan_code);
       const used = await db.one<{ count: number }>(
         `select count(*)::int as count from app.memberships
           where workspace_id = $1 and revoked_at is null`,
@@ -1012,7 +1005,7 @@ export const POST_seats = route(
     if (ctx.plan.extra_seat_cents === null) {
       throw problem.conflict("This plan does not sell extra seats.", { code: "seats_not_available" });
     }
-    const seatPrice = sub.interval === "annual" ? ctx.plan.psp_price_seat_annual : ctx.plan.psp_price_seat_monthly;
+    const seatPrice = await ensurePlanPrice(ctx.plan, sub.interval === "annual" ? "seat_annual" : "seat_monthly");
     if (!seatPrice) {
       throw problem.conflict(`Plan ${sub.plan_code} has no ${sub.interval} seat price at the payment provider.`, {
         code: "psp_price_missing",

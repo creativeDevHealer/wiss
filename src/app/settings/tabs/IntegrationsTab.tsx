@@ -47,7 +47,7 @@ export function IntegrationsTab() {
   const [loadError, setLoadError] = useState(false);
   const [modal, setModal] = useState<Modal>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [banner, setBanner] = useState<{ tone: "ok" | "error"; text: string; code?: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoadError(false);
@@ -67,6 +67,7 @@ export function IntegrationsTab() {
     const params = new URLSearchParams(window.location.search);
     const connected = params.get("connected");
     const error = params.get("error");
+    const errorCode = params.get("error_code")?.match(/^AADSTS\d{4,6}$/)?.[0];
     if (connected) {
       setBanner({
         tone: "ok",
@@ -81,6 +82,8 @@ export function IntegrationsTab() {
             : error === "access_denied"
               ? t("cap.integrationsTab.denied")
               : t("onboarding.connect.failed"),
+        // Microsoft's AADSTS code is what an admin needs to look the refusal up.
+        ...(errorCode ? { code: errorCode } : {}),
       });
     }
     // Read once, from the URL the callback landed on.
@@ -139,6 +142,7 @@ export function IntegrationsTab() {
             }`}
           >
             {banner.text}
+            {banner.code ? <> <bdi dir="ltr" className="font-mono">({banner.code})</bdi></> : null}
           </p>
         ) : null}
         {loadError ? (
