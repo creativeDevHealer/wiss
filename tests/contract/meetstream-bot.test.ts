@@ -452,12 +452,14 @@ test("presence counts people still in the meeting, never the bot itself", () => 
   assert.deepEqual(counts([]), { humans: 0, present: 0 });
   // Rejoining leaves an old "left" entry beside a live one.
   assert.deepEqual(counts([{ fullName: "Alice", status: "left" }, { fullName: "Alice", status: "joined" }]), { humans: 2, present: 1 });
-  for (const status of ["LEFT", "user_left", "disconnected", "inactive", "removed"]) {
+  for (const status of ["LEFT", "user_left", "disconnected", "removed", "LeftMeeting", "UserLeft", "ParticipantLeft", "HasLeft", "NotInMeeting", "not_in_call"]) {
     assert.equal(counts([{ fullName: "Alice", status }]).present, 0, status);
   }
-  for (const status of ["active", "joined", "in_meeting", ""]) {
+  // Idle is not gone: only a clear departure removes the bot.
+  for (const status of ["active", "joined", "in_meeting", "InMeeting", "InWaitingRoom", "Present", "inactive", "idle", "Muted", ""]) {
     assert.equal(counts([{ fullName: "Alice", status }]).present, 1, status);
   }
+  assert.equal(counts([{ fullName: "Alice", active: false }]).present, 1, "camera or mic off is not leaving");
   assert.equal(counts([{ fullName: "Alice", leave_call_time: "2026-09-26T05:10:00Z" }]).present, 0);
   assert.equal(counts([{ fullName: "Alice", leave_call_time: null, join_call_time: "2026-09-26T05:00:00Z" }]).present, 1);
   assert.equal(counts([{ fullName: "Alice", in_meeting: false }]).present, 0);

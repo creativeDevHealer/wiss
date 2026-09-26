@@ -510,8 +510,14 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
  * Whether everyone but the bot has left. The provider is asked to leave an
  * empty room itself (everyone_left_timeout at dispatch), but a person Google
  * Meet removes for inactivity can leave the bot recording alone, so the scan
- * checks too. Only a room someone was in counts: a bot early to its meeting is
- * the provider's no-one-joined timeout's business.
+ * checks too.
+ *
+ * Only a room someone was in counts: a bot early to its meeting is the
+ * provider's no-one-joined timeout's business. "Someone was in it" is either
+ * a departed entry still in the provider's list, or a person this capture saw
+ * on an earlier scan (humans_seen_at), for providers that drop people from the
+ * list when they go. Seeing anyone cancels a pending re-check, so the bot
+ * leaves only if no scan saw a person for the whole wait.
  */
 async function aloneInMeeting(session: SessionRow): Promise<boolean> {
   const adapter = bot(session.external_bot_id);
@@ -528,10 +534,31 @@ async function aloneInMeeting(session: SessionRow): Promise<boolean> {
     keys: presence.shape.keys.join(","),
     statuses: presence.shape.statuses.join(","),
   });
-  return presence.humans > 0 && presence.present === 0;
+  const captureStart = new Date(session.started_at ?? session.status_changed_at);
+  if (presence.present > 0) {
+    await withService(async (db) => {
+      // Tenant predicate: the session's primary key; the pending re-check is this session's own.
+      await db.query(
+        "delete from jobs.queue where queue = $1 and payload->>'session_id' = $2 and locked_by is null",
+        [QUEUES.captureEmptyCheck, session.id],
+      );
+      // Tenant predicate: the session's primary key. Written only when stale, not every scan.
+      await db.query(
+        "update app.sessions set humans_seen_at = now() where id = $1 and (humans_seen_at is null or humans_seen_at < $2)",
+        [session.id, captureStart],
+      );
+    }).catch((err) => console.warn(`[capture] presence record ${session.id}:`, (err as Error).message));
+    return false;
+  }
+  const seenThisCapture = !!session.humans_seen_at && new Date(session.humans_seen_at) >= captureStart;
+  return presence.humans > 0 || seenThisCapture;
 }
 
-/** capture.empty_check — the bot has been alone since the check was scheduled; leave if it still is. */
+/**
+ * capture.empty_check — scheduled when a scan found the bot alone. Any scan
+ * since that saw a person deleted it, so running means none did; leave if the
+ * room is still empty now.
+ */
 const checkEmptyRoom: Handler = async (payload) => {
   const sessionId = String(payload.session_id ?? "");
   const session = await withService((db) =>

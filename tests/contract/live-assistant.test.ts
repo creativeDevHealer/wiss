@@ -131,6 +131,7 @@ test("MeetStream capture scans do not request a silence-based leave", async () =
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
       ...row, status: "capturing", started_at: new Date(Date.now() - 35 * 60_000),
     }];
+    if (sql.startsWith("delete from jobs.queue") || sql.startsWith("update app.sessions set humans_seen_at")) return [];
     throw new Error(`Unexpected query: ${sql}`);
   }, async () => {
     await withFetch([{
@@ -171,6 +172,51 @@ test("a scan that finds the bot alone schedules a delayed re-check instead of le
   assert.equal(enqueued[0][3], 60, "BOT_EMPTY_LEAVE_SECONDS");
 });
 
+test("seeing a person cancels a pending re-check and records the sighting", async () => {
+  const writes: [string, unknown[]][] = [];
+  const started = new Date(Date.now() - 10 * 60_000);
+  await withDatabase((sql, params) => {
+    if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "capturing", started_at: started }];
+    if (sql.startsWith("delete from jobs.queue") || sql.startsWith("update app.sessions set humans_seen_at")) {
+      writes.push([sql.slice(0, 20), [...params]]);
+      return [];
+    }
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([recording, participants([BOT_ENTRY, { fullName: "Alice", status: "active" }])], async () => {
+      assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:capturing`] });
+    });
+  });
+  assert.deepEqual(writes, [
+    ["delete from jobs.que", [QUEUES.captureEmptyCheck, SESSION]],
+    ["update app.sessions ", [SESSION, started]],
+  ]);
+});
+
+test("a provider that drops people who left still gets an empty room noticed", async () => {
+  const started = new Date(Date.now() - 10 * 60_000);
+  for (const [seenAt, alone] of [
+    [new Date(Date.now() - 2 * 60_000), true],
+    // Seen by an earlier bot for this session, before this capture began.
+    [new Date(started.getTime() - 60_000), false],
+    [null, false],
+  ] as const) {
+    let enqueued = 0;
+    await withDatabase((sql) => {
+      if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "capturing", started_at: started, humans_seen_at: seenAt }];
+      if (sql.startsWith("insert into jobs.queue")) { enqueued++; return []; }
+      throw new Error(`Unexpected query: ${sql}`);
+    }, async () => {
+      for (const list of [[BOT_ENTRY], []]) {
+        await withFetch([recording, participants(list)], async () => {
+          assert.deepEqual(await runScan(), { scanned: 1, results: [`${SESSION}:${alone ? "capturing:alone" : "capturing"}`] });
+        });
+      }
+    });
+    assert.equal(enqueued, alone ? 2 : 0, String(seenAt));
+  }
+});
+
 test("a bot early to its meeting is not an empty room", async () => {
   await withDatabase((sql) => {
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "capturing", started_at: new Date(Date.now() - 2 * 60_000) }];
@@ -192,6 +238,7 @@ test("the re-check removes a bot still alone, and spares one someone rejoined", 
       return [{ ...row, status: "capturing", started_at: new Date(Date.now() - 10 * 60_000) }];
     }
     if (sql.startsWith("update app.sessions set leave_requested_at")) { leaveRequested++; return []; }
+    if (sql.startsWith("delete from jobs.queue") || sql.startsWith("update app.sessions set humans_seen_at")) return [];
     throw new Error(`Unexpected query: ${sql}`);
   };
   await withDatabase(answer, async () => {

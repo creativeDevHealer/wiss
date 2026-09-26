@@ -113,6 +113,8 @@ export interface SessionRow {
   provider_last_segment_end_ms: number | null;
   leave_requested_at: Date | null;
   provider_completed_at: Date | null;
+  /** Migration 0051; absent until it has run. */
+  humans_seen_at?: Date | null;
 }
 
 export interface TransitionPatch {

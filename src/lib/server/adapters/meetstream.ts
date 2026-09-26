@@ -101,12 +101,17 @@ export function parseMeetstreamTranscript(payload: unknown): ProviderTranscript 
   return { ...EMPTY_TRANSCRIPT, segments: segments.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms) };
 }
 
-/** A participant status that means the person is no longer in the meeting. */
-const GONE_STATUS = /(^|[^a-z])(left|leave|leaving|disconnected|removed|kicked|inactive|offline|ended|exited|gone|dropped)([^a-z]|$)/i;
+/**
+ * A participant status that means the person is no longer in the meeting,
+ * matched word by word after LeftMeeting becomes Left_Meeting. Only clear
+ * departures: "inactive" or "idle" can describe someone still there.
+ */
+const GONE_STATUS = /(^|[^a-z])(left|leave|leaving|disconnected|removed|kicked|offline|ended|exited|gone|dropped)([^a-z]|$)/i;
+const NOT_IN_STATUS = /(^|[^a-z])not_?(in|present|joined)([^a-z]|$)/i;
 /** A leave timestamp field, in either naming style: leave_call_time, leftAt, leave_time. */
 const LEAVE_TIME_KEY = /^(leave|left)(_?call)?_?(time|at|timestamp)$/i;
-/** A boolean that is false once the person has gone: in_meeting, isInCall, is_present, active. */
-const PRESENT_FLAG_KEY = /^(is_?)?(in_?(meeting|call)|present|active)$/i;
+/** A boolean that is false once the person has gone: in_meeting, isInCall, is_present. */
+const PRESENT_FLAG_KEY = /^(is_?)?(in_?(meeting|call)|present)$/i;
 
 /**
  * Who get_participants says is still in the meeting. MeetStream lists
@@ -128,8 +133,9 @@ export function meetstreamPresence(payload: unknown[], botName: string): BotPres
     humans++;
     const status = typeof p.status === "string" ? p.status.trim() : "";
     if (status) statuses.add(status.toLowerCase().slice(0, 32));
+    const words = status.replace(/([a-z])([A-Z])/g, "$1_$2");
     const left =
-      GONE_STATUS.test(status) ||
+      GONE_STATUS.test(words) || NOT_IN_STATUS.test(words) ||
       Object.entries(p).some(([key, v]) =>
         (LEAVE_TIME_KEY.test(key) && ((typeof v === "string" && !!v.trim()) || (typeof v === "number" && v > 0))) ||
         (PRESENT_FLAG_KEY.test(key) && v === false));

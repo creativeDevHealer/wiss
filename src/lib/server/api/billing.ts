@@ -336,9 +336,11 @@ export const POST_checkout = route(
       clientReferenceId: principal.workspaceId,
       metadata,
       submitMessage: submitMessage(q),
-      // Ten-minute window: a double-click cannot open two subscriptions, and
-      // coming back later is a fresh checkout rather than a replayed one.
-      idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${Math.floor(Date.now() / 600_000)}`,
+      // Keyed to this request's own parameters (the trial end and acceptance
+      // time differ on every request): Stripe refuses a reused key whose
+      // parameters changed. A checkout session is only a page; no subscription
+      // exists until it is paid, and the route's idempotency covers retries.
+      idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${termsAcceptedAt}`,
     });
     return { checkout_id: checkout.id, url: checkout.url, ...quoteJson(q) };
   },
@@ -396,7 +398,8 @@ async function changePlan(
   const updated = await provider.updateSubscription(
     remote.id,
     { items, metadata, proration: "always_invoice" },
-    `plan:${remote.id}:${q.plan.code}:${q.interval}:${Math.floor(Date.now() / 60_000)}`,
+    // The acceptance time is in the metadata sent, so it keys the request too.
+    `plan:${remote.id}:${q.plan.code}:${q.interval}:${metadata.terms_accepted_at}`,
   );
   // Tenant predicate: the caller's workspace (admin only); the provider has confirmed the change.
   const mirrored = await withServiceTx((db) => mirrorSubscription(db, workspaceId, updated, new Date(), { force: true }));
