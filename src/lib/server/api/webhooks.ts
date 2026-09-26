@@ -8,6 +8,7 @@ import { drainSoon, enqueue, idempotencyKey, QUEUES, type QueueName } from "../j
 import { phoneLookupHash } from "../phone";
 import { isStopReply } from "../optout";
 import { meetstreamEvent } from "../adapters/meetstream-webhook";
+import { log } from "../log";
 
 /**
  * Inbound webhooks from the meeting, delivery and conferencing platforms. §13.4, §15.4
@@ -94,6 +95,11 @@ export async function POST_botEvents(request: Request): Promise<Response> {
       webhookSecret: env.meetstreamWebhookSecret,
     });
     if ("error" in event) return NextResponse.json({ error: event.error }, { status: event.status });
+    log.info("meetstream webhook", {
+      event: "ignored" in event ? event.event : event.eventType,
+      ignored: "ignored" in event,
+      fields: event.fields.join(","),
+    });
     if ("ignored" in event) return NextResponse.json({ received: true });
     // Tenant predicate: verified provider event id; the worker resolves and validates its session binding.
     await withServiceTx((db) => recordAndEnqueue(db, {
