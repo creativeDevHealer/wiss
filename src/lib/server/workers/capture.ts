@@ -3,7 +3,7 @@ import { withService, withServiceTx } from "../db";
 import { enqueue, enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { failSession, transition, type SessionRow } from "../sessions";
 import { availableForSession } from "../quota";
-import { BUCKETS, getObject, getVerified, objectKey, putObject, removeObjects } from "../storage";
+import { BUCKETS, getObject, getVerified, ObjectTooLargeError, objectKey, putObject, removeObjects } from "../storage";
 import { bot, BotError, type BotState } from "../adapters/bot";
 import { MediaError, processForIngest } from "../media";
 import { notify } from "../notify";
@@ -380,43 +380,29 @@ export async function finalizeBotCapture(
   });
   const provider = bot(session.external_bot_id).name;
 
+  let tooLarge: number | null = null;
   if (recording.state === "ready") {
     // Media first, state second. Principle 1: nothing advances past capture
     // until the bytes are durable.
     const mime = recording.mime.split(";")[0].trim().toLowerCase();
     const ext = MIME_EXT[mime] ?? "bin";
-    const stored = await putObject(BUCKETS.raw, objectKey(session.workspace_id, session.id, "capture", ext), recording.body, mime);
-    // Tenant predicate: the session id and workspace from the row being finalised.
-    const moved = await withServiceTx(async (db) => {
-      const row = await transition(db, session.id, [...IN_MEETING], "captured", {
-        media_key: stored.key,
-        media_bytes: stored.bytes,
-        media_sha256: stored.sha256,
-        ended_at: new Date(),
-        has_video: mime.startsWith("video/"),
-        // The interim snapshot stands when the final fetch returned nothing.
-        provider_transcript_key: snapshot?.key ?? session.provider_transcript_key ?? undefined,
-        transcript_provenance: {
-          source: "asr",
-          provider,
-          recording_id: recording.recordingId,
-          service_provenance: options.provenance ?? null,
-        },
+    const stored = await putObject(BUCKETS.raw, objectKey(session.workspace_id, session.id, "capture", ext), recording.body, mime)
+      .catch((err: unknown) => {
+        // Refused for its size: every later scan would download the same
+        // bytes and be refused again. Fall back to the provider's transcript.
+        if (!(err instanceof ObjectTooLargeError)) throw err;
+        tooLarge = recording.body.length;
+        log.warn("recording too large to store", { session_id: session.id, bytes: recording.body.length });
+        return null;
       });
-      if (row) {
-        await enqueue(
-          db,
-          QUEUES.ingestFinalise,
-          { session_id: session.id, workspace_id: session.workspace_id },
-          { key: idempotencyKey(QUEUES.ingestFinalise, [session.id, stored.sha256]) },
-        );
-      }
-      return row;
-    });
-    return moved ? "captured" : "moved";
+    if (stored) return storeRecording(session, stored, mime, recording.recordingId, snapshot, provider, options.provenance ?? null);
   }
 
   if (!snapshot || snapshot.segments === 0) {
+    if (tooLarge !== null) {
+      await failSession(session.id, "media_too_large", `recording of ${tooLarge} bytes exceeds the storage upload limit, and no provider transcript`);
+      return "failed:media_too_large";
+    }
     await failSession(session.id, "media_empty", `no recording (${recording.state}) and no provider transcript`);
     return "failed:media_empty";
   }
@@ -429,7 +415,7 @@ export async function finalizeBotCapture(
       transcript_provenance: {
         source: "provider_transcript",
         provider,
-        reason: recording.state === "pending" ? "recording_not_ready" : "no_recording",
+        reason: tooLarge !== null ? "recording_too_large" : recording.state === "pending" ? "recording_not_ready" : "no_recording",
         service_provenance: options.provenance ?? null,
       },
     });
@@ -444,6 +430,46 @@ export async function finalizeBotCapture(
     return row;
   });
   return moved ? "captured:provider_transcript" : "moved";
+}
+
+/** The recording is durable: the meeting moves on to ingest. */
+async function storeRecording(
+  session: SessionRow,
+  stored: Awaited<ReturnType<typeof putObject>>,
+  mime: string,
+  recordingId: string | null,
+  snapshot: { key: string; segments: number } | null,
+  provider: string,
+  provenance: Record<string, unknown> | null,
+): Promise<string> {
+  // Tenant predicate: the session id and workspace from the row being finalised.
+  const moved = await withServiceTx(async (db) => {
+    const row = await transition(db, session.id, [...IN_MEETING], "captured", {
+      media_key: stored.key,
+      media_bytes: stored.bytes,
+      media_sha256: stored.sha256,
+      ended_at: new Date(),
+      has_video: mime.startsWith("video/"),
+      // The interim snapshot stands when the final fetch returned nothing.
+      provider_transcript_key: snapshot?.key ?? session.provider_transcript_key ?? undefined,
+      transcript_provenance: {
+        source: "asr",
+        provider,
+        recording_id: recordingId,
+        service_provenance: provenance,
+      },
+    });
+    if (row) {
+      await enqueue(
+        db,
+        QUEUES.ingestFinalise,
+        { session_id: session.id, workspace_id: session.workspace_id },
+        { key: idempotencyKey(QUEUES.ingestFinalise, [session.id, stored.sha256]) },
+      );
+    }
+    return row;
+  });
+  return moved ? "captured" : "moved";
 }
 
 /** Asks the bot to leave, once. The recording grace window then runs from the provider's "done". */

@@ -128,6 +128,10 @@ export const env = {
   meetstreamApiUrl: (read("MEETSTREAM_API_URL") ?? "https://api.meetstream.ai/api/v1").replace(/\/+$/, ""),
   meetstreamApiKey: read("MEETSTREAM_API_KEY"),
   meetstreamLiveTranscript: bool("MEETSTREAM_LIVE_TRANSCRIPTION", true),
+  // MeetStream answers get_participants with 404 while a bot is in the meeting
+  // (observed 2026-09-26), so asking every scan only costs a request. Turn on
+  // if the account gains mid-meeting participant lists.
+  meetstreamPresenceCheck: bool("MEETSTREAM_PRESENCE_CHECK", false),
   meetstreamLiveModel: read("MEETSTREAM_LIVE_MODEL") ?? "nova-3",
   meetstreamLiveLanguages: (read("MEETSTREAM_LIVE_LANGUAGES") ?? "en,he").split(",").map(value => value.trim()).filter(Boolean),
   /** Optional self-hosted receiver for provider PCM audio when native live transcription is unavailable. */

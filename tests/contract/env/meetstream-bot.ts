@@ -11,6 +11,8 @@ setEnv({
   MEETSTREAM_LIVE_LANGUAGES: "en",
   BOT_IMAGE_URL: "https://wiss.example.com/brand/wiss-meeting-cover-video.png",
   MEETSTREAM_VOICE_INACTIVITY_SECONDS: "1800",
+  // Off in production; on here so the empty-room check itself is exercised.
+  MEETSTREAM_PRESENCE_CHECK: "true",
   BOT_EMPTY_LEAVE_SECONDS: undefined,
   STORAGE_DRIVER: "supabase",
   STORAGE_BUCKET_PREFIX: "",

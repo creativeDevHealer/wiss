@@ -193,7 +193,8 @@ function Checkout() {
         window.location.href = res.url;
         return;
       }
-      if (res.updated) setChanged(true);
+      if (!res.updated) throw new Error("no checkout form or page in the response");
+      setChanged(true);
       setBusy(false);
     } catch (err) {
       const reason = err instanceof ApiError ? ((err.meta?.code as string | undefined) ?? err.code) : "";

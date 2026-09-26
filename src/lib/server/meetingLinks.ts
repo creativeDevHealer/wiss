@@ -55,8 +55,12 @@ export function platformOfHost(hostname: string): MeetingPlatform | null {
 
 function parseHttpUrl(raw: string): URL | null {
   let url: URL;
+  const text = raw.trim();
+  // A link pasted without its scheme ("teams.microsoft.com/l/…") is still a
+  // link: a hostname, then a path or nothing. Anything else stays invalid.
+  const bare = !text.includes("://") && /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(text);
   try {
-    url = new URL(raw.trim());
+    url = new URL(bare ? `https://${text}` : text);
   } catch {
     return null;
   }
@@ -93,6 +97,27 @@ function decodeRepeatedly(value: string): string {
     current = next;
   }
   return current;
+}
+
+/**
+ * Teams can carry the meeting somewhere other than the path: the web client
+ * puts it in the hash (…/_#/l/meetup-join/…, …/v2/?meetingjoin=true#/l/meetup-join/…)
+ * and the launcher page in its url parameter
+ * (…/dl/launcher/launcher.html?url=/_#/l/meetup-join/…). Those are rewritten to
+ * the plain join link on the same host, which is what the bot provider joins.
+ */
+function teamsJoinLink(url: URL): URL {
+  if (url.pathname.startsWith("/l/meetup-join/") || /^\/(?:v2\/)?meet\/\d/.test(url.pathname)) return url;
+  for (const carrier of [url.hash, url.searchParams.get("url") ?? ""]) {
+    const at = carrier.search(/\/(?:l\/meetup-join|meet)\//);
+    if (at === -1) continue;
+    try {
+      return new URL(carrier.slice(at), `https://${url.hostname}`);
+    } catch {
+      // Not a path after all; try the next carrier.
+    }
+  }
+  return url;
 }
 
 /** The platform of a join URL, or null when it is not a supported meeting host. */
@@ -150,6 +175,11 @@ export function parseMeetingUrl(raw: string): ParsedMeeting {
   // Teams: the newer numeric form carries its passcode in `p`; the older form
   // names the meeting by thread id, and the provider settles host and passcode
   // from the full URL.
+  return parseTeams(teamsJoinLink(url), host);
+}
+
+function parseTeams(url: URL, host: string): ParsedMeeting {
+  const platform = "teams" as const;
   const numeric = url.pathname.match(/^\/(?:v2\/)?meet\/(\d{10,15})(?:\/|$)/);
   if (numeric) {
     return {
@@ -166,12 +196,15 @@ export function parseMeetingUrl(raw: string): ParsedMeeting {
   const thread = url.pathname.match(/\/l\/meetup-join\/([^/]+)/);
   if (thread) {
     const id = decodeRepeatedly(thread[1]);
-    if (!/^19:meeting_[^@\s]+@thread\.v2$/i.test(id)) return { ok: false, code: "invalid_join_url" };
+    // A channel meeting shares its channel's thread; the message id after it
+    // is what names this meeting.
+    const channel = /^19:[^@\s]+@thread\.tacv2$/i.test(id) ? url.pathname.match(/\/l\/meetup-join\/[^/]+\/(\d+)/)?.[1] : null;
+    if (!/^19:meeting_[^@\s]+@thread\.v2$/i.test(id) && !channel) return { ok: false, code: "invalid_join_url" };
     return {
       ok: true,
       target: {
         platform,
-        nativeId: id,
+        nativeId: channel ? `${id}/${channel}` : id,
         passcode: null,
         meetingUrl: url.toString(),
         baseHost: host === "teams.microsoft.com" ? null : host,

@@ -16,6 +16,14 @@ import { useT } from "@/lib/i18n/client";
 const openDialogs: object[] = [];
 
 /**
+ * What Tab can land on inside a dialog. An iframe counts: an embedded form
+ * (Stripe's card form) is reachable only if the trap lets focus into it. The
+ * focus guards at the panel's edges are not destinations of their own.
+ */
+const FOCUSABLE =
+  'a[href],button:not([disabled]),input:not([disabled]),select,textarea,iframe:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"]):not([data-focus-guard])';
+
+/**
  * Dialog behaviour shared by every modal surface: body scroll lock, Escape to
  * dismiss, a focus trap, and focus restored to the opener on close (NFR-011).
  * Split out so a dialog with its own chrome gets the same handling.
@@ -45,7 +53,7 @@ export function useDialogBehaviour(
     const focusables = () =>
       Array.from(
         panelRef.current?.querySelectorAll<HTMLElement>(
-          'a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])',
+          FOCUSABLE,
         ) ?? [],
       );
 
@@ -110,18 +118,39 @@ export function Modal({
 }) {
   const t = useT();
   const panelRef = useRef<HTMLDivElement>(null);
+  // Closes only on a click that starts and ends on the backdrop: pressing the
+  // backdrop's scrollbar (a tall dialog scrolls) or finishing a text selection
+  // outside the panel must not throw away what was typed.
+  const downOnBackdrop = useRef(false);
   useDialogBehaviour(open, onClose, panelRef);
 
   if (!open) return null;
+
+  // Tab pressed inside an embedded iframe never reaches the document's key
+  // handler, so these guards catch focus leaving the panel either way and wrap it.
+  const focusIn = (edge: "first" | "last") => {
+    const list = Array.from(
+      panelRef.current?.querySelectorAll<HTMLElement>(
+        FOCUSABLE,
+      ) ?? [],
+    );
+    (edge === "first" ? list[0] : list[list.length - 1])?.focus();
+  };
 
   const widths = { sm: "max-w-sm", md: "max-w-md", lg: "max-w-2xl" };
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center overflow-y-auto p-4 animate-fade-in"
+      // Safe centring: a dialog taller than the window starts at its top
+      // instead of being centred off the top edge, out of reach.
+      className="fixed inset-0 z-50 grid place-items-center-safe overflow-y-auto p-4 animate-fade-in"
       style={{ background: "var(--overlay)" }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        downOnBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (downOnBackdrop.current && e.target === e.currentTarget) onClose();
+        downOnBackdrop.current = false;
       }}
     >
       <div
@@ -132,6 +161,7 @@ export function Modal({
         tabIndex={-1}
         className={`w-full ${widths[width]} overflow-hidden rounded-2xl bg-[var(--surface)] shadow-[var(--shadow-pop)] outline-none animate-pop-in`}
       >
+        <span tabIndex={0} data-focus-guard aria-hidden="true" onFocus={() => focusIn("last")} />
         <div className="bg-clouds relative flex items-start justify-between gap-4 px-6 py-4">
           <div className="flex min-w-0 items-center gap-3">
             {icon ? (
@@ -166,6 +196,7 @@ export function Modal({
         {footer ? (
           <div className="flex items-center gap-3 px-6 pb-6">{footer}</div>
         ) : null}
+        <span tabIndex={0} data-focus-guard aria-hidden="true" onFocus={() => focusIn("first")} />
       </div>
     </div>
   );

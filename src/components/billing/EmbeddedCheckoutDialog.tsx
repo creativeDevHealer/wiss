@@ -38,6 +38,10 @@ function stripeFor(key: string): Promise<Stripe | null> {
   return loader;
 }
 
+// The provider refuses a second embedded form while one exists, so each form
+// waits for the previous one to be built (and, if closed meanwhile, destroyed).
+let previous: Promise<unknown> = Promise.resolve();
+
 export function EmbeddedCheckoutDialog({
   session,
   onClose,
@@ -61,12 +65,16 @@ export function EmbeddedCheckoutDialog({
     let cancelled = false;
     let checkout: StripeEmbeddedCheckout | null = null;
     setState("loading");
-    stripeFor(publishableKey)
+    const run = previous
+      .then(() => stripeFor(publishableKey))
       .then((stripe) => {
+        // Closed while the script loaded: never build a form nobody will see.
+        if (cancelled) return null;
         if (!stripe) throw new Error("payment script unavailable");
         return stripe.initEmbeddedCheckout({ clientSecret, onComplete });
       })
       .then((instance) => {
+        if (!instance) return;
         if (cancelled) {
           instance.destroy();
           return;
@@ -78,6 +86,7 @@ export function EmbeddedCheckoutDialog({
       .catch(() => {
         if (!cancelled) setState("failed");
       });
+    previous = run;
     return () => {
       cancelled = true;
       checkout?.destroy();

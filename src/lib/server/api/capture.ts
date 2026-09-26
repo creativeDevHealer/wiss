@@ -101,6 +101,9 @@ export const POST_dispatch = route(
         { field: "join_url", code: parsed.code },
       );
     }
+    // Stored as parsed: with its scheme, out of any Safe Links or Teams
+    // launcher wrapper, so one meeting is one link however it was pasted.
+    const meetingUrl = parsed.target.meetingUrl;
     if (!capabilities().bots) throw problem.notConfigured("Meeting bots");
     if (!env.useStubProviders && env.botProvider === "browser" && parsed.target.platform !== "meet") {
       throw problem.validation("This recorder currently supports Google Meet only.", { field: "join_url", code: "platform_unsupported" });
@@ -143,7 +146,7 @@ export const POST_dispatch = route(
             and status in ('scheduled','dispatching','joining','waiting_room','capturing')
             and created_at > now() - interval '6 hours'
           order by created_at desc limit 1`,
-        [principal.userId, joinUrl],
+        [principal.userId, meetingUrl],
       );
       if (existing) return { ...existing, reused: true };
 
@@ -158,7 +161,7 @@ export const POST_dispatch = route(
           principal.userId,
           title,
           parsed.target.platform,
-          joinUrl,
+          meetingUrl,
           language,
           assistantEnabled,
           override ? JSON.stringify(override) : null,

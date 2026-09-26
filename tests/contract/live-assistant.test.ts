@@ -635,6 +635,59 @@ test("automatic departure waits for media, then saves it and queues processing f
   }
 });
 
+test("a recording the store refuses for size falls back to the provider's transcript instead of retrying forever", async () => {
+  const session = { ...row, status: "capturing" as const, provider_completed_at: new Date(Date.now() - 5 * 60_000) };
+  let provenance = "";
+  let queued = 0;
+  let uploads = 0;
+  await withDatabase((sql, params) => {
+    if (sql.startsWith("update app.sessions set provider_transcript_key")) return [];
+    if (sql.startsWith("update app.sessions set status")) {
+      provenance = JSON.stringify(params);
+      return [{ ...session, status: "captured" }];
+    }
+    if (sql.startsWith("insert into jobs.queue")) { queued++; return [{}]; }
+    throw new Error(`Unexpected query: ${sql}`);
+  }, async () => {
+    await withFetch([
+      { method: "GET", url: `${BOT_URL}/detail`, response: { json: { bot_details: { BotID: BOT_ID, Status: "Done", RequestPayload: { recording_config: { transcript: { provider: { meetstream: {} } } } } } } } },
+      { method: "GET", url: `${BOT_URL}/get_audio`, response: { json: { audio_url: "https://media.example.test/recording.wav" } } },
+      { method: "GET", url: "https://media.example.test/recording.wav", response: { body: Buffer.from("a-very-long-meeting"), headers: { "content-type": "audio/wav" } } },
+      // Supabase's answer when an object exceeds the project's upload limit.
+      { method: "POST", url: `https://storage.example.test/storage/v1/object/media-raw/${WORKSPACE}/${SESSION}/capture.wav`, response: () => {
+        uploads++;
+        return { status: 400, json: { statusCode: "413", error: "Payload too large", message: "The object exceeded the maximum allowed size" } };
+      } },
+      { method: "GET", url: `${BOT_URL}/transcriptions`, response: { json: { transcriptions: [{ transcript_id: "tr-1", status: "Success", created_at: "2026-09-26T10:00:00Z" }] } } },
+      { method: "GET", url: "https://api.meetstream.ai/api/v1/transcript/tr-1/get_transcript", response: { json: [{ transcript: "Let's confirm the launch date.", start_time: 1, end_time: 3.5, speaker: "Alex" }] } },
+      { method: "GET", url: `${BOT_URL}/get_participants`, response: { json: [] } },
+      { method: "POST", url: `https://storage.example.test/storage/v1/object/media-raw/${WORKSPACE}/${SESSION}/provider-transcript.json`, response: { json: {} } },
+    ], async () => {
+      assert.equal(await applyBotState(session, await bot().status(session.external_bot_id!)), "captured:provider_transcript");
+    });
+  });
+  assert.equal(uploads, 1, "tried once, not on every scan");
+  assert.match(provenance, /recording_too_large/);
+  assert.equal(queued, 1, "the transcript goes on to processing");
+});
+
+test("the storage layer names a size refusal apart from other failures", async () => {
+  const { BUCKETS, putObject, ObjectTooLargeError } = await import("../../src/lib/server/storage");
+  const url = `https://storage.example.test/storage/v1/object/media-raw/${WORKSPACE}/x.wav`;
+  for (const [status, json, tooLarge] of [
+    [400, { statusCode: "413", error: "Payload too large", message: "The object exceeded the maximum allowed size" }, true],
+    [413, { error: "EntityTooLarge" }, true],
+    [400, { statusCode: "400", error: "InvalidKey" }, false],
+    [503, { error: "unavailable" }, false],
+  ] as const) {
+    await withFetch([{ method: "POST", url, response: { status, json } }], async () => {
+      const err = await putObject(BUCKETS.raw, `${WORKSPACE}/x.wav`, Buffer.from("x"), "audio/wav").then(() => null, (e: unknown) => e);
+      assert.ok(err instanceof Error);
+      assert.equal(err instanceof ObjectTooLargeError, tooLarge, `${status} ${JSON.stringify(json)}`);
+    });
+  }
+});
+
 test("the owner can load the assistant and its live session", async () => {
   await withDatabase(assistantRows, async () => {
     const ctx = await loadContext(principal(OWNER), SESSION);
