@@ -88,6 +88,8 @@ export interface MeetingSession {
   language: TranscriptLang;
   status: SessionStatus;
   failureCode?: string;
+  /** Still 'capturing', but the bot is gone and the recording is being stored. */
+  savingRecording?: boolean;
   startedAt: string;
   durationSeconds: number;
   hasVideo: boolean;

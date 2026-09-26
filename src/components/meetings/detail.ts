@@ -36,6 +36,7 @@ export interface DetailPayload {
     diarized?: boolean | null;
     delayed_at?: string | null;
     transcript_provenance?: Record<string, unknown> | null;
+    saving_recording?: boolean;
     folder_id: string | null;
     tags?: string[];
     is_favorite?: boolean;
@@ -181,6 +182,8 @@ export interface Workspace {
   language: "he" | "en";
   status: SessionStatus | string;
   failureCode: string | null;
+  /** Still 'capturing', but the bot is gone and the recording is being stored. */
+  savingRecording: boolean;
   scheduledAt: string | null;
   startedAt: string;
   durationSeconds: number;
@@ -241,6 +244,7 @@ export function toWorkspace(body: DetailPayload): Workspace {
     language: s.language === "en" ? "en" : "he",
     status: s.status,
     failureCode: s.failure_code,
+    savingRecording: !!s.saving_recording,
     scheduledAt: s.scheduled_at,
     startedAt: s.started_at ?? s.created_at,
     durationSeconds: s.duration_seconds ?? 0,

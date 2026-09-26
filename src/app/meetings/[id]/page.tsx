@@ -618,6 +618,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                   scheduledAt={ws.scheduledAt}
                   compact
                   canStop={ws.canWrite}
+                  saving={ws.savingRecording}
                   onStopped={() => void detail.reload()}
                 />
               </div>

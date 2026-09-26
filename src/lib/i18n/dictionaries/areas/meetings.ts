@@ -208,6 +208,8 @@ export const meetingsHe = {
   // StageProgress
   progress: {
     processing: "הפגישה בעיבוד.",
+    saving: "שמירת ההקלטה",
+    savingDetail: "הפגישה הסתיימה. ההקלטה נשמרת, והתמלול יתחיל מיד אחר כך.",
     canClose: "אפשר לסגור את הדף — נודיע לכם כשהסיכום יהיה מוכן.",
     stagesLabel: "שלבי העיבוד",
     stepDone: " — הושלם",
@@ -1000,6 +1002,8 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
 
   progress: {
     processing: "The meeting is being processed.",
+    saving: "Saving the recording",
+    savingDetail: "The meeting has ended. The recording is being saved, and transcription starts right after.",
     canClose: "You can close this page — we'll let you know when the summary is ready.",
     stagesLabel: "Processing stages",
     stepDone: " — done",

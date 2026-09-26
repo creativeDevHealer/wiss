@@ -26,6 +26,7 @@ export function StageProgress({
   scheduledAt,
   compact = false,
   canStop = false,
+  saving = false,
   onStopped,
 }: {
   sessionId: string;
@@ -34,11 +35,20 @@ export function StageProgress({
   scheduledAt: string | null;
   compact?: boolean;
   canStop?: boolean;
+  /** The bot has left and the recording is being stored; the status is still 'capturing'. */
+  saving?: boolean;
   onStopped?: () => void;
 }) {
   const t = useT();
   const stage = stageOf(status);
-  const stop = canStop && source === "bot" ? <StopBotButton sessionId={sessionId} status={status} onStopped={onStopped} /> : null;
+  const savingNow = saving && status === "capturing";
+  // Nothing to stop once the bot has gone.
+  const stop = canStop && source === "bot" && !savingNow
+    ? <StopBotButton sessionId={sessionId} status={status} onStopped={onStopped} />
+    : null;
+  const label = savingNow ? t("mtg.progress.saving") : statusLabel(status, t.locale);
+  const detail = savingNow ? t("mtg.progress.savingDetail") : statusDetail(status, t.locale) ?? t("mtg.progress.processing");
+  const recording = status === "capturing" && !savingNow;
   const stages = [
     captureStageLabel(source, t.locale),
     stageLabel("transcribe", t.locale),
@@ -76,15 +86,15 @@ export function StageProgress({
   if (compact) {
     return (
       <div
-        title={status === "capturing" ? undefined : t("mtg.progress.canClose")}
+        title={recording ? undefined : t("mtg.progress.canClose")}
         className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] px-4 py-3"
       >
         <Spinner size={16} />
         {/* NFR-013: progress is announced, not only drawn. */}
         <div aria-live="polite" className="min-w-0 flex-1">
-          <p className="text-[0.875rem] font-bold text-[var(--ink)]">{statusLabel(status, t.locale)}</p>
+          <p className="text-[0.875rem] font-bold text-[var(--ink)]">{label}</p>
           <p className="text-[0.75rem] text-[var(--muted)]">
-            {statusDetail(status, t.locale) ?? t("mtg.progress.processing")}
+            {detail}
             {status === "scheduled" && scheduledAt ? <> {formatLongDateTime(scheduledAt, t.locale)}</> : null}
           </p>
         </div>
@@ -101,9 +111,9 @@ export function StageProgress({
       </IconBadge>
       {/* NFR-013: progress is announced, not only drawn. */}
       <div aria-live="polite">
-        <p className="mt-4 text-[1.0625rem] font-bold text-[var(--ink)]">{statusLabel(status, t.locale)}</p>
+        <p className="mt-4 text-[1.0625rem] font-bold text-[var(--ink)]">{label}</p>
         <p className="mt-1 text-[0.875rem] text-[var(--muted)]">
-          {statusDetail(status, t.locale) ?? t("mtg.progress.processing")}
+          {detail}
           {status === "scheduled" && scheduledAt ? (
             <>
               {" "}
@@ -113,7 +123,7 @@ export function StageProgress({
         </p>
       </div>
 
-      {status !== "capturing" ? (
+      {!recording ? (
         <p className="mt-2 text-[0.8125rem] text-[var(--muted)]">{t("mtg.progress.canClose")}</p>
       ) : null}
       {stop ? <div className="mt-3 flex justify-center">{stop}</div> : null}

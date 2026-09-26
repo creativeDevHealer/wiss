@@ -52,7 +52,7 @@ const IN_PROGRESS = new Set([
  * A status as a badge, for every one of the thirteen states (C14). A status
  * this build does not recognise says so — it never shows as "ready".
  */
-export function StatusBadge({ session }: { session: { status: string; failureCode?: string | null } }) {
+export function StatusBadge({ session }: { session: { status: string; failureCode?: string | null; savingRecording?: boolean } }) {
   const t = useT();
   const s = session.status;
   if (s === "ready")
@@ -101,7 +101,7 @@ export function StatusBadge({ session }: { session: { status: string; failureCod
     return (
       <Pill tone="brand">
         <Spinner size={12} />
-        {statusLabel(s, t.locale)}
+        {s === "capturing" && session.savingRecording ? t("mtg.progress.saving") : statusLabel(s, t.locale)}
       </Pill>
     );
   return <Pill tone="neutral">{statusLabel(s, t.locale)}</Pill>;

@@ -265,6 +265,7 @@ interface SessionRow {
   language: string;
   status: string;
   failure_code: string | null;
+  saving_recording?: boolean;
   started_at: string | null;
   created_at: string;
   duration_seconds: number | null;
@@ -287,6 +288,7 @@ function mapSession(row: SessionRow): AppState["sessions"][number] {
     language: row.language as AppState["sessions"][number]["language"],
     status: row.status as AppState["sessions"][number]["status"],
     failureCode: row.failure_code ?? undefined,
+    savingRecording: !!row.saving_recording,
     startedAt: row.started_at ?? row.created_at,
     durationSeconds: row.duration_seconds ?? 0,
     hasVideo: row.has_video,

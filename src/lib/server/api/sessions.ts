@@ -34,7 +34,11 @@ const SESSION_COLUMNS = `
   -- Pipeline facts the workspace states honestly: whether speakers were
   -- separated (FR-ASR-011), whether a stage passed its §5.3 ceiling (NFR-010),
   -- and which transcript is the record (batch ASR or the bot's own, §8.2).
-  diarized, delayed_at, transcript_provenance`;
+  diarized, delayed_at, transcript_provenance,
+  -- The bot has left, or been asked to, and its recording is being fetched and
+  -- stored: the row stays 'capturing' until the bytes are durable, but
+  -- nothing is being recorded any more.
+  (status = 'capturing' and (provider_completed_at is not null or leave_requested_at is not null)) as saving_recording`;
 
 /** Server-sent events: no buffering anywhere between here and the browser. C13 */
 export const SSE_HEADERS = {
