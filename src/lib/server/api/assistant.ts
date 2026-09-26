@@ -27,6 +27,7 @@ import {
 import { openAssistantStream } from "../realtime/sse";
 import { publish, runtime } from "../realtime/hub";
 import { slidingWindow } from "../realtime/limits";
+import { log } from "../log";
 import { HELP_INTENTS } from "../realtime/prompts";
 
 /**
@@ -318,7 +319,7 @@ export const GET_assistantStream = route(async ({ principal, params, request }) 
   openAssistantStream(principal, params.id, request),
 );
 
-const EVENT_TYPES = ["window", "help_now", "summarise_now", "feedback", "mute_suggestions", "speaking"] as const;
+const EVENT_TYPES = ["window", "help_now", "summarise_now", "feedback", "mute_suggestions", "speaking", "window_diag"] as const;
 
 /**
  * POST /sessions/:id/assistant/events — client → server, one message per
@@ -361,6 +362,31 @@ export const POST_assistantEvent = route(async ({ principal, params, request }) 
       return handleMute(principal, sessionId, field.bool(body, "on", true));
     case "speaking":
       return handleSpeaking(principal, sessionId, field.int(body, "ms", { min: 0, max: 3_600_000 }));
+    case "window_diag": {
+      // Why the chat link's tab could not open the floating window on its own:
+      // browser state only, as flags and short tokens. Written to the log.
+      slidingWindow(`window-diag:${principal.userId}`, 6, 60);
+      const flag = (key: string) => (typeof body[key] === "boolean" ? body[key] : null);
+      const token = (key: string, max: number) =>
+        typeof body[key] === "string" ? String(body[key]).replace(/[^\w .;:/()-]/g, "").slice(0, max) : null;
+      log.info("assistant window diagnostics", {
+        session_id: sessionId,
+        user_id: principal.userId,
+        stage: token("stage", 24),
+        opened: flag("opened"),
+        error: token("error", 40),
+        activation: flag("activation"),
+        been_active: flag("been_active"),
+        visible: flag("visible"),
+        focused: flag("focused"),
+        native_open: flag("native_open"),
+        pip_api: flag("pip_api"),
+        history: typeof body.history === "number" ? Math.min(99, Math.max(0, Math.trunc(body.history))) : null,
+        ms_since_load: typeof body.ms_since_load === "number" ? Math.min(600_000, Math.max(0, Math.trunc(body.ms_since_load))) : null,
+        ua: token("ua", 200),
+      });
+      return { logged: true };
+    }
   }
 });
 

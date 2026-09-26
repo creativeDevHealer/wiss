@@ -527,7 +527,10 @@ async function aloneInMeeting(session: SessionRow): Promise<{ humans: number } |
     console.warn(`[capture] presence ${session.id}:`, (err as Error).message);
     return null;
   });
-  if (!presence) return null;
+  if (!presence) {
+    log.info("bot presence", { session_id: session.id, available: false });
+    return null;
+  }
   log.info("bot presence", {
     session_id: session.id,
     humans: presence.humans,

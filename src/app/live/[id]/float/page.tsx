@@ -7,7 +7,7 @@ import { Expand } from "@/components/icons";
 import { LiveAssistant } from "@/components/record/LiveAssistant";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { ASSISTANT_WINDOW_READY, ASSISTANT_WINDOW_SIZE, assistantWindowPath, openAssistantWindow } from "@/lib/assistant-window";
+import { ASSISTANT_WINDOW_READY, ASSISTANT_WINDOW_SIZE, assistantWindowPath, openAssistantWindow, reportAssistantWindowAttempt } from "@/lib/assistant-window";
 import { BrandLockup, brand } from "@/lib/brand";
 import { useT } from "@/lib/i18n/client";
 import { useLiveMeeting } from "@/lib/useLiveMeeting";
@@ -57,7 +57,7 @@ function AssistantEntry({ id }: { id: string }) {
   const dock = useCallback((el: HTMLDivElement | null) => {
     if (el && host) el.append(host);
   }, [host]);
-  const launchPopup = useCallback(() => {
+  const launchPopup = useCallback((onError?: (error: unknown) => void) => {
     if (popup.current && !popup.current.closed) {
       try {
         popup.current.focus();
@@ -66,7 +66,7 @@ function AssistantEntry({ id }: { id: string }) {
         popup.current = null;
       }
     }
-    popup.current = openAssistantWindow(id);
+    popup.current = openAssistantWindow(id, onError);
     retryOnReturn.current = !popup.current;
     setPopupOpened(!!popup.current);
     setFailed(!popup.current);
@@ -112,7 +112,12 @@ function AssistantEntry({ id }: { id: string }) {
     // Attempt once on mount, including under Strict Mode.
     if (!attempted.current) {
       attempted.current = true;
-      launchPopup();
+      // Read before the attempt: opening a window consumes the activation.
+      const activation = navigator.userActivation?.isActive ?? null;
+      const beenActive = navigator.userActivation?.hasBeenActive ?? null;
+      let error: unknown = null;
+      const opened = launchPopup((e) => { error = e; });
+      if (!opened) reportAssistantWindowAttempt(id, { stage: "auto", opened, error, activation, beenActive });
       setSettled(true);
     }
     // Chrome has no popup-permission change event. Retry a refused launch when
@@ -122,7 +127,10 @@ function AssistantEntry({ id }: { id: string }) {
     const onReturn = () => {
       if (!away || document.hidden) return;
       away = false;
-      if (retryOnReturn.current && !launching.current) launchPopup();
+      if (retryOnReturn.current && !launching.current) {
+        const opened = launchPopup();
+        reportAssistantWindowAttempt(id, { stage: "return", opened, error: null, activation: null, beenActive: null });
+      }
     };
     const onVisibility = () => {
       if (document.hidden) onBlur();

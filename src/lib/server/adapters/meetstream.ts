@@ -444,7 +444,12 @@ export function meetstreamAdapter(): BotAdapter {
 
     async presence(id) {
       const res = await request(`${pathFor(id)}/get_participants`);
-      if (res.status === 404 || res.status === 410) return null;
+      if (res.status === 404 || res.status === 410) {
+        // Said once per scan: whether MeetStream lists participants mid-meeting
+        // at all is what decides if this check can work.
+        log.info("meetstream participants unavailable", { status: res.status });
+        return null;
+      }
       if (!res.ok) throw await refusal(res, "participants");
       const body = await json(res);
       if (!Array.isArray(body)) throw new BotError("internal_error", "meetstream participants returned a malformed payload", true);
