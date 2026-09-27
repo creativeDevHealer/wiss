@@ -20,6 +20,7 @@ import { SummaryPanel } from "@/components/meetings/SummaryPanel";
 import { ActionItemsPanel } from "@/components/meetings/ActionItems";
 import { ChatPanel } from "@/components/meetings/ChatPanel";
 import { InsightsPanel } from "@/components/meetings/InsightsPanel";
+import { HUES, type Hue } from "@/components/meetings/hues";
 import { MeetingMenu, type MeetingMenuItem } from "@/components/meetings/MeetingMenu";
 import { PRE_TRANSCRIPT, type Workspace as WorkspaceData, type WsParticipant } from "@/components/meetings/detail";
 import { RecipientsPanel } from "@/components/delivery/RecipientsPanel";
@@ -78,6 +79,8 @@ import { ApiError, api, useStore } from "@/lib/store";
  */
 
 type Tab = "summary" | "tasks" | "ask" | "insights";
+/** Each tab's icon keeps one accent hue; Ask Wiss wears the assistant gradient instead. */
+const TAB_HUES: Record<Exclude<Tab, "ask">, Hue> = { summary: "blue", tasks: "teal", insights: "amber" };
 
 /** The product's short name ("Wiss"), as the "Ask Wiss" tab reads in the existing app. */
 const SHORT_BRAND = brand.name.replace(/\s+AI$/i, "");
@@ -649,8 +652,19 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                       : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  <span className={x.v === "tasks" ? "text-[#16856c]" : x.v === "ask" ? "text-[#c02678]" : "text-[var(--accent-brand)]"}>{x.icon}</span>
-                  {x.label}
+                  {x.v === "ask" ? (
+                    // The AI tab: its sparkle on the assistant gradient, and the
+                    // label in it. Forced-colors mode drops the gradient for plain text.
+                    <>
+                      <span aria-hidden className="grid size-5 place-items-center rounded-md bg-[image:var(--ai-gradient)] text-white forced-colors:bg-none">{x.icon}</span>
+                      <span className="bg-[image:var(--ai-gradient)] bg-clip-text font-semibold text-transparent forced-colors:bg-none forced-colors:text-[CanvasText]">{x.label}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className={HUES[TAB_HUES[x.v]].ink}>{x.icon}</span>
+                      {x.label}
+                    </>
+                  )}
                   {x.v === "tasks" && openTasks ? (
                     <span className="rounded-full bg-[var(--tint-brand)] px-1.5 text-[0.6875rem] text-[var(--accent-brand-strong)]">
                       <bdi>{openTasks}</bdi>

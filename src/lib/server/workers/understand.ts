@@ -146,7 +146,7 @@ const summariseSession: Handler = async (payload, job) => {
 
   const summariseWith = (template: string) =>
     summarise({
-      title: loaded.session.title || "Meeting",
+      title: loaded.session.title.trim() || "Meeting",
       template,
       length: settings.length,
       language: loaded.session.language,
@@ -218,7 +218,9 @@ const summariseSession: Handler = async (payload, job) => {
     await notify(loaded.session.owner_user_id, {
       kind: "ready",
       title: "session.ready",
-      body: loaded.session.title,
+      // The name the summary just gave an untitled meeting, when it gave one:
+      // the title loaded before summarising is the empty one it replaced.
+      body: stored.title ?? loaded.session.title,
       sessionId,
       workspaceId,
     });
@@ -238,6 +240,7 @@ const summariseSession: Handler = async (payload, job) => {
     length: settings.length,
     key_points: summary.value.key_points.length,
     actions: actions.items.length,
+    named: stored.title !== null,
     delivery,
   };
 };

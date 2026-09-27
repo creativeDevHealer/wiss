@@ -129,9 +129,11 @@ interface TemplateSpec {
   sections: SectionSpec[];
 }
 
+// Each template's version moved on with the base prompt when the summary began
+// naming the meeting (suggested_title): every template's output changed.
 const TEMPLATES: Record<string, TemplateSpec> = {
   general: {
-    version: "summary/general.v5",
+    version: "summary/general.v6",
     guidance: `
 Produce a general summary. The overview answers "what was this meeting for and
 what came of it". Key points are the substantive content. Decisions are only
@@ -140,7 +142,7 @@ things actually settled. Open questions are things explicitly left unresolved.`.
   },
 
   sales: {
-    version: "summary/sales.v4",
+    version: "summary/sales.v5",
     guidance: `
 This is a sales conversation. In the key points, capture: the prospect's stated
 problem in their own words, budget and timeline signals, and who else is
@@ -163,7 +165,7 @@ not score the deal or predict an outcome.`.trim(),
   },
 
   interview: {
-    version: "summary/interview.v3",
+    version: "summary/interview.v4",
     guidance: `
 This is an interview. Capture the candidate's stated experience and the concrete
 examples they gave. Every section is evidence from the transcript, not a verdict:
@@ -193,7 +195,7 @@ carry authority it has not earned.`.trim(),
   },
 
   one_to_one: {
-    version: "summary/one_to_one.v3",
+    version: "summary/one_to_one.v4",
     guidance: `
 This is a one-to-one. Capture what was raised, what was agreed, and blockers
 named. Keep personal or sensitive disclosures out of every list unless they
@@ -213,7 +215,7 @@ carry an action.`.trim(),
   },
 
   standup: {
-    version: "summary/standup.v3",
+    version: "summary/standup.v4",
     guidance: `
 This is a standup. Keep it short — a standup summary longer than the standup has
 failed. The key points are only what matters beyond one person's update.`.trim(),
@@ -233,7 +235,7 @@ failed. The key points are only what matters beyond one person's update.`.trim()
   },
 
   support: {
-    version: "summary/support.v3",
+    version: "summary/support.v4",
     guidance: `
 This is a support call. Keep to what was reported, tried and promised.`.trim(),
     sections: [
@@ -270,8 +272,10 @@ export const SUMMARY_PROMPT_VERSIONS: Record<string, string> = Object.fromEntrie
  * pipeline puts it in the automatic run's idempotency key, so deploying a new
  * prompt lets a transcript be summarised again instead of colliding with the
  * old run's key.
+ *
+ * v6: the summary also names the meeting (suggested_title).
  */
-export const SUMMARY_PROMPT_VERSION = "summary.v5";
+export const SUMMARY_PROMPT_VERSION = "summary.v6";
 
 export function isSummaryTemplate(value: unknown): value is string {
   return typeof value === "string" && value in TEMPLATES;
@@ -315,7 +319,16 @@ export function templateForMeetingType(meetingType: string | null | undefined): 
   }
 }
 
-/** The JSON schema for one template: the four standard parts, plus its sections. */
+/**
+ * Properties of the summary schema that ride beside the summary rather than
+ * being part of it: the meeting's suggested name. They stay in `required`,
+ * because strict mode wants every property there, but the summariser asks for
+ * them best-effort (adapters/llm.ts) — one that is missing or malformed is
+ * dropped, and never costs the summary it came with.
+ */
+export const SUMMARY_EXTRAS = ["suggested_title"] as const;
+
+/** The JSON schema for one template: the four standard parts, its sections, and the suggested title. */
 export function summarySchema(template: string): { name: string; schema: Record<string, unknown> } {
   const sections = templateSections(template);
   const properties: Record<string, unknown> = {
@@ -347,6 +360,10 @@ export function summarySchema(template: string): { name: string; schema: Record<
     };
     required.push("sections");
   }
+  // Last, so the model names the meeting after it has summarised it. No length
+  // limit: an over-long title is cut by the caller (understand.ts), not refused.
+  properties.suggested_title = { type: "string" };
+  required.push("suggested_title");
   return {
     name: "meeting_summary",
     schema: { type: "object", required, additionalProperties: false, properties },
@@ -394,6 +411,11 @@ leave decisions and next steps empty unless a concrete commitment is supported.
 {{length_guidance}}
 
 {{sections_guidance}}
+
+Finally, name the meeting in "suggested_title": 3 to 8 words in {{language_name}}
+saying what it was about, as a heading would. No quotation marks, no date, no
+closing full stop. Name it from the transcript, not from the meeting title
+below, which may be a placeholder.
 
 Meeting title: {{title}}
 Duration: {{duration}}

@@ -6,7 +6,9 @@
  * calls (bearer key, model, temperature, response_format.json_schema with
  * strict:true, stream:true); the mapping of choices[0].message.content and
  * usage onto LlmResult; the §10.2 repair loop for output that is not JSON, and
- * the schema outcome it reports per generation (§19.3); SSE frames split
+ * the schema outcome it reports per generation (§19.3); best-effort properties,
+ * requested strictly but dropped rather than repaired when missing or
+ * off-schema (the summary's suggested title); SSE frames split
  * across reads; and LlmError.retryable for 4xx/429/5xx, timeouts, aborts and
  * malformed or empty payloads — with a message that carries the status and
  * the provider's code, never the provider's text.
@@ -166,6 +168,95 @@ test("structuredWithRepair reports each generation's schema outcome: unparseable
       },
     );
   }
+});
+
+/** SCHEMA with a best-effort extra beside the answer, as the summary carries the meeting's suggested title. */
+const WITH_TITLE = {
+  name: SCHEMA.name,
+  schema: {
+    ...SCHEMA.schema,
+    required: [...SCHEMA.schema.required, "suggested_title"],
+    properties: { ...SCHEMA.schema.properties, suggested_title: { type: "string" } },
+  },
+};
+
+function answering(content: Record<string, unknown>) {
+  return {
+    ...fixture<Record<string, unknown>>("openai", "chat-completion-structured"),
+    choices: [{ index: 0, message: { role: "assistant", content: JSON.stringify(content) }, finish_reason: "stop" }],
+  };
+}
+
+test("a best-effort property is still requested, and one that is missing or off-schema is dropped without a repair", async () => {
+  const answer = { answer: "הצעת המחיר תישלח עד יום חמישי.", citations: [CITATION] };
+  const cases: [string, Record<string, unknown>, string | undefined][] = [
+    ["well-formed", { suggested_title: "מועד הצעת המחיר" }, "מועד הצעת המחיר"],
+    ["missing", {}, undefined],
+    ["off-schema", { suggested_title: 42 }, undefined],
+    ["null", { suggested_title: null }, undefined],
+  ];
+  for (const [label, extra, expected] of cases) {
+    await withFetch([{ method: "POST", url: ENDPOINT, response: { json: answering({ ...answer, ...extra }) } }], async (mock) => {
+      const outcomes: boolean[] = [];
+      const result = await structuredWithRepair<Answer & { suggested_title?: string }>(MESSAGES, WITH_TITLE, () => {}, {
+        onSchemaCheck: (ok) => outcomes.push(ok),
+        bestEffort: ["suggested_title"],
+      });
+      assert.equal(mock.calls.length, 1, `${label}: no repair`);
+      assert.deepEqual(outcomes, [true], label);
+      // Requested all the same: strict mode wants every property in `required`.
+      const sent = jsonBody<{ response_format: { json_schema: { strict: boolean; schema: unknown } } }>(mock.calls[0]);
+      assert.equal(sent.response_format.json_schema.strict, true);
+      assert.deepEqual(sent.response_format.json_schema.schema, WITH_TITLE.schema, label);
+      assert.deepEqual(result.value, expected === undefined ? answer : { ...answer, suggested_title: expected }, label);
+    });
+  }
+});
+
+test("a best-effort property excuses nothing else: the rest of the output is still repaired", async () => {
+  await withFetch(
+    [
+      {
+        method: "POST",
+        url: ENDPOINT,
+        response: [
+          { json: answering({ answer: "חסר ציטוט", suggested_title: "מועד הצעת המחיר" }) },
+          { json: answering({ answer: "הצעת המחיר תישלח עד יום חמישי.", citations: [CITATION], suggested_title: 42 }) },
+        ],
+      },
+    ],
+    async (mock) => {
+      const outcomes: boolean[] = [];
+      const result = await structuredWithRepair<Answer>(MESSAGES, WITH_TITLE, () => {}, {
+        onSchemaCheck: (ok) => outcomes.push(ok),
+        bestEffort: ["suggested_title"],
+      });
+      assert.equal(mock.calls.length, 2);
+      assert.deepEqual(outcomes, [false, true]);
+      assert.match(jsonBody<{ messages: LlmMessage[] }>(mock.calls[1]).messages.at(-1)?.content ?? "", /missing required property "citations"/);
+      assert.deepEqual(result.value, { answer: "הצעת המחיר תישלח עד יום חמישי.", citations: [CITATION] });
+    },
+  );
+});
+
+test("without best-effort, a property in `required` is required: missing, it is repaired", async () => {
+  await withFetch(
+    [
+      {
+        method: "POST",
+        url: ENDPOINT,
+        response: [
+          { json: answering({ answer: "הצעת המחיר תישלח עד יום חמישי.", citations: [CITATION] }) },
+          { json: answering({ answer: "הצעת המחיר תישלח עד יום חמישי.", citations: [CITATION], suggested_title: "מועד" }) },
+        ],
+      },
+    ],
+    async (mock) => {
+      const result = await structuredWithRepair<Answer & { suggested_title?: string }>(MESSAGES, WITH_TITLE, () => {});
+      assert.equal(mock.calls.length, 2);
+      assert.equal(result.value.suggested_title, "מועד");
+    },
+  );
 });
 
 test("a completion with no choices is a retryable LlmError", async () => {

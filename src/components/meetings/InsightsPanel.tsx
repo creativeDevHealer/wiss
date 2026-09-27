@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
+import { CircleHelp, Clock, Mic, Users } from "@/components/icons";
 import { formatClock, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { speakerLookup, type Workspace } from "./detail";
 import { meetingInsights } from "./insights";
 import { SpeakerAvatar } from "./SpeakerAvatar";
+import { HUES, type Hue } from "./hues";
 import { useStore } from "@/lib/store";
 
 /**
@@ -51,31 +53,36 @@ export function InsightsPanel({ ws, onCite, compact = false }: { ws: Workspace; 
   const talkTime = [...insights.speakers].sort((a, b) => Number(a.speaker === UNATTRIBUTED) - Number(b.speaker === UNATTRIBUTED));
   const mono = insights.longestMonologue;
   const monoName = mono && mono.speaker !== UNATTRIBUTED ? people.get(mono.speaker)?.name : undefined;
-  const tile = compact ? "border-b border-[var(--line)] py-3" : "rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3.5 py-3";
-  const tileLabel = "text-[0.75rem] text-[var(--muted)]";
-  const tileValue = "mt-1 text-[1.125rem] font-bold text-[var(--ink)]";
+  // Each figure keeps one accent hue: its icon badge, a tinted tile and its value.
+  const tile = (hue: Hue) =>
+    compact ? "border-b border-[var(--line)] py-3" : `rounded-xl border px-3.5 py-3 ${HUES[hue].border} ${HUES[hue].soft}`;
+  const tileLabel = "flex items-center gap-1.5 text-[0.75rem] text-[var(--muted)]";
+  const tileValue = (hue: Hue) => `mt-1 text-[1.125rem] font-bold ${HUES[hue].ink}`;
+  const badge = (hue: Hue, icon: ReactNode) => (
+    <span aria-hidden className={`grid size-5 shrink-0 place-items-center rounded-md ${HUES[hue].ink} ${compact ? HUES[hue].soft : "bg-[var(--surface)]"}`}>{icon}</span>
+  );
 
   return (
     <div className="space-y-6">
       <dl className={compact ? "grid grid-cols-2 gap-x-3" : "grid grid-cols-2 gap-3 xl:grid-cols-4"}>
-        <div className={tile}>
-          <dt className={tileLabel}>{t("mtg.insights.length")}</dt>
-          <dd className={tileValue}><bdi dir="ltr">{formatClock(lengthSeconds * 1000)}</bdi></dd>
+        <div className={tile("violet")}>
+          <dt className={tileLabel}>{badge("violet", <Clock size={12} />)}{t("mtg.insights.length")}</dt>
+          <dd className={tileValue("violet")}><bdi dir="ltr">{formatClock(lengthSeconds * 1000)}</bdi></dd>
         </div>
-        <div className={tile}>
-          <dt className={tileLabel}>{t("mtg.insights.speakers")}</dt>
-          <dd className={`${tileValue} !text-[var(--accent-brand)]`}>
+        <div className={tile("blue")}>
+          <dt className={tileLabel}>{badge("blue", <Users size={12} />)}{t("mtg.insights.speakers")}</dt>
+          <dd className={tileValue("blue")}>
             <bdi>{speakerCount}</bdi>
           </dd>
         </div>
-        <div className={tile}>
-          <dt className={tileLabel}>{t("mtg.insights.questions")}</dt>
-          <dd className={`${tileValue} !text-[#c02678]`}>
+        <div className={tile("pink")}>
+          <dt className={tileLabel}>{badge("pink", <CircleHelp size={12} />)}{t("mtg.insights.questions")}</dt>
+          <dd className={tileValue("pink")}>
             <bdi>{insights.questions}</bdi>
           </dd>
         </div>
-        <div className={tile}>
-          <dt className={tileLabel}>{t("mtg.insights.monologue")}</dt>
+        <div className={tile("amber")}>
+          <dt className={tileLabel}>{badge("amber", <Mic size={12} />)}{t("mtg.insights.monologue")}</dt>
           <dd className="mt-1">
             {mono ? (
               <button
@@ -84,7 +91,7 @@ export function InsightsPanel({ ws, onCite, compact = false }: { ws: Workspace; 
                 title={t("mtg.summary.jumpToMoment")}
                 className="block max-w-full rounded text-start transition hover:text-[var(--accent-brand-strong)]"
               >
-                <span dir="ltr" className="block text-[1.125rem] font-bold tabular-nums text-[var(--ink)]">
+                <span dir="ltr" className={`block text-[1.125rem] font-bold tabular-nums ${HUES.amber.ink}`}>
                   {formatClock(mono.durationMs)}
                 </span>
                 <span className="block truncate text-[0.75rem] text-[var(--muted)]">
@@ -92,7 +99,7 @@ export function InsightsPanel({ ws, onCite, compact = false }: { ws: Workspace; 
                 </span>
               </button>
             ) : (
-              <span className="text-[1.125rem] font-bold text-[var(--ink)]">—</span>
+              <span className={`text-[1.125rem] font-bold ${HUES.amber.ink}`}>—</span>
             )}
           </dd>
         </div>

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { FileText, Sparkles } from "@/components/icons";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CircleCheck, FileText, Lightbulb, ListChecks, Sparkles } from "@/components/icons";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatClock, formatDate } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
-import { API, api } from "@/lib/store";
+import { API, api, useStore } from "@/lib/store";
+import { HUES, type Hue } from "./hues";
 
 /**
  * Chat over one meeting — the "Ask Wiss" tab. FR-SUM-020–023, C13, C17.
@@ -57,6 +58,12 @@ type Intent = "answer" | "recap" | "follow_up_email" | "prospect_questions";
 
 /** The existing app's three starter questions, each sent as it reads. */
 const STARTERS: TKey[] = ["mtg.chat.chipPoints", "mtg.chat.chipDecisions", "mtg.chat.chipActions"];
+/** Each starter's icon and hue, matching the summary part it asks about. */
+const STARTER_LOOKS: { icon: ReactNode; hue: Hue }[] = [
+  { icon: <Lightbulb size={14} />, hue: "blue" },
+  { icon: <CircleCheck size={14} />, hue: "teal" },
+  { icon: <ListChecks size={14} />, hue: "violet" },
+];
 
 /** The label is also the question sent, in the interface language; the intent drives the server. */
 const QUICK: { intent: Intent; label: TKey }[] = [
@@ -95,6 +102,7 @@ export function ChatPanel({
   onCite: (uid: string) => void;
 }) {
   const t = useT();
+  const { user } = useStore();
   const [messages, setMessages] = useState<Message[]>([]);
   const [history, setHistory] = useState<"loading" | "ready" | "failed">("loading");
   const [draft, setDraft] = useState("");
@@ -263,23 +271,33 @@ export function ChatPanel({
             <Spinner size={13} /> {t("mtg.chat.loading")}
           </p>
         ) : messages.length === 0 ? (
-          <div className="flex flex-col items-center pt-4 text-center">
-            <span className="grid size-12 place-items-center rounded-2xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
+          <div className="flex flex-col items-center rounded-2xl bg-[image:var(--ai-wash)] px-5 pb-6 pt-7 text-center">
+            <span aria-hidden className="grid size-12 place-items-center rounded-2xl bg-[image:var(--ai-gradient)] text-white shadow-[var(--shadow-pop)] forced-colors:bg-none">
               <Sparkles size={22} />
             </span>
-            <p className="mt-3 text-[0.875rem] text-[var(--muted)]">{t("mtg.chat.askTitle")}</p>
+            {/* The greeting only with a name: "Hi !" would read as a bug. */}
+            {user.displayName ? (
+              <p className="mt-3 text-[1.0625rem] font-bold text-[var(--ink)]">
+                {t("mtg.chat.greeting", { name: user.displayName.split(" ")[0] })}
+              </p>
+            ) : null}
+            <p className={`${user.displayName ? "mt-0.5" : "mt-3"} text-[0.875rem] text-[var(--ink-2)]`}>{t("mtg.chat.askAnything")}</p>
             <div role="group" aria-label={t("mtg.chat.suggestionsLabel")} className="mt-4 flex max-w-lg flex-wrap justify-center gap-2">
-              {STARTERS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => void send(t(key), "answer")}
-                  disabled={busy}
-                  className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-3.5 py-1.5 text-[0.8125rem] text-[var(--ink-2)] shadow-[var(--shadow-card)] transition hover:border-[var(--color-brand-300)] hover:text-[var(--accent-brand-strong)] disabled:opacity-60"
-                >
-                  {t(key)}
-                </button>
-              ))}
+              {STARTERS.map((key, i) => {
+                const starter = STARTER_LOOKS[i % STARTER_LOOKS.length];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => void send(t(key), "answer")}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3.5 py-1.5 text-[0.8125rem] text-[var(--ink-2)] shadow-[var(--shadow-card)] transition hover:border-[var(--color-brand-300)] hover:text-[var(--accent-brand-strong)] disabled:opacity-60"
+                  >
+                    <span aria-hidden className={HUES[starter.hue].ink}>{starter.icon}</span>
+                    {t(key)}
+                  </button>
+                );
+              })}
             </div>
             {quickActions("mt-4 justify-center")}
             {waiting || history === "failed" ? (

@@ -86,7 +86,9 @@ const EXPONENTIAL = (capSeconds: number) => (attempt: number) =>
 
 const POLICIES: Record<string, Policy> = {
   [QUEUES.captureDispatch]: { maxAttempts: 3, backoff: FIXED(10) },
-  [QUEUES.captureAnnounce]: { maxAttempts: 4, backoff: FIXED(30) },
+  // MeetStream answers 503 delivery_timeout while the bot's chat is not ready
+  // yet; four tries 30 s apart gave up inside two minutes. About six minutes now.
+  [QUEUES.captureAnnounce]: { maxAttempts: 8, backoff: FIXED(45) },
   // An empty room is re-checked on the next scan anyway; a stale retry is pointless.
   [QUEUES.captureEmptyCheck]: { maxAttempts: 3, backoff: FIXED(20) },
   [QUEUES.ingestFinalise]: { maxAttempts: 6, backoff: EXPONENTIAL(600) },

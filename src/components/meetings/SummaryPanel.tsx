@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useState, type ReactNode } from "react";
-import { ClipboardText, Pencil, Plus, RotateCw, TriangleAlert } from "@/components/icons";
+import { CircleCheck, CircleHelp, ClipboardText, Lightbulb, ListChecks, Pencil, Plus, RotateCw, TriangleAlert } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
@@ -23,6 +23,7 @@ import {
 } from "./detail";
 import { PanelEmpty } from "./PanelEmpty";
 import { summaryMentions } from "./summaryPeople";
+import { HUES, SECTION_HUES, type Hue } from "./hues";
 
 /**
  * The summary. FR-SUM-001–007, §10.5.
@@ -68,12 +69,16 @@ function Line({ block, onCite, renderText }: { block: Block; onCite: (uid: strin
   );
 }
 
-function Section({ label, items, onCite, renderText, tone = "var(--accent-brand)" }: { label: string; items: Block[]; onCite: (uid: string) => void; renderText: (text: string) => ReactNode; tone?: string }) {
+/** A summary part's heading: its own accent hue on an icon badge, and on its bullets. */
+function Section({ label, items, onCite, renderText, hue, icon }: { label: string; items: Block[]; onCite: (uid: string) => void; renderText: (text: string) => ReactNode; hue: Hue; icon: ReactNode }) {
   if (!items.length) return null;
   return (
     <section>
-      <h3 className="mb-3 flex items-center gap-2 text-[0.875rem] font-bold text-[var(--ink)]"><span aria-hidden className="h-4 w-1 rounded-full" style={{ background: tone }} />{label}</h3>
-      <ul className="list-disc space-y-3 ps-4 marker:text-[var(--faint)]">
+      <h3 className="mb-3 flex items-center gap-2 text-[0.875rem] font-bold text-[var(--ink)]">
+        <span aria-hidden className={`grid size-6 shrink-0 place-items-center rounded-lg ${HUES[hue].soft} ${HUES[hue].ink}`}>{icon}</span>
+        {label}
+      </h3>
+      <ul className={`list-disc space-y-3 ps-4 ${HUES[hue].marker}`}>
         {items.map((b, i) => (
           <Line key={i} block={b} onCite={onCite} renderText={renderText} />
         ))}
@@ -98,16 +103,20 @@ export function SummaryBody({ summary, onCite, participants = [], viewerUserId =
   return (
     <div className="space-y-7">
       <section>
-        <h3 className="mb-3 flex items-center gap-2 text-[0.875rem] font-bold text-[var(--accent-brand)]"><ClipboardText size={17} />{t("mtg.parts.overview")}</h3>
+        <h3 className="mb-3 flex items-center gap-2 text-[0.875rem] font-bold text-[var(--ink)]">
+          <span aria-hidden className={`grid size-6 shrink-0 place-items-center rounded-lg ${HUES.blue.soft} ${HUES.blue.ink}`}><ClipboardText size={15} /></span>
+          {t("mtg.parts.overview")}
+        </h3>
         <ul>
           <Line block={summary.overview} onCite={onCite} renderText={renderText} />
         </ul>
       </section>
-      <Section label={t("mtg.parts.keyPoints")} items={summary.keyPoints} onCite={onCite} renderText={renderText} />
-      <Section label={t("mtg.parts.decisions")} items={summary.decisions} onCite={onCite} renderText={renderText} tone="#16856c" />
-      <Section label={t("mtg.parts.openQuestions")} items={summary.openQuestions} onCite={onCite} renderText={renderText} tone="#c02678" />
-      {orderedSections(summary.template, summary.sections).map(([key, items]) => (
-        <Section key={key} label={sectionLabel(key, t.locale)} items={items} onCite={onCite} renderText={renderText} />
+      <Section label={t("mtg.parts.keyPoints")} items={summary.keyPoints} onCite={onCite} renderText={renderText} hue="blue" icon={<Lightbulb size={15} />} />
+      <Section label={t("mtg.parts.decisions")} items={summary.decisions} onCite={onCite} renderText={renderText} hue="teal" icon={<CircleCheck size={15} />} />
+      <Section label={t("mtg.parts.openQuestions")} items={summary.openQuestions} onCite={onCite} renderText={renderText} hue="pink" icon={<CircleHelp size={15} />} />
+      {orderedSections(summary.template, summary.sections).map(([key, items], i) => (
+        <Section key={key} label={sectionLabel(key, t.locale)} items={items} onCite={onCite} renderText={renderText}
+          hue={SECTION_HUES[i % SECTION_HUES.length]} icon={<ListChecks size={15} />} />
       ))}
     </div>
   );

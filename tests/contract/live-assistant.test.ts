@@ -353,7 +353,7 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching", features: { ...row.features, video } }];
       if (sql.includes("announce_on_join")) {
         assert.deepEqual(params, [OWNER]);
-        return [{ announce }];
+        return [{ announce, ui_locale: "en" }];
       }
       if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
       throw new Error(`Unexpected query: ${sql}`);
@@ -372,12 +372,37 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
   }
 });
 
+test("the meeting chat message is in the owner's interface language, Hebrew by default", async () => {
+  const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
+  // The session's transcript language is English (row.language); the owner reads Hebrew.
+  for (const [locale, expected] of [["he", "מקליט ומתמלל"], [null, "מקליט ומתמלל"], ["en", "recording and transcribing"]] as const) {
+    await withDatabase((sql, params) => {
+      if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
+      if (sql.includes("announce_on_join")) {
+        assert.deepEqual(params, [OWNER]);
+        return [{ announce: null, ui_locale: locale }];
+      }
+      if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
+      throw new Error(`Unexpected query: ${sql}`);
+    }, async () => {
+      await withFetch([
+        { method: "POST", url: "https://api.meetstream.ai/api/v1/bots/create_bot", response: { status: 201, json: { bot_id: BOT_ID, meeting_url: row.join_url } } },
+      ], async (mock) => {
+        await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
+        const text = String(jsonBody(mock.calls[0]).bot_message);
+        assert.ok(text.includes(expected), `${locale}: ${text}`);
+        assert.ok(text.includes(INVITE), "the assistant link is always there");
+      });
+    });
+  }
+});
+
 test("a rejected live configuration still transitions to joining with the live feed disabled", async () => {
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
   let joined = false;
   await withDatabase((sql, params) => {
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-    if (sql.includes("announce_on_join")) return [{ announce: true }];
+    if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
     if (sql.startsWith("update app.sessions")) {
       assert.deepEqual(params, [SESSION, ["dispatching"], "joining", row.external_bot_id, false]);
       assert.match(sql, /live_transcript_enabled = \$5/);
@@ -419,7 +444,7 @@ test("native join messages schedule one delayed check atomically with admission"
       assert.equal(params[0], QUEUES.captureAnnounce);
       assert.deepEqual(JSON.parse(String(params[1])), { session_id: SESSION, workspace_id: WORKSPACE });
       assert.equal(params[3], 20);
-      assert.equal(params[4], 4);
+      assert.equal(params[4], policyFor(QUEUES.captureAnnounce).maxAttempts);
       queued++;
       return [{}];
     }
@@ -453,7 +478,7 @@ test("bots without a native message also wait for chat readiness after admission
       return [{}];
     }
     if (sql.includes("from app.users u")) return [];
-    if (sql.includes("announce_on_join")) return [{ announce: true }];
+    if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
     throw new Error(`Unexpected query: ${sql}`);
   }, async () => {
     await withFetch([
@@ -486,7 +511,7 @@ function announcementRows(sql: string, params: readonly unknown[]) {
     assert.deepEqual(params, [SESSION, WORKSPACE]);
     return [{ ...row, status: "capturing" }];
   }
-  if (sql.includes("announce_on_join")) return [{ announce: true }];
+  if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
   throw new Error(`Unexpected query: ${sql}`);
 }
 
@@ -501,8 +526,8 @@ test("a native assistant invitation observed in chat is never resent", async () 
 });
 
 test("a configured but absent native message falls back, and transient failures are retried", async () => {
-  assert.equal(policyFor(QUEUES.captureAnnounce).maxAttempts, 4);
-  assert.equal(policyFor(QUEUES.captureAnnounce).backoff(1), 30);
+  assert.equal(policyFor(QUEUES.captureAnnounce).maxAttempts, 8);
+  assert.equal(policyFor(QUEUES.captureAnnounce).backoff(1), 45);
   assert.equal(captureHandlers[QUEUES.captureAnnounce].deadLetterCode, undefined, "chat failure cannot fail the recording");
   await withDatabase(announcementRows, () => withFetch([
     activeBot,

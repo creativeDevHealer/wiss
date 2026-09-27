@@ -138,16 +138,22 @@ export function botJoinMessage(input: {
 }
 
 async function joinMessageForSession(session: SessionRow): Promise<string | null> {
+  // The chat line is addressed to the people in the meeting in the owner's
+  // interface language (Hebrew unless they chose English), not the transcript
+  // language: a Hebrew team recording an English call still reads Hebrew.
   const pref = await withService((db) =>
-    // Tenant predicate: the session owner's own preferences row.
-    db.maybe<{ announce: boolean | null }>(
-      "select announce_on_join as announce from app.user_preferences where user_id = $1",
+    // Tenant predicate: the session owner's own user and preferences rows.
+    db.maybe<{ announce: boolean | null; ui_locale: string | null }>(
+      `select p.announce_on_join as announce, u.ui_locale
+         from app.users u
+         left join app.user_preferences p on p.user_id = u.id
+        where u.id = $1`,
       [session.owner_user_id],
     ),
   );
   return botJoinMessage({
     sessionId: session.id,
-    language: session.language,
+    language: pref?.ui_locale === "en" ? "en" : "he",
     displayName: env.botDisplayName,
     appUrl: env.appUrl,
     announceRecording: pref?.announce !== false,

@@ -171,6 +171,34 @@ export function validateJsonSchema(value: unknown, schema: Schema, path = "$"): 
   }
 }
 
+/**
+ * The schema as it is checked locally when some top-level properties are
+ * best-effort: the same, less their place in `required`.
+ */
+function withoutRequired(schema: Schema, keys: readonly string[]): Schema {
+  if (!keys.length) return schema;
+  const required = ((schema.required as string[] | undefined) ?? []).filter((k) => !keys.includes(k));
+  return { ...schema, required };
+}
+
+/**
+ * Removes each best-effort property that fails its own schema, so the rest of
+ * the output is judged without it: an extra is either well-formed or absent.
+ */
+function dropInvalidExtras(value: unknown, schema: Schema, keys: readonly string[]): void {
+  if (!keys.length || typeOf(value) !== "object") return;
+  const obj = value as Record<string, unknown>;
+  const properties = (schema.properties ?? {}) as Record<string, Schema>;
+  for (const key of keys) {
+    if (!(key in obj) || !(key in properties)) continue;
+    try {
+      validateJsonSchema(obj[key], properties[key], `$.${key}`);
+    } catch {
+      delete obj[key];
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // OpenAI-compatible provider. Talks to any endpoint implementing /chat/completions,
 // which is what keeps LLM_BASE_URL a configuration change rather than a rewrite.
@@ -509,6 +537,10 @@ function stubAdapter(): LlmAdapter {
         }),
       );
     }
+    // The meeting's suggested name, when the schema asks for one: the opening words.
+    if (props?.suggested_title) {
+      summary.suggested_title = lines[0].text.split(/\s+/).slice(0, 6).join(" ");
+    }
     return summary as T;
   }
 
@@ -542,7 +574,8 @@ export function llm(): LlmAdapter {
  * Runs a structured call through the §10.2 validation pipeline, with one
  * repair attempt (LLM_MAX_RETRIES, default 1).
  *
- *   1. the JSON parses and validates against `schema`, locally
+ *   1. the JSON parses and validates against `schema`, locally; a best-effort
+ *      property that does not is dropped rather than failed
  *   2–4. `validate` — citation existence, plausibility, language, whatever the
  *        caller's grounding rules are — throws a human-readable reason
  *   5. on failure after the repair attempt: LlmInvalidOutputError, which the
@@ -563,9 +596,18 @@ export async function structuredWithRepair<T>(
      * schema-validation alert (understand.ts records it).
      */
     onSchemaCheck?: (ok: boolean) => void;
+    /**
+     * Top-level properties that ride beside the output rather than being part
+     * of it — a meeting's suggested title beside its summary. The provider is
+     * still asked for them, but one that is missing or fails its schema is
+     * dropped from the value instead of failing the generation, and is never a
+     * reason for a repair. The caller treats each as possibly absent.
+     */
+    bestEffort?: readonly string[];
   } = {},
 ): Promise<LlmResult<T>> {
-  const { onSchemaCheck, ...callOptions } = options;
+  const { onSchemaCheck, bestEffort = [], ...callOptions } = options;
+  const checked = withoutRequired(schema.schema, bestEffort);
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt <= env.llmMaxRetries; attempt++) {
@@ -594,7 +636,8 @@ export async function structuredWithRepair<T>(
       throw err; // transport, rate limit, configuration: the job's retry policy decides
     }
     try {
-      validateJsonSchema(result.value, schema.schema);
+      dropInvalidExtras(result.value, schema.schema, bestEffort);
+      validateJsonSchema(result.value, checked);
     } catch (err) {
       onSchemaCheck?.(false);
       lastError = err instanceof Error ? err : new Error(String(err));

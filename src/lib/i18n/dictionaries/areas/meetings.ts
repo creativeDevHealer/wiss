@@ -375,6 +375,8 @@ export const meetingsHe = {
     inputLabel: "שאלה על הפגישה",
     // The "Ask Wiss" tab, as the existing app words it.
     askTitle: "שאל שאלה על הפגישה",
+    greeting: "היי {name}!",
+    askAnything: "אפשר לשאול כל דבר על הפגישה הזו",
     askPlaceholder: "שאל שאלה על הפגישה...",
     chipPoints: "מה הנקודות העיקריות?",
     chipDecisions: "מה ההחלטות שהתקבלו?",
@@ -1161,6 +1163,8 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     waiting: "Waiting for the transcript…",
     inputLabel: "Question about the meeting",
     askTitle: "Ask a question about the meeting",
+    greeting: "Hi {name}!",
+    askAnything: "Ask anything about this meeting",
     askPlaceholder: "Ask a question about the meeting...",
     chipPoints: "What were the main points?",
     chipDecisions: "What decisions were made?",

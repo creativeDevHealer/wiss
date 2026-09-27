@@ -6,6 +6,7 @@ import { recordValidation } from "./metrics";
 import {
   ACTION_ITEMS_SCHEMA,
   LENGTH_CAPS,
+  SUMMARY_EXTRAS,
   actionItemsPrompt,
   isSummaryLength,
   isSummaryTemplate,
@@ -249,16 +250,67 @@ function windowTranscript(utterances: SummaryUtterance[]): SummaryUtterance[][] 
 }
 
 // ---------------------------------------------------------------------------
+// The meeting's name. A meeting sent from "Send notetaker" starts without one;
+// the summary call suggests one beside the summary, and the model's words are
+// cleaned here before they can become a title.
+// ---------------------------------------------------------------------------
+
+/** The longest name, in characters, a suggested title may give a meeting. */
+export const SUGGESTED_TITLE_MAX = 120;
+
+/** Quote marks the prompt asks the model not to wrap a title in, Hebrew gershayim included. */
+const QUOTE = `["'“”„‟«»‘’‚‛״]`;
+
+/**
+ * The model's suggested title made fit to be a meeting's name, or null when
+ * nothing usable is left — the meeting then stays untitled, which is better
+ * than a junk name. One line, without invisible format characters; a wrapping
+ * pair of quotes and closing punctuation removed; cut at a word boundary to
+ * SUGGESTED_TITLE_MAX. Never throws: nothing else has vouched for this text.
+ */
+export function cleanTitle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let title = raw
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim();
+  // Only a pair, and only around text with no quote of its own: `"Project X"
+  // kickoff` keeps its quotes, and so does an acronym's gershayim (צה״ל).
+  const wrapped = title.match(new RegExp(`^${QUOTE}(.*)${QUOTE}$`));
+  if (wrapped && !new RegExp(QUOTE).test(wrapped[1])) title = wrapped[1].trim();
+  title = title.replace(/[.,;:]+$/, "").trim();
+  // By code point, so a cut never splits a character.
+  const chars = Array.from(title);
+  if (chars.length > SUGGESTED_TITLE_MAX) {
+    const cut = chars.slice(0, SUGGESTED_TITLE_MAX).join("");
+    const space = cut.lastIndexOf(" ");
+    title = (space >= SUGGESTED_TITLE_MAX / 2 ? cut.slice(0, space) : cut).replace(/[\s.,;:\-–—]+$/, "");
+  }
+  return title || null;
+}
+
+// ---------------------------------------------------------------------------
 // Summarisation
 // ---------------------------------------------------------------------------
 
 export interface SummariseResult {
   value: SummaryValue;
+  /**
+   * A name for the meeting, cleaned (cleanTitle), or null. Suggested with every
+   * summary; storeSummary uses it only for a meeting that has no title.
+   */
+  suggestedTitle: string | null;
   model: string;
   promptVersion: string;
   inputTokens: number | null;
   outputTokens: number | null;
 }
+
+/**
+ * What the summary call returns: the summary, and beside it a name for the
+ * meeting — asked for best-effort (SUMMARY_EXTRAS), so possibly absent.
+ */
+type SummaryOutput = SummaryValue & { suggested_title?: string };
 
 export async function summarise(input: {
   title: string;
@@ -314,11 +366,14 @@ export async function summarise(input: {
 
   if (estimateTokens(full) <= SINGLE_PASS_TOKEN_LIMIT) {
     const { text, version } = summaryPrompt(template, input.length, { ...baseVars, transcript: full });
-    const result = await structuredWithRepair<SummaryValue>([{ role: "user", content: text }], schema, validate, {
+    const result = await structuredWithRepair<SummaryOutput>([{ role: "user", content: text }], schema, validate, {
       onSchemaCheck,
+      // The title is never a reason to refuse or repair a summary.
+      bestEffort: SUMMARY_EXTRAS,
     });
     return {
       value: capToLength(result.value, input.length),
+      suggestedTitle: cleanTitle(result.value.suggested_title),
       model: result.model,
       promptVersion: version,
       inputTokens: result.inputTokens,
@@ -336,11 +391,12 @@ export async function summarise(input: {
         transcript: renderTranscript(window),
       });
       const windowIds = new Set(window.map((u) => u.id));
+      // A part's suggested title is not used: the meeting is named from the whole.
       const result = await structuredWithRepair<SummaryValue>(
         [{ role: "user", content: text }],
         schema,
         (value) => citationChecked(ctx, () => checkCitationsExist(allBlocks(value), windowIds)),
-        { onSchemaCheck },
+        { onSchemaCheck, bestEffort: SUMMARY_EXTRAS },
       );
       return result.value;
     }),
@@ -372,9 +428,12 @@ export async function summarise(input: {
       `meeting. Reuse only the ids that appear below; do not invent new ones.\n\n${digest}`,
   });
 
-  const result = await structuredWithRepair<SummaryValue>([{ role: "user", content: text }], schema, validate);
+  const result = await structuredWithRepair<SummaryOutput>([{ role: "user", content: text }], schema, validate, {
+    bestEffort: SUMMARY_EXTRAS,
+  });
   return {
     value: capToLength(result.value, input.length),
+    suggestedTitle: cleanTitle(result.value.suggested_title),
     model: result.model,
     promptVersion: `${version}+reduce`,
     inputTokens: result.inputTokens,
@@ -523,6 +582,9 @@ export function chooseSummarySettings(input: {
  * §10.5: a user-edited summary is never overwritten. Regeneration adds a
  * version alongside it; app.primary_summary_id() keeps the edited one primary
  * until the user adopts the new one.
+ *
+ * An untitled meeting takes the summary's suggested title in the same
+ * transaction; `title` is that name when it was given, null otherwise.
  */
 export async function storeSummary(
   workspaceId: string,
@@ -530,7 +592,7 @@ export async function storeSummary(
   settings: { template: string; length: SummaryLength },
   summary: SummariseResult,
   actions: { items: ExtractedAction[]; model: string; promptVersion: string } | null,
-): Promise<{ version: number; summaryId: string; isPrimary: boolean }> {
+): Promise<{ version: number; summaryId: string; isPrimary: boolean; title: string | null }> {
   // Tenant predicate: session_id and workspace_id on every statement.
   return withWorkspace(workspaceId, async (db) => {
     const next = await db.one<{ version: number }>(
@@ -612,8 +674,23 @@ export async function storeSummary(
       workspaceId,
     ]);
 
+    // A meeting sent without a name — the "Send notetaker" dialog gives none —
+    // takes the one its summary suggested. Only an empty title is filled, and
+    // the guard is in the statement: a name the user or the calendar gave,
+    // including a rename that landed while this summary ran, is never replaced.
+    // Blank means no non-space character at all — tabs and newlines included,
+    // as the worker's trim() judges it; btrim() alone strips only spaces.
+    const named = summary.suggestedTitle
+      ? await db.maybe<{ title: string }>(
+          `update app.sessions set title = $3
+            where id = $1 and workspace_id = $2 and coalesce(title, '') !~ '[^[:space:]]'
+            returning title`,
+          [sessionId, workspaceId, summary.suggestedTitle],
+        )
+      : null;
+
     const primary = await db.one<{ id: string | null }>("select app.primary_summary_id($1) as id", [sessionId]);
-    return { version: next.version, summaryId: row.id, isPrimary: primary.id === row.id };
+    return { version: next.version, summaryId: row.id, isPrimary: primary.id === row.id, title: named?.title ?? null };
   });
 }
 

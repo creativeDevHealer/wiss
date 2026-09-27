@@ -141,6 +141,24 @@
   --tint-brand-strong: var(--color-brand-100);
   --accent-brand: var(--color-brand-600);
   --accent-brand-strong: var(--color-brand-700);
+  /* Accent hues for the meeting workspace: icon badges, section markers and
+     stat tiles, never data. Each ink clears 4.5:1 on --surface and on its own
+     soft fill (measured: amber, the tightest, 4.5:1 on its soft). Speaker
+     colours are separate (SPEAKER_COLOURS, validated as a categorical set). */
+  --hue-blue: #1d4ed8;
+  --hue-blue-soft: #eaf1fe;
+  --hue-violet: #6d28d9;
+  --hue-violet-soft: #f3eefe;
+  --hue-pink: #be185d;
+  --hue-pink-soft: #fdeef5;
+  --hue-teal: #0f766e;
+  --hue-teal-soft: #e3f4f1;
+  --hue-amber: #b45309;
+  --hue-amber-soft: #fdf2e1;
+  --hue-cyan: #0e7490;
+  --hue-cyan-soft: #e2f3f8;
+  --ai-gradient: linear-gradient(135deg, #6d28d9 0%, #be185d 55%, #1d4ed8 100%);
+  --ai-wash: linear-gradient(135deg, #f3eefe 0%, #fdeef5 50%, #eaf1fe 100%);
 
   /* Loading placeholders: a block one step off the surface it sits on, and a
      soft highlight that sweeps across it in the reading direction. `strong` is
@@ -200,6 +218,21 @@
     --tint-brand-strong: #1f3254;
     --accent-brand: var(--color-brand-400);
     --accent-brand-strong: var(--color-brand-300);
+    /* Same hues stepped for the dark surface; each ink clears 8:1 on its soft. */
+    --hue-blue: #93c5fd;
+    --hue-blue-soft: #1a263c;
+    --hue-violet: #c4b5fd;
+    --hue-violet-soft: #221d3b;
+    --hue-pink: #f9a8d4;
+    --hue-pink-soft: #2e1a2b;
+    --hue-teal: #5eead4;
+    --hue-teal-soft: #11292a;
+    --hue-amber: #fcd34d;
+    --hue-amber-soft: #2b2313;
+    --hue-cyan: #67e8f9;
+    --hue-cyan-soft: #102833;
+    --ai-gradient: linear-gradient(135deg, #a78bfa 0%, #f472b6 55%, #60a5fa 100%);
+    --ai-wash: linear-gradient(135deg, #221d3b 0%, #2e1a2b 50%, #1a263c 100%);
     --skeleton: #1e2531;
     --skeleton-strong: #283141;
     --skeleton-shine: rgba(255, 255, 255, 0.055);
@@ -256,6 +289,21 @@
   --tint-brand-strong: #1f3254;
   --accent-brand: var(--color-brand-400);
   --accent-brand-strong: var(--color-brand-300);
+  /* Same hues stepped for the dark surface; each ink clears 8:1 on its soft. */
+  --hue-blue: #93c5fd;
+  --hue-blue-soft: #1a263c;
+  --hue-violet: #c4b5fd;
+  --hue-violet-soft: #221d3b;
+  --hue-pink: #f9a8d4;
+  --hue-pink-soft: #2e1a2b;
+  --hue-teal: #5eead4;
+  --hue-teal-soft: #11292a;
+  --hue-amber: #fcd34d;
+  --hue-amber-soft: #2b2313;
+  --hue-cyan: #67e8f9;
+  --hue-cyan-soft: #102833;
+  --ai-gradient: linear-gradient(135deg, #a78bfa 0%, #f472b6 55%, #60a5fa 100%);
+  --ai-wash: linear-gradient(135deg, #221d3b 0%, #2e1a2b 50%, #1a263c 100%);
   --skeleton: #1e2531;
   --skeleton-strong: #283141;
   --skeleton-shine: rgba(255, 255, 255, 0.055);
