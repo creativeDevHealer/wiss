@@ -1,5 +1,5 @@
 import "server-only";
-import { claim, complete, fail, type QueueName } from "../jobs";
+import { claim, complete, fail, QUEUES, type QueueName } from "../jobs";
 // [ops] a span per job (session_id, workspace_id attributes), job metrics, redacted failure logs. §19.1
 import { traceJob } from "../metrics";
 import { errorFields, log } from "../log";
@@ -94,6 +94,29 @@ export async function runOnce(
   const inTime = () => options.deadline === undefined || Date.now() < options.deadline;
 
   let processed = 0;
+
+  // Calendar dispatch comes first. The scan used to run at the end of the tick,
+  // behind whatever else the tick held (a long transcription holds it for
+  // minutes), and it only queues capture.dispatch — so create_bot waited for
+  // the next minute's tick, and the bot reached the meeting after it began.
+  // Now what it queues is sent here, before any other queue is looked at. The
+  // scanner rides the capture_scan cadence rather than its own schedule row,
+  // so a minute's tick always checks both.
+  if (!options.queues && queues.length) {
+    const scan = await scanDispatchDue().catch((err) => {
+      console.error("[dispatch_scan]", err);
+      return null;
+    });
+    if (scan?.outcomes.dispatched) {
+      const sent = await runOnce(budget, {
+        queues: [QUEUES.captureDispatch],
+        deadline: Math.min(options.deadline ?? Infinity, Date.now() + DISPATCH_DRAIN_MS),
+      });
+      reports.push(...sent);
+      processed += sent.length;
+    }
+  }
+
   let madeProgress = true;
 
   while (processed < budget && madeProgress && inTime()) {
@@ -134,15 +157,10 @@ export async function runOnce(
     }
   }
 
-  // The dispatch scanner rides the capture_scan cadence rather than its own
-  // schedule row, so a minute's tick always checks both.
-  if (!options.queues && queues.length) {
-    await scanDispatchDue({}, { id: 0, queue: "", payload: {}, idempotency_key: "", attempts: 0, max_attempts: 1 }).catch(
-      (err) => console.error("[dispatch_scan]", err),
-    );
-  }
-
   return reports;
 }
+
+/** How long a tick spends sending the bots its dispatch scan queued: as drainSoon. */
+const DISPATCH_DRAIN_MS = 60_000;
 
 export { HANDLERS };

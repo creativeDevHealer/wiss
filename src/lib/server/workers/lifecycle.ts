@@ -2,10 +2,11 @@ import "server-only";
 import { withService, withServiceTx } from "../db";
 import { enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { DWELL, failSession, HARD_CEILING_SECONDS, type SessionRow } from "../sessions";
-import { bot } from "../adapters/bot";
+import { bot, BotError, type BotState } from "../adapters/bot";
 import { release as releaseHold } from "../quota";
 import { env } from "../env";
-import { finalizeBotCapture } from "./capture";
+import { log } from "../log";
+import { applyBotState, finalizeBotCapture } from "./capture";
 import type { Handler, HandlerMap } from "./types";
 
 /**
@@ -32,7 +33,7 @@ import type { Handler, HandlerMap } from "./types";
  *   interface can say so before the dwell limit fails it (NFR-010).
  */
 
-type SweepRow = SessionRow & { plan_cap: number };
+type SweepRow = SessionRow & { plan_cap: number; features: Record<string, boolean> | null };
 
 /** A browser recording with no chunk for this long has lost its tab. */
 const BROWSER_ORPHAN_SECONDS = 45 * 60;
@@ -68,6 +69,44 @@ async function finaliseBrowser(session: SweepRow): Promise<string> {
   }
   await failSession(session.id, "media_empty", "the browser recording never reached storage");
   return "failed:media_empty";
+}
+
+/**
+ * A lobby state past its dwell limit, checked with the provider before it is
+ * failed: a lost webhook or a scan that missed the admission must not remove a
+ * bot that is in the meeting. Returns the outcome when the provider's state
+ * moved the session on, or null when the bot is still not admitted and the
+ * dwell limit stands.
+ */
+async function lobbyCheck(session: SweepRow, overdue: boolean): Promise<string | null> {
+  let state: BotState;
+  try {
+    state = await bot(session.external_bot_id).status(session.external_bot_id!);
+  } catch (err) {
+    // Asked again on the next sweep, but not for ever: past twice the limit
+    // the session fails as it would have without the check.
+    if (err instanceof BotError && err.retryable && !overdue) {
+      log.warn("bot status unavailable at the lobby dwell limit", { session_id: session.id, status: session.status, error: err.message });
+      return "provider_unavailable";
+    }
+    return null;
+  }
+  if (state.state === "joining" || (state.state === "waiting_room" && session.status === "waiting_room")) return null;
+  // Admitted, finished or refused; or it only now reached the lobby, whose
+  // own dwell limit starts with the transition.
+  return `provider:${await applyBotState(session, state)}`;
+}
+
+/** Whether a capture.dispatch job for the session is still queued, or running. */
+async function dispatchQueued(sessionId: string): Promise<boolean> {
+  const row = await withService((db) =>
+    // Tenant predicate: the session id from the sweep row, matched in the job's payload.
+    db.maybe("select 1 from jobs.queue where queue = $1 and payload->>'session_id' = $2 limit 1", [
+      QUEUES.captureDispatch,
+      sessionId,
+    ]),
+  );
+  return !!row;
 }
 
 async function sweepOne(session: SweepRow): Promise<string | null> {
@@ -115,6 +154,16 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
   if (dwelled < limit) return null;
 
   if (rule.action === "fail") {
+    // A dispatch still retrying is failed by its own dead letter when it gives
+    // up. Failing it here first meant a late success was removed as the bot of
+    // a failed session. Not past twice the limit: a job can be stuck too.
+    if (session.status === "dispatching" && dwelled <= 2 * limit && (await dispatchQueued(session.id))) {
+      return "dispatch_pending";
+    }
+    if ((session.status === "joining" || session.status === "waiting_room") && session.external_bot_id) {
+      const checked = await lobbyCheck(session, dwelled > 2 * limit);
+      if (checked) return checked;
+    }
     // failSession also tells a bot still in the meeting to leave.
     await failSession(session.id, rule.code!, `dwell limit ${limit}s exceeded in ${session.status}`);
     return `failed:${rule.code}`;
@@ -128,6 +177,7 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
       return "failed:internal_error";
     }
     if (!session.leave_requested_at) {
+      log.info("bot leave requested", { session_id: session.id, reason: "capture_dwell_limit" });
       await bot(session.external_bot_id).leave(session.external_bot_id);
       await withService((db) =>
         // Tenant predicate: the session id from the sweep row.
@@ -171,7 +221,7 @@ const sweepSessions: Handler = async () => {
   // tenancy: exempt — dwell-limit sweep across all workspaces; each row carries its own tenant.
   const stuck = await withService((db) =>
     db.query<SweepRow>(
-      `select s.*, p.max_session_seconds as plan_cap
+      `select s.*, p.max_session_seconds as plan_cap, p.features
          from app.sessions s
          join app.workspaces w on w.id = s.workspace_id
          join app.plans p on p.code = w.plan_code

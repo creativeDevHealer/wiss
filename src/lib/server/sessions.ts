@@ -6,6 +6,8 @@ import { hasConsumed, release as releaseHold } from "./quota";
 import { audit } from "./audit";
 import { notify } from "./notify";
 import { bot } from "./adapters/bot";
+import { env } from "./env";
+import { log } from "./log";
 
 /**
  * The session state machine. §7
@@ -253,6 +255,7 @@ export async function failSession(
   // A bot left in a meeting whose session has failed would keep recording for
   // nobody — visible to every participant and billed by the provider.
   if (session.external_bot_id && BOT_LIVE.includes(session.prior_status)) {
+    log.info("bot leave requested", { session_id: sessionId, reason: `failed:${code}` });
     await bot(session.external_bot_id)
       .leave(session.external_bot_id)
       .catch((err) => console.warn(`[session] leave after failure ${sessionId}:`, (err as Error).message));
@@ -291,6 +294,7 @@ export async function cancelSession(
   if (!row) return null;
 
   if (row.external_bot_id) {
+    log.info("bot leave requested", { session_id: sessionId, reason: `cancelled:${input.reason}` });
     await bot(row.external_bot_id)
       .leave(row.external_bot_id)
       .catch((err) => console.warn(`[session] leave after cancel ${sessionId}:`, (err as Error).message));
@@ -329,7 +333,9 @@ export async function retrySession(sessionId: string): Promise<SessionStatus | n
     // belongs to a meeting that is over, so no bot may be sent back to it.
     if (row.failure_code === "not_recorded") return null;
     const job = { session_id: sessionId, workspace_id: row.workspace_id };
-    const attempt = `retry-${Date.now()}`;
+    // Unique per retry, and a number the bot dispatch can carry (below).
+    const retriedAt = Date.now();
+    const attempt = `retry-${retriedAt}`;
 
     if (row.utterance_count > 0) {
       await transition(db, sessionId, "failed", "summarising");
@@ -356,7 +362,12 @@ export async function retrySession(sessionId: string): Promise<SessionStatus | n
         leave_requested_at: null,
         provider_completed_at: null,
       });
-      await enqueue(db, QUEUES.captureDispatch, job, { key: idempotencyKey(QUEUES.captureDispatch, [sessionId, attempt]) });
+      // dispatch_attempt gives the new bot its own provider deduplication key.
+      // With the session's first one, MeetStream handed back the bot that had
+      // already finished, and the retry recorded nothing.
+      await enqueue(db, QUEUES.captureDispatch, { ...job, dispatch_attempt: retriedAt }, {
+        key: idempotencyKey(QUEUES.captureDispatch, [sessionId, attempt]),
+      });
       return "dispatching";
     }
     // Nothing to resume from: media was never made durable, and principle 1
@@ -383,10 +394,24 @@ interface Dwell {
   queue?: (typeof QUEUES)[keyof typeof QUEUES];
 }
 
+/**
+ * How long a bot may take to be let in: the calendar lead before the start,
+ * the provider's own lobby timeout (BOT_WAITING_ROOM_SECONDS, sent at
+ * dispatch), and two minutes for its outcome to be reported. 1200 s with the
+ * defaults. A shorter limit removed bots the provider was still letting wait
+ * (the sweep fails, and failSession removes the bot).
+ */
+export const LOBBY_SECONDS = Math.max(0, env.botJoinLeadSeconds) + env.botWaitingRoomSeconds + 120;
+
 export const DWELL: Partial<Record<SessionStatus, Dwell>> = {
-  dispatching: { seconds: 120, action: "fail", code: "dispatch_timeout" },
-  joining: { seconds: 300, action: "fail", code: "join_timeout" },
-  waiting_room: { seconds: 900, action: "fail", code: "not_admitted" },
+  // capture.dispatch retries for about five minutes (jobs.ts), each attempt at
+  // the next tick. At 120 s the sweep failed sessions whose dispatch was still
+  // retrying, and the late success then removed the bot it had just sent. The
+  // sweep also waits for a dispatch job still queued (lifecycle.ts).
+  dispatching: { seconds: 300, action: "fail", code: "dispatch_timeout" },
+  // Both lobby states: the sweep asks the provider before failing either.
+  joining: { seconds: LOBBY_SECONDS, action: "fail", code: "join_timeout" },
+  waiting_room: { seconds: LOBBY_SECONDS, action: "fail", code: "not_admitted" },
   // Force leave and advance with what exists rather than failing: a capture
   // that overran is still a recording, and principle 1 says not to lose it.
   capturing: {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectPlatform, meetingKey, parseMeetingUrl } from "../../src/lib/server/meetingLinks";
+import { detectPlatform, meetingKey, meetingKeyOfUrl, parseMeetingUrl } from "../../src/lib/server/meetingLinks";
 
 const THREAD = "19%3ameeting_NmQ4YjM1ZTEtY2Q3ZC00%40thread.v2";
 const CONTEXT = "%7b%22Tid%22%3a%2272f988bf%22%2c%22Oid%22%3a%22a1b2%22%7d";
@@ -72,4 +72,20 @@ test("look-alike hosts are still refused", () => {
   }
   // A launcher on the Teams host that carries no meeting is not one.
   assert.deepEqual(parseMeetingUrl("https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2Fcalendar"), { ok: false, code: "invalid_join_url" });
+});
+
+test("a stored link's meeting key is the same however the meeting was written", () => {
+  // Deduplication compares these, not the text: a pasted link and a calendar's copy differ.
+  for (const [a, b] of [
+    ["https://us05web.zoom.us/j/81234567890?pwd=AbCdEf12", "https://zoom.us/j/81234567890"],
+    ["https://meet.google.com/abcdefghij", "meet.google.com/abc-defg-hij"],
+    [PLAIN, `https://teams.microsoft.com/_#/l/meetup-join/${THREAD}/0?context=${CONTEXT}`],
+  ]) {
+    assert.equal(meetingKeyOfUrl(a), meetingKeyOfUrl(b), a);
+    assert.equal(meetingKeyOfUrl(a), meetingKey(target(a)));
+  }
+  assert.notEqual(meetingKeyOfUrl("https://zoom.us/j/81234567890"), meetingKeyOfUrl("https://zoom.us/j/81234567891"));
+  for (const none of [null, undefined, "", "https://example.com/meet", "https://zoom.us/my/vanity"]) {
+    assert.equal(meetingKeyOfUrl(none), null, String(none));
+  }
 });

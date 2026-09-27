@@ -70,8 +70,8 @@ export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
  * Per-queue retry policy. §17.2
  *
  * The backoff shapes encode what the queue is for. `capture.dispatch` retries
- * fast and gives up early because the meeting is starting and a slow retry is
- * pointless. `ingest.finalise` is the durability boundary and is retried
+ * fast and gives up within minutes because the meeting is starting and a slow
+ * retry is pointless. `ingest.finalise` is the durability boundary and is retried
  * hardest. `understand.embed` is not user-visible and can wait.
  */
 interface Policy {
@@ -85,7 +85,10 @@ const EXPONENTIAL = (capSeconds: number) => (attempt: number) =>
   Math.min(capSeconds, 2 ** attempt * 5) + Math.floor(Math.random() * 5); // jitter
 
 const POLICIES: Record<string, Policy> = {
-  [QUEUES.captureDispatch]: { maxAttempts: 3, backoff: FIXED(10) },
+  // Three tries 10 s apart gave up inside a minute on a provider hiccup, with
+  // the meeting about to start. Six, each at the first tick 15 s on, span about
+  // five minutes, as does the dispatching dwell limit (sessions.ts).
+  [QUEUES.captureDispatch]: { maxAttempts: 6, backoff: FIXED(15) },
   // MeetStream answers 503 delivery_timeout while the bot's chat is not ready
   // yet; four tries 30 s apart gave up inside two minutes. About six minutes now.
   [QUEUES.captureAnnounce]: { maxAttempts: 8, backoff: FIXED(45) },

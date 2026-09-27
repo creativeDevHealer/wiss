@@ -4,7 +4,7 @@ import { route, readJson, field, readPage, decodeCursor, paginate, clientIp } fr
 import { problem, ProblemError } from "../problem";
 import { requireWriter } from "../auth";
 import { audit } from "../audit";
-import { enqueue, idempotencyKey, QUEUES } from "../jobs";
+import { drainSoon, enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { readPlan } from "../quota";
 import { readSession, retrySession, transition, STATUSES, type SessionStatus } from "../sessions";
 import { BUCKETS, getObject, signRead, storageDriverName } from "../storage";
@@ -844,6 +844,8 @@ export const POST_retry = route(async ({ principal, params }) => {
       "This session cannot be retried: it is not failed, or no durable media survives to resume from.",
     );
   }
+  // A new bot goes now rather than at the next tick: the meeting is running.
+  if (resumed === "dispatching") drainSoon([QUEUES.captureDispatch]);
   await audit({
     actorUserId: principal.userId,
     workspaceId: principal.workspaceId,

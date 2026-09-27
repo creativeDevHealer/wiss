@@ -4,14 +4,14 @@ import { enqueue, enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { failSession, transition, type SessionRow } from "../sessions";
 import { availableForSession } from "../quota";
 import { BUCKETS, getObject, getVerified, ObjectTooLargeError, objectKey, putObject, removeObjects } from "../storage";
-import { bot, BotError, type BotState } from "../adapters/bot";
+import { bot, BotError, type BotState, type RecordingFetch } from "../adapters/bot";
 import { MediaError, processForIngest } from "../media";
 import { notify } from "../notify";
 import { env } from "../env";
 import { log } from "../log";
 import { readLiveSnapshot } from "../live-transcripts";
 import { sha256 } from "../crypto";
-import { ProblemError } from "../problem";
+import { ProblemError, type FailureCode } from "../problem";
 import { chunkKey, MAX_UPLOAD_BYTES } from "../api/capture";
 import type { Handler, HandlerMap } from "./types";
 
@@ -55,6 +55,7 @@ const dispatchBot: Handler = async (payload) => {
     return { skipped: session.status };
   }
   if (!session.join_url) {
+    log.error("bot dispatch refused", { session_id: sessionId, failure_code: "invalid_join_url", detail: "bot session without a join url" });
     await failSession(sessionId, "invalid_join_url", "bot session without a join url");
     return { failed: "invalid_join_url" };
   }
@@ -64,6 +65,11 @@ const dispatchBot: Handler = async (payload) => {
     const moved = await withServiceTx((db) => transition(db, sessionId, "scheduled", "dispatching"));
     if (!moved) return { skipped: "moved" };
   }
+
+  // Set by a user's retry (retrySession); the job's own retries keep it.
+  const attempt = Number.isSafeInteger(payload.dispatch_attempt) && (payload.dispatch_attempt as number) > 0
+    ? (payload.dispatch_attempt as number)
+    : null;
 
   let dispatched;
   try {
@@ -76,16 +82,20 @@ const dispatchBot: Handler = async (payload) => {
       language: session.language,
       joinMessage: await joinMessageForSession(session),
       recordVideo: !!session.features?.video,
+      attempt,
     });
   } catch (err) {
     if (err instanceof BotError && !err.retryable) {
       // The link is wrong, or the platform is unsupported: retrying cannot
       // change either, so fail now rather than burning the budget while the
-      // meeting runs without us.
+      // meeting runs without us. No dead letter follows, so this is the only
+      // record outside the session row.
+      log.error("bot dispatch refused", { session_id: sessionId, failure_code: err.failureCode, detail: err.message });
       await failSession(sessionId, err.failureCode, err.message);
       return { failed: err.failureCode };
     }
     if (err instanceof ProblemError && err.code === "not_configured") {
+      log.error("bot dispatch refused", { session_id: sessionId, failure_code: "internal_error", detail: err.message });
       await failSession(sessionId, "internal_error", "meeting bots are not configured in this deployment");
       return { failed: "not_configured" };
     }
@@ -101,6 +111,7 @@ const dispatchBot: Handler = async (payload) => {
   );
   if (!joined) {
     // Cancelled while the request was in flight. The bot must not stay behind.
+    log.info("bot leave requested", { session_id: sessionId, reason: "cancelled_during_dispatch" });
     await bot(dispatched.externalBotId).leave(dispatched.externalBotId).catch(() => {});
     return { skipped: "cancelled_during_dispatch" };
   }
@@ -182,15 +193,28 @@ const announceJoin: Handler = async (payload) => {
   // Match the session's link even if the provider reformats the surrounding notice.
   const destination = text.match(/https:\/\/\S+\/live\/\S+\/float/)?.[0] ?? text;
   const observed = await adapter.hasChatMessage?.(session.external_bot_id, destination);
-  if (observed === true) return { announcement: "observed" };
-  if (observed === null) {
-    log.warn("meeting chat history unavailable; trying announcement fallback", { session_id: session.id });
+  const fields = { session_id: session.id, provider: adapter.name };
+  if (observed === true) {
+    log.info("bot join announcement", { ...fields, announcement: "observed" });
+    return { announcement: "observed" };
   }
+  // The provider posted the invitation itself on admission (dispatch passed it
+  // as the join message). Only a chat log that shows it missing justifies a
+  // second send: sending whenever the log was unavailable posted it twice in
+  // almost every meeting.
+  if (state.joinMessageConfigured && observed !== false) {
+    log.info("bot join announcement", { ...fields, announcement: "native_assumed" });
+    return { announcement: "native_assumed" };
+  }
+  const history = observed === false ? "missing" : observed === null ? "unavailable" : "unsupported";
   const result = await adapter.announce(session.external_bot_id, text);
-  if (result.sent) return { announcement: "accepted" };
+  if (result.sent) {
+    log.info("bot join announcement", { ...fields, announcement: "accepted", status: result.httpStatus, chat_history: history });
+    return { announcement: "accepted" };
+  }
   log.warn("bot join announcement was not sent", {
-    session_id: session.id, provider: adapter.name, reason: result.reason ?? "failed",
-    status: result.httpStatus, failure_code: result.failureCode,
+    ...fields, announcement: "refused", reason: result.reason ?? "failed",
+    status: result.httpStatus, failure_code: result.failureCode, chat_history: history,
   });
   if (result.reason === "unsupported" || result.retryable === false) {
     return { announcement: result.reason ?? "failed", http_status: result.httpStatus, failure_code: result.failureCode };
@@ -233,12 +257,19 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
           started_at: state.startedAt ? new Date(state.startedAt) : new Date(),
         });
         const adapter = bot(session.external_bot_id);
-        if (admitted && !state.ending && !admitted.leave_requested_at && adapter.supportsAnnounce &&
-          (!state.joinMessageConfigured || adapter.hasChatMessage)) {
-          await enqueue(db, QUEUES.captureAnnounce, { session_id: admitted.id, workspace_id: admitted.workspace_id }, {
-            key: idempotencyKey(QUEUES.captureAnnounce, [admitted.id, admitted.external_bot_id]),
-            delaySeconds: 20,
-          });
+        if (admitted && !state.ending && !admitted.leave_requested_at && adapter.supportsAnnounce) {
+          if (state.joinMessageConfigured && !adapter.hasChatMessage) {
+            // The provider posts the invitation itself and has no chat log that
+            // could show it missing, so the job could only assume it too.
+            log.info("bot join announcement", { session_id: admitted.id, provider: adapter.name, announcement: "native_assumed" });
+          } else {
+            // A native message is still checked where the chat log is readable;
+            // announceJoin sends only when that log shows it missing.
+            await enqueue(db, QUEUES.captureAnnounce, { session_id: admitted.id, workspace_id: admitted.workspace_id }, {
+              key: idempotencyKey(QUEUES.captureAnnounce, [admitted.id, admitted.external_bot_id]),
+              delaySeconds: 20,
+            });
+          }
         }
         return admitted;
       });
@@ -266,6 +297,26 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
       return finalizeBotCapture(session, { provenance: state.provenance ?? null });
 
     case "failed":
+      if (session.status === "capturing") {
+        // An error after admission ends the bot, not the meeting: failing the
+        // session would drop what it recorded. Collected like any finished
+        // meeting, the recording if the provider has one and its transcript
+        // otherwise. An errored bot's media and post-call transcript may still
+        // be in production, so it gets the recording grace window: collected
+        // at the moment of the error, neither was likely ready and the meeting
+        // failed anyway. A refusal (recording permission denied) has nothing
+        // more coming, so it is collected now. Said once, not at every scan of
+        // the grace window.
+        if (!session.provider_completed_at) {
+          log.warn("bot failed during capture; keeping what it recorded", { session_id: session.id, code: state.code });
+        }
+        return finalizeBotCapture(session, {
+          force: state.code === "not_admitted",
+          failure: { code: state.code, detail: state.detail },
+        });
+      }
+      // A late error for a meeting already collected changes nothing.
+      if (session.status !== "joining" && session.status !== "waiting_room") return session.status;
       await failSession(session.id, state.code, state.detail);
       return `failed:${state.code}`;
   }
@@ -360,7 +411,12 @@ async function snapshotProvider(
  */
 export async function finalizeBotCapture(
   session: SessionRow,
-  options: { force?: boolean; provenance?: Record<string, unknown> | null } = {},
+  options: {
+    force?: boolean;
+    provenance?: Record<string, unknown> | null;
+    /** The provider's reason, which is the truer one when the bot left nothing behind. */
+    failure?: { code: FailureCode; detail?: string };
+  } = {},
 ): Promise<string> {
   if (!(IN_MEETING as readonly string[]).includes(session.status) || !session.external_bot_id) return session.status;
 
@@ -377,8 +433,17 @@ export async function finalizeBotCapture(
   }
 
   const graceOver = options.force || Date.now() - completedAt.getTime() > env.botRecordingGraceSeconds * 1000;
-  const recording = await bot(session.external_bot_id).fetchRecording(session.external_bot_id, { allowAudioFallback: graceOver });
-  if (recording.state !== "ready" && !graceOver) return `awaiting_recording:${recording.state}`;
+  let tooLarge: { bytes: number; limit: string } | null = null;
+  let recording: RecordingFetch;
+  try {
+    recording = await bot(session.external_bot_id).fetchRecording(session.external_bot_id, { allowAudioFallback: graceOver });
+  } catch (err) {
+    // Over RECORDING_MAX_BYTES: waiting cannot shrink it, so fall back now.
+    if (!(err instanceof ObjectTooLargeError)) throw err;
+    tooLarge = { bytes: err.bytes ?? 0, limit: "RECORDING_MAX_BYTES" };
+    recording = { state: "none" };
+  }
+  if (recording.state !== "ready" && !graceOver && !tooLarge) return `awaiting_recording:${recording.state}`;
 
   const snapshot = await snapshotProvider(session, options.provenance ?? null).catch((err) => {
     console.warn(`[capture] snapshot ${session.id}:`, (err as Error).message);
@@ -386,7 +451,6 @@ export async function finalizeBotCapture(
   });
   const provider = bot(session.external_bot_id).name;
 
-  let tooLarge: number | null = null;
   if (recording.state === "ready") {
     // Media first, state second. Principle 1: nothing advances past capture
     // until the bytes are durable.
@@ -397,7 +461,7 @@ export async function finalizeBotCapture(
         // Refused for its size: every later scan would download the same
         // bytes and be refused again. Fall back to the provider's transcript.
         if (!(err instanceof ObjectTooLargeError)) throw err;
-        tooLarge = recording.body.length;
+        tooLarge = { bytes: recording.body.length, limit: "the storage upload limit" };
         log.warn("recording too large to store", { session_id: session.id, bytes: recording.body.length });
         return null;
       });
@@ -405,9 +469,13 @@ export async function finalizeBotCapture(
   }
 
   if (!snapshot || snapshot.segments === 0) {
-    if (tooLarge !== null) {
-      await failSession(session.id, "media_too_large", `recording of ${tooLarge} bytes exceeds the storage upload limit, and no provider transcript`);
+    if (tooLarge) {
+      await failSession(session.id, "media_too_large", `recording of ${tooLarge.bytes} bytes exceeds ${tooLarge.limit}, and no provider transcript`);
       return "failed:media_too_large";
+    }
+    if (options.failure) {
+      await failSession(session.id, options.failure.code, options.failure.detail);
+      return `failed:${options.failure.code}`;
     }
     await failSession(session.id, "media_empty", `no recording (${recording.state}) and no provider transcript`);
     return "failed:media_empty";
@@ -421,7 +489,7 @@ export async function finalizeBotCapture(
       transcript_provenance: {
         source: "provider_transcript",
         provider,
-        reason: tooLarge !== null ? "recording_too_large" : recording.state === "pending" ? "recording_not_ready" : "no_recording",
+        reason: tooLarge ? "recording_too_large" : recording.state === "pending" ? "recording_not_ready" : "no_recording",
         service_provenance: options.provenance ?? null,
       },
     });

@@ -46,11 +46,16 @@ custom profile photo requires a configured signed-in Google account, which is
 not enabled in this integration.
 
 The assistant chat invitation is passed as `bot_message` when creating a
-MeetStream bot. MeetStream should post it on admission. Wiss also enqueues a
-`capture.announce` job in the admission transaction, due 20 seconds later.
-The job checks `get_chats` for this session's assistant link before sending a
-fallback `send_message`. A stored `BotMessage` is configuration, not proof of
-delivery. The invitation points directly to the compact
+MeetStream bot, and MeetStream posts it on admission. A meeting should see one
+invitation, never two. Wiss also enqueues a `capture.announce` job in the admission
+transaction, due 20 seconds later. The job checks `get_chats` for this
+session's assistant link, and sends `send_message` only when the chat log is
+readable and the link is missing from it, or when the bot has no native message.
+The bot has one when its details carry a `BotMessage` or a
+`RequestPayload.bot_message`. If `get_chats` is unavailable and the bot has a
+native message, the job trusts MeetStream's post and sends nothing
+(`native_assumed`). A provider with a native message and no chat log at all
+(the browser recorder) gets no job. The invitation points directly to the compact
 `/live/<id>/float` view and preserves that destination through sign-in.
 This route is a launcher: it requests a 560 x 460 popup at
 `/live/<id>/float?window=1`, then closes the launcher only after the popup
@@ -92,18 +97,25 @@ Disabling the recording notice omits that text but still sends the assistant lin
 
 If a chat link is missing, inspect the `capture.announce` queue and dead letters,
 then `/bots/<id>/detail` and `/bots/<id>/get_chats`. Transient chat failures retry
-up to four attempts, 30 seconds apart (subject to worker cadence). Recording
+up to eight attempts, 45 seconds apart (subject to worker cadence). Recording
 continues even if every chat attempt fails. Completed/leaving meetings are
 skipped, as are permanent permission or unsupported-command failures.
-Search logs for `meeting chat command refused` and
-`bot join announcement was not sent`. Queue/dead-letter errors retain the
+Every outcome is logged with `session_id` under `bot join announcement`:
+`announcement` is `observed`, `native_assumed`, `accepted` (with the HTTP
+`status` and `chat_history`: `missing`, `unavailable` or `unsupported`), or
+`refused` (a warning, `bot join announcement was not sent`, with `status` and
+`failure_code`). Also search for `meeting chat command refused`.
+Queue/dead-letter errors retain the
 provider, HTTP status and a fixed failure category (for example, `meetstream;
 HTTP 503; delivery_timeout`), never raw provider prose or the message body.
 An HTTP success counts as accepted only
 when the provider's response confirms acceptance; it is not a delivery receipt.
-If chat history is unavailable, Wiss still tries the fallback; this can repeat
-a native invitation that was delivered but cannot be observed. No further
-automatic sends occur after the fallback is accepted.
+If chat history is unavailable, Wiss does not send a native invitation again:
+sending it on unavailable history put the invitation in almost every meeting
+twice (`get_chats` is unavailable for nearly all live MeetStream bots). If
+MeetStream's own post is ever lost while `get_chats` is unavailable, the meeting
+has no invitation; the owner can still open `/live/<session-id>/float` directly.
+No further automatic sends occur after an accepted send.
 `get_chats` can return HTTP 202 while a meeting is live, with a pending manifest;
 this is unavailable evidence, not an empty chat or proof of successful delivery.
 When native configuration is present and live commands fail, check the provider
@@ -142,8 +154,19 @@ legacy Vexa silence-timeout override have been removed. Delete the obsolete
 variable from Vercel and worker configuration; stale values are ignored.
 
 This does **not** disable MeetStream's independent voice-inactivity timer.
-`MEETSTREAM_VOICE_INACTIVITY_SECONDS` is currently clamped to 60-1800 seconds and
-defaults to 1800. The [provider reference](https://docs.meetstream.ai/guides/features/automatic-leave-configuration)
+At 1800 s it ended every bot that reached 30 minutes, 1806 s after recording
+began (production logs, 2026-09-26), because its voice detection missed the
+speech. `MEETSTREAM_VOICE_INACTIVITY_SECONDS` is now clamped to 60-7260 seconds
+and defaults to 7260 (the longest plan cap, 2 h, plus a minute); the same 7260 is
+sent as `in_call_recording_timeout`. MeetStream does not document a maximum: if
+it refuses either field with a 400 that names it, or with a 400 that names
+nothing once live transcription is off, dispatch logs a warning
+(`timers_named` says which) and retries once with
+`voice_inactivity_timeout=1800` and no recording limit, so look for
+"MeetStream refused the extended leave timeouts" before assuming the long timer
+is in force. An explicit `MEETSTREAM_VOICE_INACTIVITY_SECONDS=1800`
+left in Vercel keeps the old behaviour; remove it.
+The [provider reference](https://docs.meetstream.ai/guides/features/automatic-leave-configuration)
 describes a container-enforced timer but does not document a disable value.
 Do not assume that zero, null, omission, or an arbitrarily large value disables
 it: omission uses the provider default and unsupported values can reject dispatch.
@@ -163,13 +186,14 @@ until its independent silence timer has been disabled and verified.
 
 ## Bot stays after everyone leaves
 
-New MeetStream bots use `automatic_leave.everyone_left_timeout=60`, the
-[documented minimum](https://docs.meetstream.ai/guides/features/automatic-leave-configuration).
-The optional `BOT_EMPTY_LEAVE_SECONDS` overrides this (clamped to 60-1800 seconds).
-This applies after another participant has joined and then the bot is left alone;
-it does not shorten the ten-minute wait for the first participant, or the separate
-`MEETSTREAM_VOICE_INACTIVITY_SECONDS` silence timeout (30 minutes by default).
-Keep the latter conservative: provider voice detection can miss an active call.
+New MeetStream bots use `automatic_leave.everyone_left_timeout=300` (five
+minutes; the [documented range](https://docs.meetstream.ai/guides/features/automatic-leave-configuration)
+is 60-1800). A bot that leaves cannot come back, and at 60 s a host who dropped
+and rejoined lost the rest of the meeting. `BOT_EMPTY_LEAVE_SECONDS` overrides
+this (clamped to 60-1800 seconds) and also sets the wait of Wiss's own
+empty-room re-check. This applies after another participant has joined and then
+the bot is left alone; it does not shorten the wait for the first participant,
+or the separate `MEETSTREAM_VOICE_INACTIVITY_SECONDS` silence timeout (above).
 
 MeetStream leaves and stops recording itself. Its stopped/processing status is
 picked up by the callback worker or the capture scan. Wiss waits for the audio
@@ -184,10 +208,31 @@ participant, so this empty-roster timer does not cover bot-only meetings with
 multiple notetakers. If audio is ready but processing stalls, check the capture
 scan and ingestion job queues.
 
+Every removal Wiss itself requests logs `bot leave requested` with the
+`session_id` and a `reason`: `hard_cap`, `everyone_left`, `user_stop`,
+`capture_dwell_limit`, `cancelled_during_dispatch`, `cancelled:<reason>` or
+`failed:<code>`. A bot that left with none of these was ended by MeetStream's
+own timers or the meeting. MeetStream's reason is logged as `meetstream bot exit`
+for every `bot.leaving`, `bot.stopped`, `bot.done` and bot failure webhook
+(`warn` for a failure), with `event`, `bot_id`, `session_id`, `bot_status`,
+`status_code` and `provider_message`. `provider_message` is MeetStream's
+`message` with links removed and credentials masked, at most 200 characters.
+The same three fields are kept in the event's `app.webhook_events.payload.data`.
+A MeetStream `Error` after admission no longer fails
+the session: Wiss logs "bot failed during capture; keeping what it recorded" and
+collects the recording, or the provider transcript, as for a finished meeting,
+waiting up to `BOT_RECORDING_GRACE_SECONDS` for them. A refusal after admission
+(`RecordingPermissionDenied`) is collected at once. Bots still waiting
+to be admitted are failed by the session sweep only after
+`BOT_JOIN_LEAD_SECONDS + BOT_WAITING_ROOM_SECONDS + 120` (1200 s by default),
+and only once MeetStream confirms the bot is still outside.
+
 ## Bot rejected before joining (HTTP 400)
 
 Check the session's `failure_detail` as well as worker logs. Non-retryable
 dispatch rejections fail the session directly and do not create a dead letter.
+Each one logs `bot dispatch refused` (error) first, with `session_id`,
+`failure_code` and `detail`.
 MeetStream's [error reference](https://docs.meetstream.ai/errors) documents 400
 as validation failure before bot creation, including unsupported or unconfigured
 transcription providers. A valid MeetStream API key does not establish that the
@@ -200,7 +245,8 @@ timers. A newly created fallback bot has `live_transcript_enabled=false`; the
 assistant shows that the live transcript is unavailable, while recording and
 post-meeting processing remain enabled. Replayed bots retain their actual mode.
 Other HTTP errors, timeouts and malformed success responses do not trigger this
-fallback. A second 400 is terminal.
+fallback. With the leave-timer fallback (above) this is at most three create
+requests; a 400 after both fallbacks is terminal.
 
 The fallback warning and terminal `failure_detail` include allowlisted validation
 categories and field names, not raw provider messages that can echo secrets or
@@ -213,6 +259,41 @@ and worker deployments and redeploy, then add a new notetaker. This disables the
 live feed and restores post-call dispatch; it does not fix unrelated validation
 errors. Do not replay deleted or finished meetings. Re-enable streaming only
 after checking the account configuration and testing a fresh bot.
+
+## Bot late, or missing from a calendar meeting
+
+Each `/api/v1/jobs/run` tick begins with the calendar dispatch scan, which takes
+events starting within `BOT_JOIN_LEAD_SECONDS` (180 s by default). The tick then
+sends the `capture.dispatch` jobs the scan queued before it claims any other
+work, so `create_bot` goes out in the same minute rather than at the next tick.
+Whenever something was due or missed, the scan logs `calendar dispatch scan`
+with `due`, `missed`, `bots_configured` and `outcomes` (`dispatched`, `linked`,
+`skipped:plan`, `skipped:quota`, `skipped:claimed`).
+
+`linked` means the event took over a session that already existed, and each one
+logs `calendar event linked to an existing session` with `event_id`,
+`session_id` and `session_status`. An event links only to the same owner's
+session for the same meeting (platform and meeting id, not link text) that is
+still `scheduled` to `capturing`. Its bot must not have finished or been asked
+to leave, and unless it is already `capturing` it must be scheduled within 15
+minutes of the event's start. A bot already recording in the room takes the
+event whenever it was sent: a link sent by hand well before the start, or the
+earlier meeting on a recurring link still running. One session then holds both,
+under the plan cap from its own start. A bot sent by hand more than 15 minutes
+early and still waiting to be admitted does not, and the event sends its own.
+
+Sending a bot by link reuses the owner's live session for the same meeting,
+compared the same way. A session whose bot has finished or been asked to leave
+is not reused, so sending again sends a new bot. Other accounts' bots are not
+considered.
+
+`capture.dispatch` makes 6 attempts, 15 s apart (in practice once per tick).
+A session may stay `dispatching` for 300 s, and the session sweep reports
+`dispatch_pending` instead of failing it while its dispatch job is still queued,
+up to 600 s. After that, or when the job dead-letters, it fails with
+`dispatch_timeout`. A retry of a failed bot session sends a new bot with
+MeetStream deduplication key `wiss:<session_id>:<retry epoch ms>`. The first
+dispatch keeps `wiss:<session_id>`.
 
 ## Meeting video playback
 
@@ -228,6 +309,15 @@ ingestion. A 202 remains pending. After `BOT_RECORDING_GRACE_SECONDS`, missing
 video can fall back to audio so post-meeting processing is not lost. Expired
 video or a completed bot with no video can also fall back to audio. Provider
 authentication and download failures remain errors, not silent fallbacks.
+
+A recording is held in the worker's memory while it is saved, so one larger
+than `RECORDING_MAX_BYTES` (800 MB by default, 50 MB-2 GB) is not downloaded.
+Its declared size is checked first; without one, the download stops once it
+passes the limit. Each refusal logs `recording too large to download` with
+`bot_id`, `kind`, `bytes` and `max_bytes`. A video that is too large falls back
+to the audio at once. Audio that is too large falls back to MeetStream's
+transcript (`transcript_provenance.reason` is `recording_too_large`), or fails
+the session with `media_too_large` if MeetStream has no transcript.
 
 Ingestion retains a compressed video playback copy on video-enabled plans and
 extracts a separate FLAC for transcription. The detail and share APIs sign the
@@ -422,6 +512,15 @@ to a session.
 
 A job that exhausts its attempts moves to `jobs.dead` with its last error.
 `wiss_dead_letters` counts those not yet replayed.
+
+A job whose worker was killed on its last attempt (the function's time limit,
+or running out of memory) moves there too. It never reached `jobs.fail`, so
+the next claim after its five-minute lease buries it (migration 0052). Its
+`last_error` is `exceeded max_attempts (lease expired)`, followed by the last
+error it recorded, if any. The runner's session failure code is not applied to
+these; a meeting's session is re-queued or failed by the session sweep at its
+stage's dwell limit.
+Before 0052, such a job was claimed again after every lease, forever.
 
 ```
 node scripts/ops.mjs dead [--queue <name>]      # what died, and why

@@ -219,6 +219,17 @@ export function meetingKey(target: MeetingTarget): string {
   return `${target.platform}:${target.nativeId}`;
 }
 
+/**
+ * The meeting key of a stored link, or null when it names no joinable meeting.
+ * Sessions keep the link, not the key, and the same meeting arrives as many
+ * texts (a passcode, a regional Zoom host, a Safe Links wrapper).
+ */
+export function meetingKeyOfUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const parsed = parseMeetingUrl(raw);
+  return parsed.ok ? meetingKey(parsed.target) : null;
+}
+
 const URL_IN_TEXT = /https?:\/\/[^\s<>"'`\\]+/gi;
 
 function decodeEntities(text: string): string {

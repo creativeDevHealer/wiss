@@ -12,8 +12,9 @@ import { BUCKETS, objectKey, signUpload } from "../storage";
 import { asr, AsrError } from "../adapters/asr";
 import { bot } from "../adapters/bot";
 import { capabilities, env } from "../env";
+import { log } from "../log";
 import { normaliseForStorage } from "../hebrew";
-import { detectPlatform as platformOf, parseMeetingUrl } from "../meetingLinks";
+import { detectPlatform as platformOf, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
 import { RECORDING_CONSENT_VERSION } from "../../recording-consent";
 import { readWritable } from "./sessions";
 
@@ -80,6 +81,38 @@ function readAssistantOverride(body: Record<string, unknown>): Record<string, st
   return Object.keys(out).length ? out : null;
 }
 
+/**
+ * The caller's session that already has a bot on its way to, or in, this
+ * meeting — a double click, a second tab, the link pasted again while the
+ * calendar's bot is joining. One bot, not two (NFR-023).
+ *
+ * A session whose bot has finished or been asked to leave is not one: reusing
+ * it made a second "send the bot" do nothing while nobody was recording. And
+ * the same meeting arrives as many texts (a passcode, a regional Zoom host, a
+ * calendar's copy of the link), so the comparison is by meeting, not by text.
+ * Sessions keep no meeting key, so the owner's few live ones are read and
+ * parsed here. Other accounts may still send their own bot to the meeting.
+ */
+export async function findLiveBotSession(
+  db: Db,
+  ownerUserId: string,
+  target: MeetingTarget,
+): Promise<{ id: string; status: string } | null> {
+  const recent = await db.query<{ id: string; status: string; join_url: string | null }>(
+    `select id, status, join_url from app.sessions
+      where owner_user_id = $1 and source = 'bot'
+        and deleted_at is null
+        and status in ('scheduled','dispatching','joining','waiting_room','capturing')
+        and provider_completed_at is null and leave_requested_at is null
+        and created_at > now() - interval '6 hours'
+      order by created_at desc limit 25`,
+    [ownerUserId],
+  );
+  const key = meetingKey(target);
+  const live = recent.rows.find((row) => meetingKeyOfUrl(row.join_url) === key);
+  return live ? { id: live.id, status: live.status } : null;
+}
+
 // ---------------------------------------------------------------------------
 // POST /sessions/dispatch — send a bot to a link. FR-CAP-010/011, FR-INT-016
 //
@@ -138,16 +171,7 @@ export const POST_dispatch = route(
     // workspace_id and owner_user_id, and the de-duplicating read is scoped to
     // owner_user_id = the caller.
     const session = await withServiceTx(async (db) => {
-      // The same link twice (a double click, a second tab): one bot, not two.
-      const existing = await db.maybe<{ id: string; status: string }>(
-        `select id, status from app.sessions
-          where owner_user_id = $1 and join_url = $2 and source = 'bot'
-            and deleted_at is null
-            and status in ('scheduled','dispatching','joining','waiting_room','capturing')
-            and created_at > now() - interval '6 hours'
-          order by created_at desc limit 1`,
-        [principal.userId, meetingUrl],
-      );
+      const existing = await findLiveBotSession(db, principal.userId, parsed.target);
       if (existing) return { ...existing, reused: true };
 
       const row = await db.one<{ id: string; status: string }>(
@@ -181,9 +205,11 @@ export const POST_dispatch = route(
       return { ...row, reused: false };
     });
 
+    // Send the bot now rather than at the next tick: the meeting is starting.
+    // A reused session still waiting for its bot (the calendar's, say) is
+    // hurried along the same way.
+    if (session.status === "scheduled" || session.status === "dispatching") drainSoon([QUEUES.captureDispatch]);
     if (!session.reused) {
-      // Send the bot now rather than at the next tick: the meeting is starting.
-      drainSoon([QUEUES.captureDispatch]);
       await audit({
         actorUserId: principal.userId,
         workspaceId: principal.workspaceId,
@@ -716,6 +742,7 @@ export const POST_cancel = route(
     }
 
     if (session.status === "capturing" && session.external_bot_id) {
+      log.info("bot leave requested", { session_id: session.id, reason: "user_stop" });
       await bot(session.external_bot_id).leave(session.external_bot_id);
       // Tenant predicate: the session id, authorised writable through RLS above.
       await withServiceTx((db) =>

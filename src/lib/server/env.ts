@@ -137,8 +137,15 @@ export const env = {
   /** Optional self-hosted receiver for provider PCM audio when native live transcription is unavailable. */
   meetstreamAudioBridgeUrl: read("MEETSTREAM_AUDIO_BRIDGE_URL"),
   meetstreamAudioBridgeSecret: read("MEETSTREAM_AUDIO_BRIDGE_SECRET"),
-  /** MeetStream voice detection can miss active calls; use its conservative documented range. */
-  meetstreamVoiceInactivitySeconds: Math.min(1800, Math.max(60, int("MEETSTREAM_VOICE_INACTIVITY_SECONDS", 1800))),
+  /**
+   * MeetStream's silence timer, also sent as its in-call recording limit. Its
+   * voice detection misses active calls: at 1800 every bot that reached 30
+   * minutes was ended 1806 s after recording began (2026-09-26). The default is
+   * the longest plan cap (2 h) plus a minute, so the plan cap and an empty room
+   * end a meeting, not silence. create_bot falls back to 1800 if MeetStream
+   * refuses a longer value.
+   */
+  meetstreamVoiceInactivitySeconds: Math.min(7260, Math.max(60, int("MEETSTREAM_VOICE_INACTIVITY_SECONDS", 7260))),
   /** Signs session-bound tokens in per-bot callback URLs (those callbacks have no provider signature). */
   meetstreamCallbackSecret: read("MEETSTREAM_CALLBACK_SECRET"),
   /** Optional signing secret from a workspace webhook in the MeetStream dashboard. */
@@ -164,11 +171,32 @@ export const env = {
   botDisplayName: read("BOT_DISPLAY_NAME") ?? "Wiss Notetaker (recording)",
   /** Public HTTPS image shown in the meeting. */
   botImageUrl: read("BOT_IMAGE_URL"),
-  botJoinLeadSeconds: int("BOT_JOIN_LEAD_SECONDS", 90),
-  /** MeetStream accepts 60-1800 seconds after the last other participant leaves. */
-  botEmptyLeaveSeconds: Math.min(1800, Math.max(60, int("BOT_EMPTY_LEAVE_SECONDS", 60))),
+  // A MeetStream bot takes 60-75 s from dispatch to the meeting's lobby
+  // (measured 2026-09-27), and the dispatch scan runs once a minute, so 90 s
+  // put the bot at the door after the start. 180 s has it waiting 1-2 minutes early.
+  botJoinLeadSeconds: int("BOT_JOIN_LEAD_SECONDS", 180),
+  // How long a bot waits to be admitted, and for anyone to arrive once in.
+  // Generous on purpose: joining early, then leaving before a late host
+  // arrives, would lose the meeting.
+  botWaitingRoomSeconds: Math.min(3600, Math.max(300, int("BOT_WAITING_ROOM_SECONDS", 900))),
+  botNoOneJoinedSeconds: Math.min(3600, Math.max(300, int("BOT_NO_ONE_JOINED_SECONDS", 900))),
+  /**
+   * MeetStream accepts 60-1800 seconds after the last other participant leaves.
+   * Five minutes, not one: a host who drops and rejoins, or a room that empties
+   * for a break, lost the rest of the meeting to a bot that had left for good.
+   */
+  botEmptyLeaveSeconds: Math.min(1800, Math.max(60, int("BOT_EMPTY_LEAVE_SECONDS", 300))),
   /** "Done" is not "recording ready": how long to wait for the recording after the meeting ends. */
   botRecordingGraceSeconds: int("BOT_RECORDING_GRACE_SECONDS", 1200),
+  /**
+   * The largest bot recording a worker downloads. It is held in memory whole
+   * and uploaded again, so a bigger one could kill the function, and with it
+   * the job, at every retry. It is left with the provider and the meeting falls
+   * back to the provider's transcript. 50 MB to 2 GB: below that an ordinary
+   * hour of audio would be refused, and above it the recording alone fills a
+   * default (2 GB) function.
+   */
+  recordingMaxBytes: Math.min(2048 * 1024 * 1024, Math.max(50 * 1024 * 1024, int("RECORDING_MAX_BYTES", 800 * 1024 * 1024))),
 
   // --- recognition and models ----------------------------------------------
   // [ADR-09] keeps the recogniser behind an interface precisely because this is

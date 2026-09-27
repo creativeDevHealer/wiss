@@ -111,12 +111,15 @@ function getDriver(): Driver {
  * The store refused an object for its size. Retrying the same bytes cannot
  * succeed, so callers stop rather than retry. Supabase answers with HTTP 400
  * and a body whose statusCode is "413" (EntityTooLarge) when an object exceeds
- * the project's upload file size limit.
+ * the project's upload file size limit. A bot adapter raises it too, with the
+ * size, for a recording over RECORDING_MAX_BYTES that it would not download.
  */
 export class ObjectTooLargeError extends Error {
-  constructor(what: string) {
-    super(`storage ${what} refused: object too large`);
+  readonly bytes: number | null;
+  constructor(what: string, bytes: number | null = null) {
+    super(`${what} refused: object too large`);
     this.name = "ObjectTooLargeError";
+    this.bytes = bytes;
   }
 }
 
@@ -132,7 +135,7 @@ function supabaseDriver(): Driver {
   async function expectOk(res: Response, what: string): Promise<void> {
     if (res.ok) return;
     const body = await res.text().catch(() => "");
-    if (res.status === 413 || /"statusCode"\s*:\s*"?413|EntityTooLarge/.test(body)) throw new ObjectTooLargeError(what);
+    if (res.status === 413 || /"statusCode"\s*:\s*"?413|EntityTooLarge/.test(body)) throw new ObjectTooLargeError(`storage ${what}`);
     throw new Error(`storage ${what} failed: ${res.status} ${body.slice(0, 300)}`);
   }
 

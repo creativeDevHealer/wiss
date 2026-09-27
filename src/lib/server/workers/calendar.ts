@@ -4,16 +4,17 @@ import { enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { cancelSession, estimateSeconds } from "../sessions";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
-import { firstMeetingLink, meetingKey, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
+import { firstMeetingLink, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
 import { eventJoinIntent, mergeSyncedEvent, SYNC_WINDOW, syncWindowStart, type StoredEvent } from "../../calendar";
 import { capabilities, env } from "../env";
 import { notify } from "../notify";
 import { audit } from "../audit";
+import { log } from "../log";
 import { ProblemError } from "../problem";
 import type { Handler, HandlerMap } from "./types";
 
 /**
- * Calendar: delta sync, Zoom's own meeting list, and the T−90 s dispatch scan.
+ * Calendar: delta sync, Zoom's own meeting list, and the dispatch scan (BOT_JOIN_LEAD_SECONDS before each start).
  * §8.1, §8.2, FR-CAP-001–006, FR-INT-010, FR-INT-017
  *
  * Sync upserts every event and *recomputes* what the scanner needs from it on
@@ -676,7 +677,7 @@ const syncCalendars: Handler = async (payload) => {
 };
 
 // ---------------------------------------------------------------------------
-// The T−90 s dispatch scan. §8.2, FR-CAP-002/004/006, NFR-023
+// The dispatch scan, BOT_JOIN_LEAD_SECONDS before each start. §8.2, FR-CAP-002/004/006, NFR-023
 // ---------------------------------------------------------------------------
 interface DueEvent {
   id: string;
@@ -691,6 +692,16 @@ interface DueEvent {
   max_session_seconds: number;
   language: string;
 }
+
+/**
+ * How far apart a calendar event's start and an existing session's scheduled
+ * time may be for the event to take that session instead of a bot of its own,
+ * while that session's bot is not yet in the meeting. A recurring link is the
+ * same meeting every week; only a session for this occurrence (or one joined
+ * by hand just before it) is the same meeting. A bot already recording in the
+ * room is taken whatever its time (dispatchEvent).
+ */
+const LINK_WINDOW_SECONDS = 15 * 60;
 
 /** Events a calendar can dispatch: the live, writing members' ones. */
 const ELIGIBLE = `
@@ -746,17 +757,33 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
 
       // One meeting, one bot (FR-CAP-006, NFR-023): the same meeting may be in
       // Google Calendar and in Zoom's own list, or already joined by link.
-      const existing = await db.maybe<{ id: string }>(
-        `select s.id from app.sessions s
+      // Only a session whose bot can still record *this* meeting counts. Any
+      // session of the last four hours used to: one already finished, or whose
+      // bot had been asked to leave, or an earlier occurrence of a recurring
+      // link, took the event and left the meeting with no bot at all.
+      // A bot already recording in the room counts whenever it was sent (by
+      // link well before the start, or for the meeting before on the same
+      // link): a second bot would record alongside it and post the link again.
+      const candidates = await db.query<{ id: string; status: string; join_url: string | null; listed_key: string | null }>(
+        `select s.id, s.status, s.join_url, c.meeting_key as listed_key
+           from app.sessions s
+           left join app.calendar_events c on c.id = s.calendar_event_id and c.user_id = s.owner_user_id
           where s.owner_user_id = $1 and s.workspace_id = $2 and s.source = 'bot'
-            and s.status not in ('failed','cancelled','deleted')
+            and s.deleted_at is null
+            and s.status in ('scheduled','dispatching','joining','waiting_room','capturing')
+            and s.provider_completed_at is null and s.leave_requested_at is null
             and s.created_at > now() - interval '4 hours'
-            and (s.join_url = $3
-                 or ($4::text is not null and s.calendar_event_id in
-                      (select c.id from app.calendar_events c
-                        where c.user_id = $1 and c.meeting_key = $4)))
-          order by s.created_at desc limit 1`,
-        [event.user_id, event.workspace_id, event.conference_url, event.meeting_key],
+            and (s.status = 'capturing'
+                 or s.scheduled_at between $3::timestamptz - make_interval(secs => $4)
+                                       and $3::timestamptz + make_interval(secs => $4))
+          order by s.created_at desc limit 25`,
+        [event.user_id, event.workspace_id, event.starts_at, LINK_WINDOW_SECONDS],
+      );
+      // Compared as meetings, not as text: a link joined by hand is stored as
+      // parsed, the calendar's as listed, and the two rarely match exactly.
+      const key = event.meeting_key ?? meetingKeyOfUrl(event.conference_url);
+      const existing = candidates.rows.find(
+        (s) => s.join_url === event.conference_url || (key !== null && (s.listed_key === key || meetingKeyOfUrl(s.join_url) === key)),
       );
       if (existing) {
         await db.query("update app.calendar_events set dispatched_session_id = $2 where id = $1 and user_id = $3", [
@@ -764,6 +791,13 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
           existing.id,
           event.user_id,
         ]);
+        // Said every time: a meeting that ends up without a bot is traced
+        // from here to the session that took its place.
+        log.info("calendar event linked to an existing session", {
+          event_id: event.id,
+          session_id: existing.id,
+          session_status: existing.status,
+        });
         return "linked";
       }
 
@@ -827,8 +861,15 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
   }
 }
 
-/** Finds events due for dispatch at T−90 s, and records the ones that were missed. §17.5 */
-export const scanDispatchDue: Handler = async () => {
+export interface DispatchScan {
+  due: number;
+  /** Per dispatchEvent outcome: dispatched, linked, skipped:<why>. */
+  outcomes: Record<string, number>;
+  missed: number;
+}
+
+/** Finds events due for dispatch (BOT_JOIN_LEAD_SECONDS before the start), and records the ones that were missed. §17.5 */
+export async function scanDispatchDue(): Promise<DispatchScan> {
   const due = await withService((db) =>
     // tenancy: exempt — the dispatch sweep spans every workspace; each row carries its own workspace and owner, re-checked by the joins.
     db.query<DueEvent>(
@@ -882,8 +923,12 @@ export const scanDispatchDue: Handler = async () => {
     });
   }
 
-  return { due: due.rows.length, outcomes, missed: missed.rows.length };
-};
+  const scan = { due: due.rows.length, outcomes, missed: missed.rows.length };
+  // Only when there was something to do, so the minute's tick stays quiet.
+  // Tracing a late or absent bot starts with what the scan did about its event.
+  if (scan.due || scan.missed) log.info("calendar dispatch scan", { ...scan, bots_configured: capabilities().bots });
+  return scan;
+}
 
 export const calendarHandlers: HandlerMap = {
   [QUEUES.calendarSync]: { run: syncCalendars },

@@ -4,6 +4,7 @@ import { hmacHex } from "../crypto";
 import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
 import { log } from "../log";
+import { ObjectTooLargeError } from "../storage";
 import { meetstreamAudioBridgeToken, meetstreamLiveToken } from "./meetstream-live";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotPresence, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, providerErrorCode, transportKind } from "./failure";
@@ -21,17 +22,37 @@ interface MeetstreamDetails {
 const BOT_ID = /^[\w-]{1,128}$/;
 const EMPTY_TRANSCRIPT: ProviderTranscript = { segments: [], startedAt: null, endedAt: null };
 const ENDED = new Set(["stopped", "mediaprocessing", "done", "mediaexpired"]);
+/**
+ * The longest plan cap (2 h) plus a minute. MeetStream's own recording limit
+ * is sent as this whatever the silence timer is set to: a shorter one would
+ * end every longer meeting regardless of speech, and the plan cap is Wiss's to
+ * enforce (capture_scan).
+ */
+const RECORDING_LIMIT_SECONDS = 7260;
+/** MeetStream's documented voice_inactivity_timeout ceiling, the fallback when a longer one is refused. */
+const DOCUMENTED_VOICE_INACTIVITY_SECONDS = 1800;
+const LEAVE_TIMEOUT_FIELDS = ["voice_inactivity_timeout", "in_call_recording_timeout"];
 
-/** Provider messages may echo keys, callback tokens or meeting content. Emit only fixed hints. */
-function validationDetail(body: string): string {
+function validationMessage(body: string): string {
   const value = parseObject(body)?.message;
-  const message = typeof value === "string" ? value.toLowerCase() : "";
-  const fields = [
+  return typeof value === "string" ? value.toLowerCase() : "";
+}
+
+/** The request fields a validation refusal names, from a fixed list; its prose is never kept. */
+function validationFields(body: string): string[] {
+  const message = validationMessage(body);
+  return [
     "deepgram_streaming", "live_transcription_required", "webhook_url", "recording_config",
     "provider", "api key", "meeting_link", "bot_name", "bot_image_url", "callback_url",
     "automatic_leave", "waiting_room_timeout", "no_one_joined_timeout", "everyone_left_timeout",
     "voice_inactivity_timeout", "in_call_recording_timeout", "recording_permission_denied_timeout",
   ].filter(field => message.includes(field));
+}
+
+/** Provider messages may echo keys, callback tokens or meeting content. Emit only fixed hints. */
+function validationDetail(body: string): string {
+  const message = validationMessage(body);
+  const fields = validationFields(body);
   const reason = /unsupported|unconfigured|not configured|not supported/.test(message)
     ? "unsupported_or_unconfigured"
     : /required|missing|must be provided/.test(message) ? "missing_configuration" : "validation_failed";
@@ -54,6 +75,43 @@ function usesAudioBridge(value: MeetstreamDetails): boolean {
   return typeof config?.live_audio_required?.websocket_url === "string" && config.live_audio_required.websocket_url.startsWith("wss://");
 }
 
+/**
+ * Whether this bot was created with a join message, which MeetStream posts
+ * itself on admission. The stored create_bot request is read too, in case the
+ * detail omits the top-level copy: a miss here posts the invitation twice.
+ */
+function hasJoinMessage(value: MeetstreamDetails): boolean {
+  const requested = (recordingRequest(value) as { bot_message?: unknown } | null)?.bot_message;
+  return [value.BotMessage, requested].some(message => typeof message === "string" && !!message.trim());
+}
+
+/**
+ * A recording download, read whole. One over RECORDING_MAX_BYTES is refused
+ * before it is buffered, by its declared length, or as it arrives when none is
+ * declared: held in memory it could kill the worker, and the job with it, at
+ * every retry.
+ */
+async function readRecording(res: Response, kind: "video" | "audio", botId: string): Promise<Buffer> {
+  const max = env.recordingMaxBytes;
+  const refuse = async (bytes: number, stop: () => Promise<void>) => {
+    await stop().catch(() => {});
+    log.warn("recording too large to download", { provider: "meetstream", bot_id: botId, kind, bytes, max_bytes: max });
+    return new ObjectTooLargeError(`meetstream ${kind} download`, bytes);
+  };
+  const declared = Number.parseInt(res.headers.get("content-length") ?? "", 10);
+  if (declared > max) throw await refuse(declared, async () => { await res.body?.cancel(); });
+  if (Number.isFinite(declared) || !res.body) return Buffer.from(await res.arrayBuffer());
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    bytes += next.value.byteLength;
+    if (bytes > max) throw await refuse(bytes, () => reader.cancel());
+    chunks.push(next.value);
+  }
+  return Buffer.concat(chunks, bytes);
+}
+
 function date(value: unknown): string | null {
   if (typeof value !== "string" || !value) return null;
   const time = Date.parse(value);
@@ -68,7 +126,7 @@ export function mapMeetstreamBot(value: MeetstreamDetails): BotState {
     return {
       state: "capturing", startedAt: date(value.StartTime), ending: status === "leaving",
       // Persisted provider configuration, not a chat-delivery receipt.
-      ...(typeof value.BotMessage === "string" && value.BotMessage.trim() ? { joinMessageConfigured: true } : {}),
+      ...(hasJoinMessage(value) ? { joinMessageConfigured: true } : {}),
     };
   }
   if (ENDED.has(status)) return { state: "done", endedAt: date(value.EndTime), provenance: { status: value.Status } };
@@ -185,8 +243,9 @@ export function meetstreamAdapter(): BotAdapter {
     }
   }
 
-  async function refusal(res: Response, action: string): Promise<BotError> {
-    const body = await res.text().catch(() => "");
+  /** `text` is the body when the caller has already read it to decide on a fallback. */
+  async function refusal(res: Response, action: string, text?: string): Promise<BotError> {
+    const body = text ?? await res.text().catch(() => "");
     const code = providerErrorCode(body);
     const detail = res.status === 400 ? validationDetail(body) : code;
     const retryable = res.status === 408 || res.status === 429 || res.status >= 500;
@@ -298,7 +357,7 @@ export function meetstreamAdapter(): BotAdapter {
         liveUrl.searchParams.set("session_id", input.sessionId);
         liveUrl.searchParams.set("token", meetstreamLiveToken(env.meetstreamCallbackSecret!, input.sessionId));
       }
-      const create = (streaming: boolean) => request("/bots/create_bot", {
+      const create = (streaming: boolean, extendedLeave: boolean) => request("/bots/create_bot", {
         method: "POST",
         body: JSON.stringify({
           meeting_link: target.meetingUrl,
@@ -307,8 +366,11 @@ export function meetstreamAdapter(): BotAdapter {
           // This does not override Google Meet's participant-list avatar for guests.
           bot_image_url: image,
           video_required: input.recordVideo === true,
-          // Stable for the lifetime of this session, including worker retries.
-          deduplication_key: `wiss:${input.sessionId}`,
+          // Stable for one dispatch, including worker retries and the
+          // fallbacks below, so a repeat adopts the bot the first request
+          // created. A user's retry is a new dispatch with its own key; on the
+          // session's key MeetStream returned the earlier, finished bot.
+          deduplication_key: input.attempt ? `wiss:${input.sessionId}:${input.attempt}` : `wiss:${input.sessionId}`,
           custom_attributes: { session_id: input.sessionId },
           callback_url: callback,
           live_audio_required: bridge ? { websocket_url: bridge } : undefined,
@@ -328,24 +390,44 @@ export function meetstreamAdapter(): BotAdapter {
               } }
             : { meetstream: { language: input.language || "auto", translate: false } } } },
           automatic_leave: {
-            waiting_room_timeout: 600,
-            no_one_joined_timeout: 600,
+            waiting_room_timeout: env.botWaitingRoomSeconds,
+            no_one_joined_timeout: env.botNoOneJoinedSeconds,
             everyone_left_timeout: env.botEmptyLeaveSeconds,
-            voice_inactivity_timeout: env.meetstreamVoiceInactivitySeconds,
+            voice_inactivity_timeout: extendedLeave
+              ? env.meetstreamVoiceInactivitySeconds
+              : Math.min(DOCUMENTED_VOICE_INACTIVITY_SECONDS, env.meetstreamVoiceInactivitySeconds),
+            in_call_recording_timeout: extendedLeave ? RECORDING_LIMIT_SECONDS : undefined,
           },
         }),
       });
       let streaming = live;
-      let res = await create(streaming);
-      if (streaming && res.status === 400) {
-        const rejected = await refusal(res, "dispatch");
-        log.warn("MeetStream live dispatch rejected; trying post-call transcription", {
-          session_id: input.sessionId, provider: "meetstream", status: res.status, detail: rejected.message,
-        });
-        // MeetStream guarantees 400 creates no bot. Change only the optional
-        // streaming configuration, once, retaining the session deduplication key.
-        streaming = false;
-        res = await create(false);
+      // MeetStream's maximum for these timers is undocumented.
+      let extendedLeave = true;
+      let res = await create(streaming, extendedLeave);
+      // MeetStream guarantees 400 creates no bot. Each optional setting it
+      // refuses is dropped once and the request repeated with the same
+      // deduplication key, so this makes at most three create calls.
+      while (res.status === 400 && (streaming || extendedLeave)) {
+        const text = await res.text().catch(() => "");
+        const rejected = await refusal(res, "dispatch", text);
+        const fields = { session_id: input.sessionId, provider: "meetstream", status: res.status, detail: rejected.message };
+        // A refusal naming nothing, once streaming is off, is still most likely
+        // the timers, the one undocumented value sent: a range check worded
+        // without the field name would otherwise refuse every bot outright.
+        const timersNamed = validationFields(text).some(field => LEAVE_TIMEOUT_FIELDS.includes(field));
+        if (extendedLeave && (timersNamed || !streaming)) {
+          log.warn("MeetStream refused the extended leave timeouts; retrying with the documented silence timer", {
+            ...fields, timers_named: timersNamed,
+            voice_inactivity_timeout: Math.min(DOCUMENTED_VOICE_INACTIVITY_SECONDS, env.meetstreamVoiceInactivitySeconds),
+          });
+          extendedLeave = false;
+        } else if (streaming) {
+          log.warn("MeetStream live dispatch rejected; trying post-call transcription", fields);
+          streaming = false;
+        } else {
+          throw rejected;
+        }
+        res = await create(streaming, extendedLeave);
       }
       if (!res.ok && res.status !== 507) throw await refusal(res, "dispatch");
       const body = await object(res);
@@ -380,7 +462,10 @@ export function meetstreamAdapter(): BotAdapter {
       // Streaming bots do not emit bot.done. After leaving, get_audio is the
       // readiness authority; a 202/missing artifact still means processing.
       const streaming = usesStreaming(value);
-      if (value.Status !== "Done" && !(streaming && ENDED.has(value.Status.toLowerCase()))) return { state: "pending", detail: "provider processing" };
+      // A bot that errored mid-meeting may still have uploaded what it
+      // recorded. Once the caller has stopped waiting, look for it.
+      const errored = value.Status.toLowerCase() === "error" && !!options?.allowAudioFallback;
+      if (value.Status !== "Done" && !errored && !(streaming && ENDED.has(value.Status.toLowerCase()))) return { state: "pending", detail: "provider processing" };
       if (recordingRequest(value)?.video_required === true) {
         const video = await request(`${pathFor(id)}/get_video`);
         if (video.status === 202 || video.status === 404 || video.status === 410) {
@@ -388,26 +473,41 @@ export function meetstreamAdapter(): BotAdapter {
             return { state: "pending", detail: "provider processing video" };
           }
         } else {
-          if (!video.ok) throw await refusal(video, "video");
-          const data = await object(video);
+          if (!video.ok) {
+            const refused = await refusal(video, "video");
+            // An errored bot's video may simply not exist; its audio is still worth asking for.
+            if (!errored || refused.retryable) throw refused;
+          }
+          const data = video.ok ? await object(video) : {};
           if (typeof data.video_url === "string" && data.video_url) {
             const res = await download(data.video_url);
             const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
             if (mime && !mime.startsWith("video/") && mime !== "application/octet-stream") {
               throw new BotError("internal_error", "meetstream video returned an invalid media type", true);
             }
-            const body = Buffer.from(await res.arrayBuffer());
-            if (!body.length) throw new BotError("internal_error", "empty video download", true);
-            return { state: "ready", body, mime: mime?.startsWith("video/") ? mime : "video/mp4", recordingId: value.BotID };
-          }
-          if (!options?.allowAudioFallback) return { state: "pending", detail: "provider video not ready" };
+            // A video too large to hold will not shrink; its audio is a fraction
+            // of the size and still a recording, so take that now.
+            const body = await readRecording(res, "video", id).catch((err: unknown) => {
+              if (err instanceof ObjectTooLargeError) return null;
+              throw err;
+            });
+            if (body) {
+              if (!body.length) throw new BotError("internal_error", "empty video download", true);
+              return { state: "ready", body, mime: mime?.startsWith("video/") ? mime : "video/mp4", recordingId: value.BotID };
+            }
+          } else if (!options?.allowAudioFallback) return { state: "pending", detail: "provider video not ready" };
         }
         log.warn("MeetStream video unavailable; preserving audio recording", { provider: "meetstream", bot_id: id });
       }
       const audio = await request(`${pathFor(id)}/get_audio`);
       if (audio.status === 404 || audio.status === 410) return { state: value.Status === "Done" ? "none" : "pending" };
       if (audio.status === 202) return { state: "pending" };
-      if (!audio.ok) throw await refusal(audio, "audio");
+      if (!audio.ok) {
+        const refused = await refusal(audio, "audio");
+        // Nor may its audio: a refusal ends the search rather than failing every scan.
+        if (errored && !refused.retryable) return { state: "none" };
+        throw refused;
+      }
       const data = await object(audio);
       if (typeof data.audio_url !== "string" || !data.audio_url) return { state: value.Status === "Done" ? "none" : "pending" };
       const res = await download(data.audio_url);
@@ -415,11 +515,12 @@ export function meetstreamAdapter(): BotAdapter {
       const ext = new URL(data.audio_url).pathname.split(".").pop()?.toLowerCase();
       const fallback = ({ wav: "audio/wav", mp3: "audio/mpeg", flac: "audio/flac", m4a: "audio/mp4", webm: "audio/webm" } as Record<string, string>)[ext ?? ""];
       try {
-        const body = Buffer.from(await res.arrayBuffer());
+        const body = await readRecording(res, "audio", id);
         if (!body.length) throw new BotError("internal_error", "empty recording download", true);
         return { state: "ready", body, mime: mime && !mime.includes("octet-stream") ? mime : fallback ?? "audio/wav", recordingId: value.BotID };
       } catch (err) {
-        if (err instanceof BotError) throw err;
+        // Too large is final: capture falls back to the provider's transcript.
+        if (err instanceof BotError || err instanceof ObjectTooLargeError) throw err;
         throw new BotError("internal_error", `recording download failed (${transportKind(err)})`, true);
       }
     },
@@ -458,15 +559,10 @@ export function meetstreamAdapter(): BotAdapter {
 
     presence: env.meetstreamPresenceCheck ? presence : undefined,
 
-    async showImage(id, durationSeconds) {
-      const image = imageUrl();
-      if (!image) return;
-      const res = await request(`${pathFor(id)}/send_image`, {
-        method: "POST",
-        body: JSON.stringify({ img_url: image, display_duration: Math.max(1, Math.ceil(durationSeconds)) }),
-      });
-      if (!res.ok) throw await refusal(res, "image");
-    },
+    // No showImage: the cover already goes out as bot_image_url in create_bot
+    // and shows as the bot's camera tile from the moment it joins. A second
+    // send_image after admission was refused (400 validation_failed) in every
+    // meeting, and changed nothing anyone could see.
 
     async hasChatMessage(id, text) {
       try {
@@ -492,7 +588,7 @@ export function meetstreamAdapter(): BotAdapter {
           const body = await object(res);
           if (body.status === "accepted" &&
             (body.bot_id === undefined || body.bot_id === decodeBotId(id)?.meetingId) &&
-            (body.command === undefined || body.command === "sendmsg")) return { sent: true };
+            (body.command === undefined || body.command === "sendmsg")) return { sent: true, httpStatus };
           log.warn("meeting chat command was not accepted", { provider: "meetstream", bot_id: id, status: httpStatus });
           return { sent: false, reason: "failed", httpStatus, failureCode: "invalid_response" };
         }

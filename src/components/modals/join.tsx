@@ -63,6 +63,10 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
   const [tracked, setTracked] = useState<Tracked | null>(null);
   const [trackError, setTrackError] = useState(false);
   const [acting, setActing] = useState(false);
+  // When the bot was sent, and a clock for the wait: MeetStream takes about a
+  // minute to bring a bot to the meeting, and a silent minute reads as stuck.
+  const [sentAt, setSentAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   // FR-ASR-001: the account's default language unless changed for this meeting.
   useEffect(() => {
@@ -79,6 +83,7 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
     setSessionId(null);
     setTracked(null);
     setTrackError(false);
+    setSentAt(null);
   }, []);
 
   const close = useCallback(() => {
@@ -138,6 +143,7 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
         dispatched = await api("/sessions/dispatch", { method: "POST", json });
       }
       setSessionId(dispatched.session_id);
+      setSentAt(Date.now());
       setTracked({ status: dispatched.status, failure_code: null });
       setPhase("tracking");
       void refreshSessions();
@@ -180,6 +186,14 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
 
   const status = tracked?.status ?? "dispatching";
   const reached = ORDER.indexOf(status);
+  const onItsWay = sentAt !== null && (status === "dispatching" || status === "joining");
+  // Ticks only while the bot is on its way; the steps above say the rest.
+  useEffect(() => {
+    if (!onItsWay) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [onItsWay]);
+  const waited = sentAt === null ? 0 : Math.max(0, Math.floor((now - sentAt) / 1000));
 
   return (
     <>
@@ -288,6 +302,14 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
               })}
             </ol>
 
+            {onItsWay ? (
+              <p className="rounded-xl bg-[var(--tint-brand)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
+                {t("cap.join.eta")}{" "}
+                <bdi dir="ltr" className="font-bold tabular-nums text-[var(--accent-brand-strong)]">
+                  {`${Math.floor(waited / 60)}:${String(waited % 60).padStart(2, "0")}`}
+                </bdi>
+              </p>
+            ) : null}
             {status === "waiting_room" ? (
               <p className="flex items-start gap-2 rounded-xl bg-[var(--color-warn-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--ink)]">
                 <TriangleAlert size={15} className="mt-0.5 shrink-0 text-[var(--color-warn)]" />

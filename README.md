@@ -248,8 +248,10 @@ The recording-notice preference controls only the notice text, not the invitatio
 The meeting detail page no longer offers a separate live-transcript button.
 MeetStream receives this text in `create_bot.bot_message`, so it posts at join
 time without waiting for Wiss's callback worker or a `send_message` command.
-Polling reads the persisted `BotMessage` setting to avoid a second announcement.
-Bots created before this change retain the best-effort admission-time fallback;
+Polling reads the persisted `BotMessage` (or the stored request's `bot_message`)
+to avoid a second announcement: `send_message` goes out only when `get_chats`
+is readable and shows the link missing, never merely because it is unavailable.
+Bots without a native message get the admission-time `send_message` instead;
 failed live chat commands are logged and do not stop recording.
 
 Set `MEETSTREAM_API_KEY` in `.env.production`, then run

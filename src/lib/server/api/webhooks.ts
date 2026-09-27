@@ -101,6 +101,16 @@ export async function POST_botEvents(request: Request): Promise<Response> {
       fields: event.fields.join(","),
     });
     if ("ignored" in event) return NextResponse.json({ received: true });
+    if (event.exit) {
+      // Nothing else records why MeetStream ended a bot: its timers, the host,
+      // or a failure. Logged as provider_message: the logger reduces a field
+      // named "message" to its length, as meeting content.
+      const { bot_id, bot_status, status_code, message } = event.payload.data;
+      log[event.exit.failed ? "warn" : "info"]("meetstream bot exit", {
+        event: event.eventType, bot_id, session_id: event.exit.session_id,
+        bot_status: bot_status ?? null, status_code: status_code ?? null, provider_message: message ?? null,
+      });
+    }
     // Tenant predicate: verified provider event id; the worker resolves and validates its session binding.
     await withServiceTx((db) => recordAndEnqueue(db, {
       provider: "meetstream",

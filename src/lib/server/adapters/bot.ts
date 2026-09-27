@@ -59,6 +59,12 @@ export interface BotDispatchInput {
   joinMessage?: string | null;
   /** Enabled only when the workspace plan includes video retention. */
   recordVideo?: boolean;
+  /**
+   * Set on a user's retry (sessions.ts retrySession), absent on the first
+   * dispatch. A retry is a new bot: it must not be deduplicated onto the one
+   * the session's earlier attempt created, which has finished.
+   */
+  attempt?: number | null;
 }
 
 export interface BotDispatch {
@@ -71,6 +77,7 @@ export interface BotDispatch {
 export type BotState =
   | { state: "joining" }
   | { state: "waiting_room"; needsHelp?: boolean }
+  /** joinMessageConfigured: the provider holds a join message for this bot and posts it itself. */
   | { state: "capturing"; startedAt?: string | null; ending?: boolean; joinMessageConfigured?: boolean }
   | { state: "done"; endedAt?: string | null; provenance?: Record<string, unknown> | null }
   | { state: "failed"; code: FailureCode; detail?: string };
@@ -146,7 +153,11 @@ export interface BotAdapter {
   presence?(externalBotId: string): Promise<BotPresence | null>;
   /** Display the configured branding in the bot's camera tile, where supported. */
   showImage?(externalBotId: string, durationSeconds: number): Promise<void>;
-  /** Null means the provider cannot yet supply the chat log. Never infer delivery from configuration. */
+  /**
+   * Null means the provider cannot yet supply the chat log. That is not proof
+   * of delivery either way; capture.announce then trusts a configured native
+   * join message rather than risk posting the invitation twice.
+   */
   hasChatMessage?(externalBotId: string, text: string): Promise<boolean | null>;
   announce(externalBotId: string, text: string): Promise<BotAnnouncementResult>;
 }
