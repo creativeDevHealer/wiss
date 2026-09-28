@@ -161,6 +161,16 @@ export function subprocessors(facts: DeploymentFacts, locale: Locale = "he"): Su
       active: lower(facts.botProvider) === "meetstream",
     },
     {
+      key: "attendee",
+      name: "Attendee",
+      role: tr("vexa.role"),
+      data: tr("vexa.data"),
+      location: where("attendee", null),
+      when: tr("vexa.when"),
+      category: "processor",
+      active: lower(facts.botProvider) === "attendee",
+    },
+    {
       key: "openai",
       name: "OpenAI",
       role: tr("openai.role"),
@@ -178,7 +188,8 @@ export function subprocessors(facts: DeploymentFacts, locale: Locale = "he"): Su
       location: where("deepgram"),
       when: tr("deepgram.when"),
       category: "processor",
-      active: asr === "deepgram" || fallback === "deepgram",
+      // Attendee transcribes meetings live with the Deepgram key saved in its dashboard.
+      active: asr === "deepgram" || fallback === "deepgram" || lower(facts.botProvider) === "attendee",
     },
     {
       key: "resend",

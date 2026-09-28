@@ -731,7 +731,7 @@ const scanCaptures: Handler = () => scanSessions(IN_MEETING);
 function meetingIdOf(payload: Record<string, unknown>, provider: string): string | null {
   const data = (payload.data ?? {}) as Record<string, unknown>;
   const meeting = (payload.meeting ?? data.meeting ?? {}) as Record<string, unknown>;
-  const candidate = provider === "meetstream" ? data.bot_id : meeting.id ?? payload.meeting_id ?? data.meeting_id ?? data.id;
+  const candidate = provider === "meetstream" || provider === "attendee" ? data.bot_id : meeting.id ?? payload.meeting_id ?? data.meeting_id ?? data.id;
   if (candidate === undefined || candidate === null) return null;
   const id = String(candidate);
   return /^[\w-]{1,64}$/.test(id) ? id : null;
@@ -742,7 +742,7 @@ const handleBotEvent: Handler = async (payload) => {
   const event = await withService((db) =>
     // Tenant predicate: the webhook event's primary key; it names no tenant until resolved below.
     db.maybe<{ id: string; provider: string; payload: Record<string, unknown>; applied_at: Date | null }>(
-      "select id, provider, payload, applied_at from app.webhook_events where id = $1 and provider in ('vexa', 'meetstream')",
+      "select id, provider, payload, applied_at from app.webhook_events where id = $1 and provider in ('vexa', 'meetstream', 'attendee')",
       [eventId],
     ),
   );
@@ -757,7 +757,7 @@ const handleBotEvent: Handler = async (payload) => {
 
   const meetingId = meetingIdOf(event.payload, event.provider);
   if (!meetingId) {
-    if (event.provider === "meetstream") {
+    if (event.provider === "meetstream" || event.provider === "attendee") {
       await markApplied("missing bot id");
       return { skipped: "missing_bot_id" };
     }
@@ -793,7 +793,7 @@ const handleBotEvent: Handler = async (payload) => {
     await markApplied("no session for meeting");
     return { skipped: "no_session" };
   }
-  if (event.provider === "meetstream" && event.payload.session_id && event.payload.session_id !== session.id) {
+  if ((event.provider === "meetstream" || event.provider === "attendee") && event.payload.session_id && event.payload.session_id !== session.id) {
     await markApplied("callback session mismatch");
     return { skipped: "session_mismatch" };
   }

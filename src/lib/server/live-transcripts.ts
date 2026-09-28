@@ -23,14 +23,15 @@ export async function storeLivePhrases(db: Db, sessionId: string, phrases: Meets
     "select * from app.sessions where id = $1 and deleted_at is null for share", [sessionId],
   );
   const handle = session?.external_bot_id ? decodeBotId(session.external_bot_id) : null;
-  if (!session || !session.live_transcript_enabled || handle?.provider !== "meetstream" ||
+  // Providers that push committed phrases: MeetStream's streaming webhook, Attendee's transcript.update.
+  if (!session || !session.live_transcript_enabled || !handle || !["meetstream", "attendee"].includes(handle.provider) ||
       phrases.some(phrase => handle.meetingId !== phrase.botId) ||
       !["joining", "waiting_room", "capturing"].includes(session.status)) return 0;
   const origin = new Date(session.started_at ?? session.created_at).getTime();
   let stored = 0;
   for (const phrase of phrases) {
     const start = phrase.startMs ?? Math.max(0, (phrase.atMs ?? origin) - origin);
-    const end = phrase.endMs ?? start + 1;
+    const end = phrase.endMs ?? start + Math.max(1, phrase.durationMs ?? 1);
     if (start < 0 || end <= start || end > 86400000) continue;
     await db.query(
       `insert into app.live_transcript_segments

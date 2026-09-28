@@ -27,7 +27,50 @@ drops; `ops.mjs dead --queue capture.dispatch` fills.
 
 **Response.** Page.
 
-The bot provider is MeetStream (`BOT_PROVIDER=meetstream`), configured with
+### Attendee (current provider)
+
+The bot provider is Attendee hosted (`BOT_PROVIDER=attendee`), configured with
+`ATTENDEE_API_KEY`. Sessions dispatched under an earlier provider keep it: the
+provider is part of each stored bot id.
+
+- **Webhooks.** Each bot is created with its own webhook,
+  `/api/v1/webhooks/attendee?session_id=<id>`, for `bot.state_change`,
+  `transcript.update` and `participant_events.join_leave`. It is registered only
+  when `ATTENDEE_WEBHOOK_SECRET` is set (the project secret from Attendee's
+  Settings > Webhooks) and `APP_URL` is HTTPS. Deliveries are verified against
+  `X-Webhook-Signature`; a 401 in the logs means the secret does not match.
+  Without webhooks, bots still record: capture_scan polls their state every
+  minute, but the live assistant gets no transcript.
+- **Transcription.** Live transcription runs through the Deepgram key saved in
+  Attendee's Settings > Credentials (`ATTENDEE_TRANSCRIPTION=deepgram`, model
+  `ATTENDEE_DEEPGRAM_MODEL`, default `nova-3`, language `he`/`en`/`multi` from
+  the session). Wiss's own after-meeting transcription is configured separately
+  (`ASR_BATCH_PROVIDER`).
+- **Recording.** mp4 for plans with video, mp3 otherwise. Layout is set by
+  `ATTENDEE_RECORDING_VIEW` (`gallery_view` default, `speaker_view`,
+  `speaker_view_no_sidebar`) and `ATTENDEE_RECORDING_RESOLUTION` (`720p`
+  default, `1080p`). The file is fetched once the bot reaches `ended`.
+- **Join message.** Passed as `bot_chat_message`; Attendee posts it on
+  admission. Attendee has no chat log of the bot's own messages, so Wiss
+  never sends a second one (`native_assumed`). Attendee rejects emojis.
+- **Leaving.** Attendee leaves by itself: `only_participant_in_meeting_timeout_seconds`
+  (`BOT_EMPTY_LEAVE_SECONDS`, 300), `waiting_room_timeout_seconds`
+  (`BOT_WAITING_ROOM_SECONDS`, 900), `wait_for_host_to_start_meeting_timeout_seconds`
+  (`BOT_NO_ONE_JOINED_SECONDS`, 900), and `max_uptime_seconds` 7260. Silence
+  alone never ends a meeting (`silence_timeout_seconds` is 7260 too). Other
+  notetakers do not count as people (`bot_keywords`). Wiss still enforces the
+  plan cap itself.
+- **Diagnosis.** State changes are logged as `attendee bot state` / `attendee bot exit`
+  with `new_state`, `event_type` and `event_sub_type` (for example
+  `could_not_join_meeting` / `waiting_room_timeout_exceeded`). Attendee's
+  dashboard shows each bot's own log. 401/403 on dispatch means the API key
+  needs attention.
+- **Rollback.** Restore `BOT_PROVIDER=meetstream` and redeploy. New meetings use
+  MeetStream; bots already dispatched finish with Attendee.
+
+### MeetStream (previous provider)
+
+MeetStream (`BOT_PROVIDER=meetstream`) is configured with
 `MEETSTREAM_API_KEY`. `MEETSTREAM_CALLBACK_SECRET` signs a session-bound token
 in each bot's callback URL at `/api/v1/webhooks/bots`, registered on dispatch
 on HTTPS deployments. Optional workspace webhooks use a separate

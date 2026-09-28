@@ -150,6 +150,26 @@ export const env = {
   meetstreamCallbackSecret: read("MEETSTREAM_CALLBACK_SECRET"),
   /** Optional signing secret from a workspace webhook in the MeetStream dashboard. */
   meetstreamWebhookSecret: read("MEETSTREAM_WEBHOOK_SECRET"),
+  // --- Attendee (hosted meeting bots) -------------------------------------
+  attendeeApiUrl: (read("ATTENDEE_API_URL") ?? "https://app.attendee.dev").replace(/\/+$/, ""),
+  attendeeApiKey: read("ATTENDEE_API_KEY"),
+  /**
+   * The project's webhook secret (Attendee dashboard, Settings -> Webhooks),
+   * base64. Attendee signs every bot-level and project-level webhook with it.
+   * Unset = the webhook endpoint refuses (503) and capture_scan polls instead.
+   */
+  attendeeWebhookSecret: read("ATTENDEE_WEBHOOK_SECRET"),
+  /** gallery_view shows every participant, as Fathom's recordings do; speaker_view follows the speaker. */
+  attendeeRecordingView: (["speaker_view", "gallery_view", "speaker_view_no_sidebar"] as const)
+    .find((view) => view === read("ATTENDEE_RECORDING_VIEW")) ?? "gallery_view",
+  /** Wiss plays back at up to 720p; 1080p doubles the file for no visible gain there. */
+  attendeeRecordingResolution: read("ATTENDEE_RECORDING_RESOLUTION") === "1080p" ? "1080p" as const : "720p" as const,
+  /**
+   * Live transcription through Attendee: the provider whose key is saved in
+   * the Attendee dashboard (Settings -> Credentials). "none" records without it.
+   */
+  attendeeTranscription: (["deepgram", "none"] as const).find((p) => p === read("ATTENDEE_TRANSCRIPTION")) ?? "deepgram",
+  attendeeDeepgramModel: read("ATTENDEE_DEEPGRAM_MODEL") ?? "nova-3",
   vexaApiUrl: (read("VEXA_API_URL") ?? "https://api.cloud.vexa.ai").replace(/\/+$/, ""),
   /**
    * Vexa's hosted keys are scoped, and a hosted account gets two. The Bot key
@@ -397,6 +417,7 @@ export function capabilities() {
       env.useStubProviders ||
       (env.botProvider === "browser" && !!env.browserRecorderApiUrl && !!env.browserRecorderApiKey) ||
       (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
+      (env.botProvider === "attendee" && !!env.attendeeApiKey) ||
       (env.botProvider === "vexa" &&
         !!env.vexaApiKey &&
         (!env.vexaApiKey.startsWith("vxa_bot_") || !!env.vexaTranscriptionApiKey)),
@@ -405,11 +426,13 @@ export function capabilities() {
       env.useStubProviders ||
       (env.botProvider === "meetstream" &&
         (!!env.meetstreamWebhookSecret || (!!env.meetstreamCallbackSecret && env.appUrl.startsWith("https://")))) ||
+      (env.botProvider === "attendee" && !!env.attendeeWebhookSecret && env.appUrl.startsWith("https://")) ||
       (env.botProvider === "vexa" && !!env.vexaWebhookSecret),
     /** [pipeline] FR-CAP-042: an in-meeting chat announcement is only possible where the provider exposes chat. */
     botAnnouncements:
       (env.botProvider === "browser" && !!env.browserRecorderApiUrl && !!env.browserRecorderApiKey) ||
       (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
+      (env.botProvider === "attendee" && !!env.attendeeApiKey) ||
       (env.botProvider === "vexa" && !!env.vexaApiKey && env.vexaChatEnabled),
     /** [pipeline] §24: a secondary recogniser is configured for ASR outages. */
     transcriptionFallback:

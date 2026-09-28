@@ -1,0 +1,54 @@
+import "server-only";
+import { env } from "../env";
+import { log } from "../log";
+import { ObjectTooLargeError } from "../storage";
+import { BotError } from "./bot";
+import { transportKind } from "./failure";
+
+/**
+ * Recordings from a bot provider's storage: a short-lived HTTPS URL fetched
+ * without our credentials, and a body read whole but never past
+ * RECORDING_MAX_BYTES. Shared by every provider adapter.
+ */
+
+/** Fetches a provider's artifact URL. Storage URLs authenticate themselves: no API key goes to S3. */
+export async function downloadArtifact(url: string): Promise<Response> {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new BotError("internal_error", "invalid artifact URL", false); }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new BotError("internal_error", "invalid artifact URL", false);
+  try {
+    const res = await fetch(parsed.href, { signal: AbortSignal.timeout(120_000) });
+    if (!res.ok) throw new BotError("internal_error", `artifact download ${res.status}`, true);
+    return res;
+  } catch (err) {
+    if (err instanceof BotError) throw err;
+    throw new BotError("internal_error", `artifact download failed (${transportKind(err)})`, true);
+  }
+}
+
+/**
+ * A recording download, read whole. One over RECORDING_MAX_BYTES is refused
+ * before it is buffered, by its declared length, or as it arrives when none is
+ * declared: held in memory it could kill the worker, and the job with it, at
+ * every retry.
+ */
+export async function readRecording(res: Response, kind: "video" | "audio", botId: string, provider: string): Promise<Buffer> {
+  const max = env.recordingMaxBytes;
+  const refuse = async (bytes: number, stop: () => Promise<void>) => {
+    await stop().catch(() => {});
+    log.warn("recording too large to download", { provider, bot_id: botId, kind, bytes, max_bytes: max });
+    return new ObjectTooLargeError(`${provider} ${kind} download`, bytes);
+  };
+  const declared = Number.parseInt(res.headers.get("content-length") ?? "", 10);
+  if (declared > max) throw await refuse(declared, async () => { await res.body?.cancel(); });
+  if (Number.isFinite(declared) || !res.body) return Buffer.from(await res.arrayBuffer());
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    bytes += next.value.byteLength;
+    if (bytes > max) throw await refuse(bytes, () => reader.cancel());
+    chunks.push(next.value);
+  }
+  return Buffer.concat(chunks, bytes);
+}

@@ -32,6 +32,35 @@ test("MeetStream is configured with announcements and post-call transcription", 
   assert.equal(capabilities().botAnnouncements, true);
 });
 
+test("create_bot carries MeetStream's Idempotency-Key header: a UUID, stable per request shape", async () => {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  // A live request refused, then the post-call fallback accepted.
+  await withFetch([{ method: "POST", url: `${BASE}/bots/create_bot`, response: [
+    { status: 400, json: { message: "Unsupported or unconfigured provider deepgram_streaming for language he" } },
+    { status: 201, json: { bot_id: UUID, meeting_url: INPUT.joinUrl } },
+  ] }], async (mock) => {
+    await bot().dispatch({ ...INPUT, language: "en" });
+    const keys = mock.calls.map((call) => call.headers["idempotency-key"]);
+    assert.equal(keys.length, 2);
+    for (const key of keys) assert.match(String(key), UUID_RE);
+    assert.notEqual(keys[0], keys[1], "a refused shape's key is never reused for the fallback");
+  });
+  // The same dispatch repeated sends the same key, so MeetStream replays the bot.
+  const again: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    await withFetch([CREATED], async (mock) => {
+      await bot().dispatch(INPUT);
+      again.push(String(mock.calls[0].headers["idempotency-key"]));
+    });
+  }
+  assert.equal(again[0], again[1]);
+  // A user's retry (a new attempt) is a new key.
+  await withFetch([CREATED], async (mock) => {
+    await bot().dispatch({ ...INPUT, attempt: 2 });
+    assert.notEqual(String(mock.calls[0].headers["idempotency-key"]), again[0]);
+  });
+});
+
 test("dispatch sends Token authentication, bot image, language and session-bound callback", async () => {
   await withFetch([CREATED], async (mock) => {
     assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: false });

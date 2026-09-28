@@ -1,10 +1,11 @@
 import "server-only";
 import { env } from "../env";
-import { hmacHex } from "../crypto";
+import { hmacHex, sha256 } from "../crypto";
 import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
 import { log } from "../log";
 import { ObjectTooLargeError } from "../storage";
+import { downloadArtifact, readRecording } from "./artifact";
 import { meetstreamAudioBridgeToken, meetstreamLiveToken } from "./meetstream-live";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotPresence, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, providerErrorCode, transportKind } from "./failure";
@@ -46,6 +47,10 @@ function validationFields(body: string): string[] {
     "provider", "api key", "meeting_link", "bot_name", "bot_image_url", "callback_url",
     "automatic_leave", "waiting_room_timeout", "no_one_joined_timeout", "everyone_left_timeout",
     "voice_inactivity_timeout", "in_call_recording_timeout", "recording_permission_denied_timeout",
+    // Why a live request is refused: a setting MeetStream does not accept for
+    // deepgram_streaming, or the language itself. Names only, never the text.
+    "language", "hebrew", "model", "nova", "transcription_mode", "punctuate", "smart_format",
+    "endpointing", "vad_events", "utterance_end_ms", "encoding", "channels", "idempotency", "deduplication_key",
   ].filter(field => message.includes(field));
 }
 
@@ -83,33 +88,6 @@ function usesAudioBridge(value: MeetstreamDetails): boolean {
 function hasJoinMessage(value: MeetstreamDetails): boolean {
   const requested = (recordingRequest(value) as { bot_message?: unknown } | null)?.bot_message;
   return [value.BotMessage, requested].some(message => typeof message === "string" && !!message.trim());
-}
-
-/**
- * A recording download, read whole. One over RECORDING_MAX_BYTES is refused
- * before it is buffered, by its declared length, or as it arrives when none is
- * declared: held in memory it could kill the worker, and the job with it, at
- * every retry.
- */
-async function readRecording(res: Response, kind: "video" | "audio", botId: string): Promise<Buffer> {
-  const max = env.recordingMaxBytes;
-  const refuse = async (bytes: number, stop: () => Promise<void>) => {
-    await stop().catch(() => {});
-    log.warn("recording too large to download", { provider: "meetstream", bot_id: botId, kind, bytes, max_bytes: max });
-    return new ObjectTooLargeError(`meetstream ${kind} download`, bytes);
-  };
-  const declared = Number.parseInt(res.headers.get("content-length") ?? "", 10);
-  if (declared > max) throw await refuse(declared, async () => { await res.body?.cancel(); });
-  if (Number.isFinite(declared) || !res.body) return Buffer.from(await res.arrayBuffer());
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  for (let next = await reader.read(); !next.done; next = await reader.read()) {
-    bytes += next.value.byteLength;
-    if (bytes > max) throw await refuse(bytes, () => reader.cancel());
-    chunks.push(next.value);
-  }
-  return Buffer.concat(chunks, bytes);
 }
 
 function date(value: unknown): string | null {
@@ -228,6 +206,18 @@ export function meetstreamPresence(payload: unknown[], botName: string): BotPres
   return { humans, present, shape: { keys: [...keys].sort().slice(0, 40), statuses: [...statuses].sort().slice(0, 10) } };
 }
 
+/**
+ * A UUID made from a stable string. MeetStream documents Idempotency-Key as a
+ * UUID; the same request shape for the same dispatch always yields the same one.
+ */
+export function idempotencyUuid(key: string): string {
+  const h = sha256(key).slice(0, 32).split("");
+  h[12] = "5"; // version 5 (name-based)
+  h[16] = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16); // RFC 4122 variant
+  const x = h.join("");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+
 export function meetstreamAdapter(): BotAdapter {
   const imageUrl = () => env.botImageUrl ?? (env.appUrl.startsWith("https://") ? `${env.appUrl.replace(/\/+$/, "")}/brand/wiss-meeting-cover-video.png` : undefined);
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -298,21 +288,6 @@ export function meetstreamAdapter(): BotAdapter {
     return data;
   }
 
-  async function download(url: string): Promise<Response> {
-    let parsed: URL;
-    try { parsed = new URL(url); } catch { throw new BotError("internal_error", "invalid artifact URL", false); }
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new BotError("internal_error", "invalid artifact URL", false);
-    try {
-      // Storage URLs authenticate themselves. Never send the API key to S3.
-      const res = await fetch(parsed.href, { signal: AbortSignal.timeout(120_000) });
-      if (!res.ok) throw new BotError("internal_error", `artifact download ${res.status}`, true);
-      return res;
-    } catch (err) {
-      if (err instanceof BotError) throw err;
-      throw new BotError("internal_error", `artifact download failed (${transportKind(err)})`, true);
-    }
-  }
-
   async function presence(id: string): Promise<BotPresence | null> {
     const res = await request(`${pathFor(id)}/get_participants`);
     if (res.status === 404 || res.status === 410) {
@@ -357,8 +332,14 @@ export function meetstreamAdapter(): BotAdapter {
         liveUrl.searchParams.set("session_id", input.sessionId);
         liveUrl.searchParams.set("token", meetstreamLiveToken(env.meetstreamCallbackSecret!, input.sessionId));
       }
+      const dedupe = input.attempt ? `wiss:${input.sessionId}:${input.attempt}` : `wiss:${input.sessionId}`;
       const create = (streaming: boolean, extendedLeave: boolean) => request("/bots/create_bot", {
         method: "POST",
+        // MeetStream's idempotency is this header (its own client sends it; a
+        // repeat returns the original bot as 507). One key per request shape:
+        // a key is not reused with a different body, so a refused variant's
+        // answer can never be replayed to the fallback that follows it.
+        headers: { "idempotency-key": idempotencyUuid(`${dedupe}|${streaming ? "live" : "post"}|${extendedLeave ? "long" : "short"}`) },
         body: JSON.stringify({
           meeting_link: target.meetingUrl,
           bot_name: input.displayName,
@@ -370,7 +351,7 @@ export function meetstreamAdapter(): BotAdapter {
           // fallbacks below, so a repeat adopts the bot the first request
           // created. A user's retry is a new dispatch with its own key; on the
           // session's key MeetStream returned the earlier, finished bot.
-          deduplication_key: input.attempt ? `wiss:${input.sessionId}:${input.attempt}` : `wiss:${input.sessionId}`,
+          deduplication_key: dedupe,
           custom_attributes: { session_id: input.sessionId },
           callback_url: callback,
           live_audio_required: bridge ? { websocket_url: bridge } : undefined,
@@ -480,14 +461,14 @@ export function meetstreamAdapter(): BotAdapter {
           }
           const data = video.ok ? await object(video) : {};
           if (typeof data.video_url === "string" && data.video_url) {
-            const res = await download(data.video_url);
+            const res = await downloadArtifact(data.video_url);
             const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
             if (mime && !mime.startsWith("video/") && mime !== "application/octet-stream") {
               throw new BotError("internal_error", "meetstream video returned an invalid media type", true);
             }
             // A video too large to hold will not shrink; its audio is a fraction
             // of the size and still a recording, so take that now.
-            const body = await readRecording(res, "video", id).catch((err: unknown) => {
+            const body = await readRecording(res, "video", id, "meetstream").catch((err: unknown) => {
               if (err instanceof ObjectTooLargeError) return null;
               throw err;
             });
@@ -510,12 +491,12 @@ export function meetstreamAdapter(): BotAdapter {
       }
       const data = await object(audio);
       if (typeof data.audio_url !== "string" || !data.audio_url) return { state: value.Status === "Done" ? "none" : "pending" };
-      const res = await download(data.audio_url);
+      const res = await downloadArtifact(data.audio_url);
       const mime = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       const ext = new URL(data.audio_url).pathname.split(".").pop()?.toLowerCase();
       const fallback = ({ wav: "audio/wav", mp3: "audio/mpeg", flac: "audio/flac", m4a: "audio/mp4", webm: "audio/webm" } as Record<string, string>)[ext ?? ""];
       try {
-        const body = await readRecording(res, "audio", id);
+        const body = await readRecording(res, "audio", id, "meetstream");
         if (!body.length) throw new BotError("internal_error", "empty recording download", true);
         return { state: "ready", body, mime: mime && !mime.includes("octet-stream") ? mime : fallback ?? "audio/wav", recordingId: value.BotID };
       } catch (err) {

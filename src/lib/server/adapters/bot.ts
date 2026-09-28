@@ -5,6 +5,7 @@ import { problem, ProblemError, type FailureCode } from "../problem";
 import { parseMeetingUrl } from "../meetingLinks";
 import { noteRefusal, readRefusal, transportKind } from "./failure";
 import { meetstreamAdapter } from "./meetstream";
+import { attendeeAdapter } from "./attendee";
 import { browserRecorderAdapter } from "./browser-recorder";
 
 /**
@@ -879,6 +880,7 @@ export function bot(externalBotId?: string | null): BotAdapter {
   if (existing) return existing;
   const adapter = provider === "stub" ? stubAdapter()
     : provider === "meetstream" ? meetstreamAdapter()
+    : provider === "attendee" ? attendeeAdapter()
     : provider === "browser" ? browserRecorderAdapter()
     : provider === "vexa" ? vexaAdapter()
     : noneAdapter();

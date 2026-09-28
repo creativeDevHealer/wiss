@@ -30,6 +30,8 @@ export interface MeetstreamLivePhrase {
   startMs: number | null;
   endMs: number | null;
   atMs: number | null;
+  /** How long the phrase lasts, when the provider says (Attendee); stored end = start + this. */
+  durationMs?: number | null;
   speaker: string | null;
   text: string;
 }
