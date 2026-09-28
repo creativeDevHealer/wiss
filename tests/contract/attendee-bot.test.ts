@@ -57,7 +57,7 @@ test("dispatch creates a bot with the join message, Hebrew Deepgram, gallery vid
     assert.deepEqual(body.transcription_settings, { deepgram: { language: "he", model: "nova-3" } });
     assert.deepEqual(body.recording_settings, { format: "mp4", view: "gallery_view", resolution: "720p" });
     const leave = body.automatic_leave_settings as Record<string, unknown>;
-    assert.equal(leave.only_participant_in_meeting_timeout_seconds, 300);
+    assert.equal(leave.only_participant_in_meeting_timeout_seconds, 120);
     assert.equal(leave.waiting_room_timeout_seconds, 900);
     assert.equal(leave.wait_for_host_to_start_meeting_timeout_seconds, 900);
     assert.equal(leave.silence_timeout_seconds, 7260, "silence alone never ends a meeting");

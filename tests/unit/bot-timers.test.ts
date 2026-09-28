@@ -9,8 +9,8 @@ test("MeetStream's silence timer is clamped to the longest plan cap plus a minut
   assert.equal(env.meetstreamVoiceInactivitySeconds, 7260);
 });
 
-test("a bot waits five minutes in an emptied meeting by default", () => {
-  assert.equal(env.botEmptyLeaveSeconds, 300);
+test("a bot waits two minutes in an emptied meeting by default", () => {
+  assert.equal(env.botEmptyLeaveSeconds, 120);
 });
 
 test("the lobby dwell limits cover the join lead, the provider's lobby wait and two minutes", () => {

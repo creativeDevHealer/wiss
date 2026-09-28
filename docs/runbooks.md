@@ -54,7 +54,7 @@ provider is part of each stored bot id.
   admission. Attendee has no chat log of the bot's own messages, so Wiss
   never sends a second one (`native_assumed`). Attendee rejects emojis.
 - **Leaving.** Attendee leaves by itself: `only_participant_in_meeting_timeout_seconds`
-  (`BOT_EMPTY_LEAVE_SECONDS`, 300), `waiting_room_timeout_seconds`
+  (`BOT_EMPTY_LEAVE_SECONDS`, 120), `waiting_room_timeout_seconds`
   (`BOT_WAITING_ROOM_SECONDS`, 900), `wait_for_host_to_start_meeting_timeout_seconds`
   (`BOT_NO_ONE_JOINED_SECONDS`, 900), and `max_uptime_seconds` 7260. Silence
   alone never ends a meeting (`silence_timeout_seconds` is 7260 too). Other
@@ -229,10 +229,12 @@ until its independent silence timer has been disabled and verified.
 
 ## Bot stays after everyone leaves
 
-New MeetStream bots use `automatic_leave.everyone_left_timeout=300` (five
-minutes; the [documented range](https://docs.meetstream.ai/guides/features/automatic-leave-configuration)
-is 60-1800). A bot that leaves cannot come back, and at 60 s a host who dropped
-and rejoined lost the rest of the meeting. `BOT_EMPTY_LEAVE_SECONDS` overrides
+Bots leave two minutes after the last other participant (Attendee's
+`only_participant_in_meeting_timeout_seconds`, MeetStream's
+`automatic_leave.everyone_left_timeout`, whose [documented range](https://docs.meetstream.ai/guides/features/automatic-leave-configuration)
+is 60-1800). A bot that leaves cannot come back: at 60 s a host who dropped
+and rejoined lost the rest of the meeting, and at 300 s a finished meeting kept
+recording an empty room for five minutes. `BOT_EMPTY_LEAVE_SECONDS` overrides
 this (clamped to 60-1800 seconds) and also sets the wait of Wiss's own
 empty-room re-check. This applies after another participant has joined and then
 the bot is left alone; it does not shorten the wait for the first participant,

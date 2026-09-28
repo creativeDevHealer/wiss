@@ -201,11 +201,13 @@ export const env = {
   botWaitingRoomSeconds: Math.min(3600, Math.max(300, int("BOT_WAITING_ROOM_SECONDS", 900))),
   botNoOneJoinedSeconds: Math.min(3600, Math.max(300, int("BOT_NO_ONE_JOINED_SECONDS", 900))),
   /**
-   * MeetStream accepts 60-1800 seconds after the last other participant leaves.
-   * Five minutes, not one: a host who drops and rejoins, or a room that empties
-   * for a break, lost the rest of the meeting to a bot that had left for good.
+   * How long a bot stays once the last other participant has left (Attendee's
+   * only_participant_in_meeting_timeout_seconds; MeetStream accepts 60-1800).
+   * Two minutes: at one, a host who dropped and rejoined lost the rest of the
+   * meeting to a bot that had left for good; at five, a finished meeting kept
+   * recording an empty room for minutes.
    */
-  botEmptyLeaveSeconds: Math.min(1800, Math.max(60, int("BOT_EMPTY_LEAVE_SECONDS", 300))),
+  botEmptyLeaveSeconds: Math.min(1800, Math.max(60, int("BOT_EMPTY_LEAVE_SECONDS", 120))),
   /** "Done" is not "recording ready": how long to wait for the recording after the meeting ends. */
   botRecordingGraceSeconds: int("BOT_RECORDING_GRACE_SECONDS", 1200),
   /**

@@ -181,7 +181,7 @@ test("a scan that finds the bot alone schedules a delayed re-check instead of le
   assert.equal(enqueued.length, 1);
   assert.equal(enqueued[0][0], QUEUES.captureEmptyCheck);
   assert.deepEqual(JSON.parse(String(enqueued[0][1])), { session_id: SESSION, humans: 1 });
-  assert.equal(enqueued[0][3], 300, "BOT_EMPTY_LEAVE_SECONDS");
+  assert.equal(enqueued[0][3], 120, "BOT_EMPTY_LEAVE_SECONDS");
 });
 
 test("seeing a person cancels a pending re-check and records the sighting", async () => {

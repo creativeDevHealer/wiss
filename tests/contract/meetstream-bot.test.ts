@@ -20,9 +20,9 @@ const details = (data: Record<string, unknown> = {}): Route => ({
   method: "GET", url: `${BASE}/bots/${UUID}/detail`, response: { json: { bot_details: { BotID: UUID, Status: "Done", StartTime: "2026-09-23T00:00:00Z", EndTime: "2026-09-23T01:00:00Z", ...data } } },
 });
 /** The defaults: silence and the recording limit outlast the longest plan cap (2 h + 60 s). */
-const LONG_LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 300, voice_inactivity_timeout: 7260, in_call_recording_timeout: 7260 };
+const LONG_LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 120, voice_inactivity_timeout: 7260, in_call_recording_timeout: 7260 };
 /** What a refused long timer falls back to: MeetStream's documented ceiling, no recording limit. */
-const DOCUMENTED_LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 300, voice_inactivity_timeout: 1800 };
+const DOCUMENTED_LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 120, voice_inactivity_timeout: 1800 };
 
 test("MeetStream is configured with announcements and post-call transcription", () => {
   assert.equal(bot().name, "meetstream");
@@ -375,7 +375,7 @@ test("languages outside the configured live set retain post-call transcription",
   });
 });
 
-test("empty meetings leave after five minutes, and silence never ends a meeting inside the longest plan cap", async () => {
+test("empty meetings leave after two minutes, and silence never ends a meeting inside the longest plan cap", async () => {
   for (const language of ["en", "he"]) {
     await withFetch([CREATED], async (mock) => {
       await bot().dispatch({ ...INPUT, language });
