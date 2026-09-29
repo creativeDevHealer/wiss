@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { PillButton, SettingsCard, SettingsRow } from "@/components/settings/ui";
 import { ConnectCalendarModal, ConnectMicrosoftModal, ConnectZoomModal } from "@/components/modals/connect";
 import { ConnectWhatsAppModal } from "@/components/modals";
+import { useDeliverySettings } from "@/components/modals/delivery";
 import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { api, useStore } from "@/lib/store";
@@ -42,7 +43,10 @@ type Modal = "gcal" | "zoom" | "microsoft" | "whatsapp" | null;
 
 export function IntegrationsTab() {
   const t = useT();
-  const { integrations, refresh } = useStore();
+  const { refresh } = useStore();
+  // WhatsApp is a delivery opt-in (a consented number), not an OAuth
+  // integration: its state lives in the delivery settings, as in its modal.
+  const whatsapp = useDeliverySettings(true);
   const [list, setList] = useState<ListPayload | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [modal, setModal] = useState<Modal>(null);
@@ -95,6 +99,13 @@ export function IntegrationsTab() {
     setBusy(kind);
     setBanner(null);
     try {
+      if (kind === "whatsapp") {
+        // Revokes the consent and forgets the number (FR-DLV-022).
+        await api("/delivery/whatsapp", { method: "DELETE" });
+        setBanner({ tone: "ok", text: t("cap.integrationsTab.disconnected") });
+        await Promise.all([whatsapp.reload(), refresh()]);
+        return;
+      }
       const res = await api<{ revocation?: string }>(`/integrations/${kind}`, { method: "DELETE" });
       setBanner({
         tone: "ok",
@@ -155,10 +166,10 @@ export function IntegrationsTab() {
         {rows.map((r, i) => {
           const server = list?.data.find((d) => d.kind === r.kind);
           const configured = list ? list.configured[r.kind] !== false : true;
-          const connected = r.kind === "whatsapp" ? integrations.whatsapp.connected : server?.status === "active";
+          const connected = r.kind === "whatsapp" ? !!whatsapp.data?.channels.whatsapp : server?.status === "active";
           const broken = r.kind !== "whatsapp" && server && server.status !== "active";
-          const account = r.kind === "whatsapp" ? integrations.whatsapp.account : server?.external_account;
-          const loading = !list && !loadError && r.kind !== "whatsapp";
+          const account = r.kind === "whatsapp" ? whatsapp.data?.channels.phone_masked : server?.external_account;
+          const loading = r.kind === "whatsapp" ? !whatsapp.data && !whatsapp.error : !list && !loadError;
           return (
             <SettingsRow
               key={r.kind}
@@ -236,7 +247,13 @@ export function IntegrationsTab() {
       <ConnectCalendarModal open={modal === "gcal"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
       <ConnectMicrosoftModal open={modal === "microsoft"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
       <ConnectZoomModal open={modal === "zoom"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
-      <ConnectWhatsAppModal open={modal === "whatsapp"} onClose={() => setModal(null)} />
+      <ConnectWhatsAppModal
+        open={modal === "whatsapp"}
+        onClose={() => {
+          setModal(null);
+          void whatsapp.reload();
+        }}
+      />
     </>
   );
 }
