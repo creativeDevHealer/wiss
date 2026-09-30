@@ -11,19 +11,41 @@ import { transportKind } from "./failure";
  * RECORDING_MAX_BYTES. Shared by every provider adapter.
  */
 
-/** Fetches a provider's artifact URL. Storage URLs authenticate themselves: no API key goes to S3. */
-export async function downloadArtifact(url: string): Promise<Response> {
+/**
+ * Fetches a provider's artifact URL. Storage URLs authenticate themselves: no
+ * API key goes to S3. The timeout covers the whole transfer, body included.
+ */
+export async function downloadArtifact(url: string, timeoutMs = 120_000): Promise<Response> {
   let parsed: URL;
   try { parsed = new URL(url); } catch { throw new BotError("internal_error", "invalid artifact URL", false); }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new BotError("internal_error", "invalid artifact URL", false);
   try {
-    const res = await fetch(parsed.href, { signal: AbortSignal.timeout(120_000) });
+    const res = await fetch(parsed.href, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new BotError("internal_error", `artifact download ${res.status}`, true);
     return res;
   } catch (err) {
     if (err instanceof BotError) throw err;
     throw new BotError("internal_error", `artifact download failed (${transportKind(err)})`, true);
   }
+}
+
+/**
+ * A recording download, left as a stream for putObjectStream to carry straight
+ * into storage. One declared over RECORDING_MAX_BYTES is refused before any of
+ * it is read; one that runs past it undeclared is cut off by putObjectStream.
+ */
+export async function openRecording(
+  res: Response, kind: "video" | "audio", botId: string, provider: string,
+): Promise<{ stream: ReadableStream<Uint8Array>; bytes: number | null }> {
+  const max = env.recordingMaxBytes;
+  const declared = Number.parseInt(res.headers.get("content-length") ?? "", 10);
+  if (declared > max) {
+    await res.body?.cancel().catch(() => {});
+    log.warn("recording too large to download", { provider, bot_id: botId, kind, bytes: declared, max_bytes: max });
+    throw new ObjectTooLargeError(`${provider} ${kind} download`, declared);
+  }
+  if (!res.body || declared === 0) throw new BotError("internal_error", "empty recording download", true);
+  return { stream: res.body, bytes: Number.isFinite(declared) ? declared : null };
 }
 
 /**

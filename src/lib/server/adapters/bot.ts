@@ -122,6 +122,12 @@ export interface BotPresence {
 
 export type RecordingFetch =
   | { state: "ready"; body: Buffer; mime: string; recordingId: string | null }
+  /**
+   * A recording too long to hold in memory, still streaming from the
+   * provider's storage: capture carries it into media-raw as it arrives.
+   * `bytes` is the declared length when the provider sent one.
+   */
+  | { state: "ready"; stream: ReadableStream<Uint8Array>; bytes: number | null; mime: string; recordingId: string | null }
   | { state: "pending"; detail?: string }
   | { state: "none" };
 

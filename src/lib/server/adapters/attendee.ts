@@ -6,7 +6,7 @@ import { parseMeetingUrl } from "../meetingLinks";
 import { problem } from "../problem";
 import { log } from "../log";
 import { ObjectTooLargeError } from "../storage";
-import { downloadArtifact, readRecording } from "./artifact";
+import { downloadArtifact, openRecording } from "./artifact";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, transportKind } from "./failure";
 import type { MeetstreamLivePhrase } from "./meetstream-live";
@@ -17,7 +17,8 @@ import type { MeetstreamLivePhrase } from "./meetstream-live";
  * One bot per session joins Google Meet, Zoom or Teams. Attendee records the
  * meeting as the bot sees it (mp4 in gallery or speaker view, or mp3 for plans
  * without video), posts the join message itself, and transcribes each speaker
- * live through the Deepgram key saved in the Attendee dashboard. It pushes
+ * live, from the meeting's own captions or through the Deepgram key saved in
+ * the Attendee dashboard (ATTENDEE_TRANSCRIPTION). It pushes
  * state changes and each transcribed utterance to a signed webhook
  * (api/attendee-webhook.ts); capture_scan polls the same state as a fallback.
  *
@@ -175,6 +176,31 @@ export function parseAttendeeLive(data: unknown, botId: string): MeetstreamLiveP
     durationMs: duration,
     speaker,
     text,
+  };
+}
+
+/**
+ * transcription_settings for a bot. Captions are the meeting platform's own,
+ * in the meeting's language (they cannot detect it): Hebrew unless the session
+ * is English. Teams sets that caption language for everyone in the meeting.
+ */
+export function attendeeTranscriptionSettings(
+  mode: "captions" | "deepgram" | "none",
+  language: string | null | undefined,
+  platform: string,
+  model: string,
+): Record<string, unknown> | null {
+  if (mode === "none") return null;
+  if (mode === "deepgram") {
+    return { deepgram: { language: language === "he" || language === "en" ? language : "multi", model } };
+  }
+  const english = language === "en";
+  return {
+    meeting_closed_captions: platform === "teams"
+      ? { teams_language: english ? "en-us" : "he-il" }
+      : platform === "zoom"
+        ? { zoom_language: english ? "English" : "Hebrew" }
+        : { google_meet_language: english ? "en-US" : "iw-IL" },
   };
 }
 
@@ -384,8 +410,8 @@ export function attendeeAdapter(): BotAdapter {
         url.searchParams.set("session_id", input.sessionId);
         webhookUrl = url.href;
       }
-      const live = env.attendeeTranscription === "deepgram";
-      const language = input.language === "he" || input.language === "en" ? input.language : "multi";
+      const transcription = attendeeTranscriptionSettings(env.attendeeTranscription, input.language, target.platform, env.attendeeDeepgramModel);
+      const live = transcription !== null;
       const dedupe = input.attempt ? `wiss:${input.sessionId}:${input.attempt}` : `wiss:${input.sessionId}`;
       const create = (image: BotImage | null) => request("/api/v1/bots", {
         method: "POST",
@@ -401,7 +427,7 @@ export function attendeeAdapter(): BotAdapter {
           ...(webhookUrl ? {
             webhooks: [{ url: webhookUrl, triggers: ["bot.state_change", "transcript.update", "participant_events.join_leave"] }],
           } : {}),
-          ...(live ? { transcription_settings: { deepgram: { language, model: env.attendeeDeepgramModel } } } : {}),
+          ...(transcription ? { transcription_settings: transcription } : {}),
           recording_settings: {
             format: input.recordVideo ? "mp4" : "mp3",
             view: env.attendeeRecordingView,
@@ -471,20 +497,17 @@ export function attendeeAdapter(): BotAdapter {
       if (!res.ok) throw await refusal(res, "recording");
       const body = await object(res);
       if (typeof body.url !== "string" || !body.url) return { state: value.recording_state === "complete" ? "none" : "pending" };
-      const download = await downloadArtifact(body.url);
+      // A meeting's video runs to hundreds of MB (303 MB for 34 minutes at
+      // 720p): it is streamed into storage, never held, and given the job
+      // runner's time box to arrive.
+      const download = await downloadArtifact(body.url, 230_000);
       const header = download.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       const ext = new URL(body.url).pathname.split(".").pop()?.toLowerCase();
       const video = header?.startsWith("video/") || ext === "mp4";
-      const mime = header && !header.includes("octet-stream") ? header : video ? "video/mp4" : "audio/mpeg";
-      try {
-        const bytes = await readRecording(download, video ? "video" : "audio", id, "attendee");
-        if (!bytes.length) throw new BotError("internal_error", "empty recording download", true);
-        return { state: "ready", body: bytes, mime, recordingId: value.id };
-      } catch (err) {
-        // Too large is final: capture falls back to the provider's transcript.
-        if (err instanceof BotError || err instanceof ObjectTooLargeError) throw err;
-        throw new BotError("internal_error", `recording download failed (${transportKind(err)})`, true);
-      }
+      const mime = header && header.includes("/") && !header.includes("octet-stream") ? header : video ? "video/mp4" : "audio/mpeg";
+      // Too large is final: capture falls back to the provider's transcript.
+      const { stream, bytes } = await openRecording(download, video ? "video" : "audio", id, "attendee");
+      return { state: "ready", stream, bytes, mime, recordingId: value.id };
     },
 
     async transcript(id) {

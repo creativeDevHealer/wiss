@@ -168,7 +168,11 @@ export const env = {
    * Live transcription through Attendee: the provider whose key is saved in
    * the Attendee dashboard (Settings -> Credentials). "none" records without it.
    */
-  attendeeTranscription: (["deepgram", "none"] as const).find((p) => p === read("ATTENDEE_TRANSCRIPTION")) ?? "deepgram",
+  // What transcribes a meeting live: the platform's own captions (near-instant,
+  // as participants see them), Deepgram (per speaker, sent when they pause:
+  // better words, seconds later), or nothing. The transcript of record is made
+  // from the recording after the meeting either way.
+  attendeeTranscription: (["captions", "deepgram", "none"] as const).find((p) => p === read("ATTENDEE_TRANSCRIPTION")) ?? "captions",
   attendeeDeepgramModel: read("ATTENDEE_DEEPGRAM_MODEL") ?? "nova-3",
   vexaApiUrl: (read("VEXA_API_URL") ?? "https://api.cloud.vexa.ai").replace(/\/+$/, ""),
   /**

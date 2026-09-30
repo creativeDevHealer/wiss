@@ -1,7 +1,11 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { env } from "./env";
 import { problem } from "./problem";
 import { isUlid } from "./crypto";
@@ -77,7 +81,14 @@ export function workspacePrefix(workspaceId: string): string {
 interface Driver {
   readonly name: string;
   put(bucket: Bucket, key: string, body: Buffer, contentType: string): Promise<void>;
+  /** An upload fed as it arrives, never held whole. `length` when the source declared one. */
+  putStream(bucket: Bucket, key: string, body: ReadableStream<Uint8Array>, contentType: string, length: number | null): Promise<void>;
   get(bucket: Bucket, key: string): Promise<Buffer>;
+  getStream(bucket: Bucket, key: string): Promise<ReadableStream<Uint8Array>>;
+  /** A copy made by the store itself: the bytes never pass through this process. */
+  copy(from: { bucket: Bucket; key: string }, to: { bucket: Bucket; key: string }): Promise<void>;
+  /** Where a local process (ffmpeg) can read the object: a file path, or a signed URL. */
+  location(bucket: Bucket, key: string, seconds: number): Promise<string>;
   remove(bucket: Bucket, keys: string[]): Promise<void>;
   removePrefix(bucket: Bucket, prefix: string): Promise<number>;
   signedUrl(bucket: Bucket, key: string, seconds: number): Promise<string>;
@@ -151,12 +162,55 @@ function supabaseDriver(): Driver {
       await expectOk(res, `put ${bucket}/${key}`);
     },
 
+    async putStream(bucket, key, body, contentType, length) {
+      const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
+        method: "POST",
+        headers: {
+          ...headers(),
+          "content-type": contentType,
+          "x-upsert": "true",
+          ...(length !== null ? { "content-length": String(length) } : {}),
+        },
+        body,
+        // Node's fetch sends a stream body only half-duplex, and says so.
+        duplex: "half",
+      } as RequestInit & { duplex: "half" });
+      await expectOk(res, `put ${bucket}/${key}`);
+    },
+
     async get(bucket, key) {
       const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
         headers: headers(),
       });
       await expectOk(res, `get ${bucket}/${key}`);
       return Buffer.from(await res.arrayBuffer());
+    },
+
+    async getStream(bucket, key) {
+      const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
+        headers: headers(),
+      });
+      await expectOk(res, `get ${bucket}/${key}`);
+      if (!res.body) throw new Error(`storage get ${bucket}/${key} returned no body`);
+      return res.body;
+    },
+
+    async copy(from, to) {
+      const res = await fetch(`${base()}/object/copy`, {
+        method: "POST",
+        headers: { ...headers(), "content-type": "application/json" },
+        body: JSON.stringify({
+          bucketId: bucketName(from.bucket),
+          sourceKey: from.key,
+          destinationBucket: bucketName(to.bucket),
+          destinationKey: to.key,
+        }),
+      });
+      await expectOk(res, `copy ${from.bucket}/${from.key}`);
+    },
+
+    async location(bucket, key, seconds) {
+      return this.signedUrl(bucket, key, seconds);
     },
 
     async remove(bucket, keys) {
@@ -253,8 +307,30 @@ function localDriver(): Driver {
       await writeFile(file, body);
     },
 
+    async putStream(bucket, key, body) {
+      const file = fileFor(bucket, key);
+      await mkdir(path.dirname(file), { recursive: true });
+      await pipeline(Readable.fromWeb(body as NodeWebReadableStream<Uint8Array>), createWriteStream(file));
+    },
+
     async get(bucket, key) {
       return readFile(fileFor(bucket, key));
+    },
+
+    async getStream(bucket, key) {
+      const file = fileFor(bucket, key);
+      await stat(file); // a missing object fails here, as get() would, not mid-stream
+      return Readable.toWeb(createReadStream(file)) as ReadableStream<Uint8Array>;
+    },
+
+    async copy(from, to) {
+      const target = fileFor(to.bucket, to.key);
+      await mkdir(path.dirname(target), { recursive: true });
+      await copyFile(fileFor(from.bucket, from.key), target);
+    },
+
+    async location(bucket, key) {
+      return fileFor(bucket, key);
     },
 
     async remove(bucket, keys) {
@@ -357,6 +433,80 @@ export async function getVerified(bucket: Bucket, key: string, expectedSha256: s
     }
   }
   return body;
+}
+
+/**
+ * Streams an object into the store, hashed and counted on the way, so a
+ * recording of any length costs a few chunks of memory rather than its size
+ * (held whole, a long meeting's video killed the worker at every retry).
+ * Past `maxBytes` the upload is cut off and ObjectTooLargeError is thrown; a
+ * source that ends short of its declared length is an error, not an object.
+ */
+export async function putObjectStream(
+  bucket: Bucket,
+  key: string,
+  body: ReadableStream<Uint8Array>,
+  contentType = "application/octet-stream",
+  options: { length?: number | null; maxBytes?: number } = {},
+): Promise<StoredObject> {
+  const length = options.length !== undefined && options.length !== null && Number.isFinite(options.length) ? options.length : null;
+  const max = options.maxBytes ?? Infinity;
+  if (length !== null && length > max) {
+    await body.cancel().catch(() => {});
+    throw new ObjectTooLargeError(`storage put ${bucket}`, length);
+  }
+  const hash = createHash("sha256");
+  let bytes = 0;
+  let tooLarge = false;
+  const counted = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      if (bytes > max) {
+        tooLarge = true;
+        controller.error(new ObjectTooLargeError(`storage put ${bucket}`, bytes));
+        return;
+      }
+      hash.update(chunk);
+      controller.enqueue(chunk);
+    },
+  }));
+  try {
+    await getDriver().putStream(bucket, key, counted, contentType, length);
+  } catch (err) {
+    if (tooLarge) throw new ObjectTooLargeError(`storage put ${bucket}`, bytes);
+    throw err;
+  }
+  if (bytes === 0 || (length !== null && bytes !== length)) {
+    await getDriver().remove(bucket, [key]).catch(() => {});
+    if (bytes === 0) throw problem.validation("Refusing to store a zero-length object.", { code: "media_empty" });
+    throw new Error(`storage put ${bucket}/${key}: source ended at ${bytes} of ${length} bytes`);
+  }
+  return { bucket, key, bytes, sha256: hash.digest("hex") };
+}
+
+/** An object's size and digest, read as a stream: §6.4 verification without holding it. */
+export async function hashObject(bucket: Bucket, key: string): Promise<{ bytes: number; sha256: string }> {
+  const stream = await getDriver().getStream(bucket, key);
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) {
+    bytes += chunk.byteLength;
+    hash.update(chunk);
+  }
+  return { bytes, sha256: hash.digest("hex") };
+}
+
+/** Copies an object inside the store. */
+export async function copyObject(from: { bucket: Bucket; key: string }, to: { bucket: Bucket; key: string }): Promise<void> {
+  await getDriver().copy(from, to);
+}
+
+/**
+ * Where ffmpeg can read an object directly: a signed URL (valid `seconds`) or,
+ * for the local driver, the file. Server-side only; never handed to a browser.
+ */
+export async function objectLocation(bucket: Bucket, key: string, seconds = 3600): Promise<string> {
+  return getDriver().location(bucket, key, seconds);
 }
 
 export async function removeObjects(bucket: Bucket, keys: string[]): Promise<void> {

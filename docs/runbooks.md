@@ -41,11 +41,23 @@ provider is part of each stored bot id.
   `X-Webhook-Signature`; a 401 in the logs means the secret does not match.
   Without webhooks, bots still record: capture_scan polls their state every
   minute, but the live assistant gets no transcript.
-- **Transcription.** Live transcription runs through the Deepgram key saved in
-  Attendee's Settings > Credentials (`ATTENDEE_TRANSCRIPTION=deepgram`, model
-  `ATTENDEE_DEEPGRAM_MODEL`, default `nova-3`, language `he`/`en`/`multi` from
-  the session). Wiss's own after-meeting transcription is configured separately
-  (`ASR_BATCH_PROVIDER`).
+- **Transcription.** Live lines come from the meeting's own captions
+  (`ATTENDEE_TRANSCRIPTION=captions`, the default): Google Meet `iw-IL`/`en-US`,
+  Teams `he-il`/`en-us` (Teams switches the caption language for everyone),
+  Zoom `Hebrew`/`English`, from the session's language. Each caption line
+  arrives a second or two after it is spoken, and the live view polls every
+  1.5 s. `ATTENDEE_TRANSCRIPTION=deepgram` uses the Deepgram key saved in
+  Attendee's Settings > Credentials instead (model `ATTENDEE_DEEPGRAM_MODEL`):
+  better words, but Attendee sends a speaker's audio only once they pause, so
+  lines lag by seconds. The transcript of record is made after the meeting from
+  the recording (`ASR_BATCH_PROVIDER`), whichever feeds the live view.
+- **Long recordings.** A recording is streamed from Attendee into `media-raw`
+  (hashed on the way, never held in memory: 34 minutes of 720p is ~300 MB).
+  Ingest hashes it as a stream and ffmpeg reads it from a signed URL; a
+  browser-ready MP4 (H.264 + AAC, up to 1080p) is copied into `media-playback`
+  inside the store rather than re-encoded. "instance was killed because it ran
+  out of available memory" on `/api/v1/jobs/run` means a recording is being
+  read whole somewhere again.
 - **Recording.** mp4 for plans with video, mp3 otherwise. Layout is set by
   `ATTENDEE_RECORDING_VIEW` (`gallery_view` default, `speaker_view`,
   `speaker_view_no_sidebar`) and `ATTENDEE_RECORDING_RESOLUTION` (`720p`

@@ -8,7 +8,8 @@ setEnv({
   ATTENDEE_API_KEY: "test-attendee-key",
   // base64 of "test-attendee-webhook-secret"
   ATTENDEE_WEBHOOK_SECRET: "dGVzdC1hdHRlbmRlZS13ZWJob29rLXNlY3JldA==",
-  ATTENDEE_TRANSCRIPTION: "deepgram",
+  // Unset: the deployed default, the meeting's own captions.
+  ATTENDEE_TRANSCRIPTION: undefined,
   ATTENDEE_RECORDING_VIEW: undefined,
   ATTENDEE_RECORDING_RESOLUTION: undefined,
   BOT_IMAGE_URL: "https://wiss.example.com/brand/wiss-meeting-cover-video.png",

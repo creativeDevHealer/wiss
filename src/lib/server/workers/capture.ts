@@ -3,9 +3,9 @@ import { withService, withServiceTx } from "../db";
 import { enqueue, enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { failSession, transition, type SessionRow } from "../sessions";
 import { availableForSession } from "../quota";
-import { BUCKETS, getObject, getVerified, ObjectTooLargeError, objectKey, putObject, removeObjects } from "../storage";
+import { BUCKETS, copyObject, getObject, getVerified, hashObject, objectLocation, ObjectTooLargeError, objectKey, putObject, putObjectStream, removeObjects } from "../storage";
 import { bot, BotError, type BotState, type RecordingFetch } from "../adapters/bot";
-import { MediaError, processForIngest } from "../media";
+import { MediaError, processForIngest, processForIngestAt, type Encoded, type MediaProbe, type SourcePlayback } from "../media";
 import { notify } from "../notify";
 import { env } from "../env";
 import { log } from "../log";
@@ -32,6 +32,8 @@ import type { Handler, HandlerMap } from "./types";
 type SessionWithPlan = SessionRow & { plan_cap: number; features: Record<string, boolean> | null };
 
 const IN_MEETING = ["joining", "waiting_room", "capturing"] as const;
+/** Ingest reads a recording into memory only below this; above it, from storage. */
+const IN_MEMORY_MEDIA_BYTES = 64 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // capture.dispatch — send a bot to a meeting. §8.2
@@ -456,13 +458,19 @@ export async function finalizeBotCapture(
     // until the bytes are durable.
     const mime = recording.mime.split(";")[0].trim().toLowerCase();
     const ext = MIME_EXT[mime] ?? "bin";
-    const stored = await putObject(BUCKETS.raw, objectKey(session.workspace_id, session.id, "capture", ext), recording.body, mime)
+    const key = objectKey(session.workspace_id, session.id, "capture", ext);
+    const known = "stream" in recording ? recording.bytes : recording.body.length;
+    const stored = await ("stream" in recording
+      // Streamed, never held: a long meeting's video is hundreds of MB.
+      ? putObjectStream(BUCKETS.raw, key, recording.stream, mime, { length: recording.bytes, maxBytes: env.recordingMaxBytes })
+      : putObject(BUCKETS.raw, key, recording.body, mime))
       .catch((err: unknown) => {
         // Refused for its size: every later scan would download the same
         // bytes and be refused again. Fall back to the provider's transcript.
         if (!(err instanceof ObjectTooLargeError)) throw err;
-        tooLarge = { bytes: recording.body.length, limit: "the storage upload limit" };
-        log.warn("recording too large to store", { session_id: session.id, bytes: recording.body.length });
+        const bytes = err.bytes ?? known ?? 0;
+        tooLarge = { bytes, limit: bytes > env.recordingMaxBytes ? "RECORDING_MAX_BYTES" : "the storage upload limit" };
+        log.warn("recording too large to store", { session_id: session.id, bytes });
         return null;
       });
     if (stored) return storeRecording(session, stored, mime, recording.recordingId, snapshot, provider, options.provenance ?? null);
@@ -923,10 +931,27 @@ const finaliseIngest: Handler = async (payload) => {
     return { failed: "media_empty" };
   }
 
-  let media: Buffer;
+  // A recording larger than this is never read into memory: it is hashed as a
+  // stream and ffmpeg reads it from storage (a 34-minute 720p meeting is
+  // 303 MB, and held whole it killed the worker at every retry).
+  const streamed = (session.media_bytes ?? 0) > IN_MEMORY_MEDIA_BYTES;
+  let media: Buffer | null = null;
+  let mediaBytes: number;
+  let contentDigest: string;
   try {
     // §6.4: the digest taken at capture is verified before anything reads the bytes.
-    media = await getVerified(BUCKETS.raw, mediaKey, digest);
+    if (streamed) {
+      const check = await hashObject(BUCKETS.raw, mediaKey);
+      if (digest && check.sha256 !== digest) {
+        throw new Error(`Object ${BUCKETS.raw}/${mediaKey} failed integrity check: stored ${digest}, read ${check.sha256}.`);
+      }
+      mediaBytes = check.bytes;
+      contentDigest = check.sha256;
+    } else {
+      media = await getVerified(BUCKETS.raw, mediaKey, digest);
+      mediaBytes = media.length;
+      contentDigest = digest ?? sha256(media);
+    }
   } catch (err) {
     if (notFound(err)) {
       await failSession(sessionId, "media_empty", "the upload never reached storage");
@@ -934,20 +959,21 @@ const finaliseIngest: Handler = async (payload) => {
     }
     throw err; // transient storage fault: retried hardest of any queue
   }
-  if (media.length === 0) {
+  if (mediaBytes === 0) {
     await failSession(sessionId, "media_empty", "zero-length object");
     return { failed: "media_empty" };
   }
-  if (session.source === "upload" && media.length > MAX_UPLOAD_BYTES) {
-    await failSession(sessionId, "media_too_large", `${media.length} bytes`);
+  if (session.source === "upload" && mediaBytes > MAX_UPLOAD_BYTES) {
+    await failSession(sessionId, "media_too_large", `${mediaBytes} bytes`);
     return { failed: "media_too_large" };
   }
-  digest ??= sha256(media);
 
   const allowVideo = !!session.features?.video;
-  let processed;
+  let processed: { probe: MediaProbe; canonical: Encoded; playback: Encoded | SourcePlayback };
   try {
-    processed = await processForIngest(media, { allowVideo });
+    processed = media
+      ? await processForIngest(media, { allowVideo })
+      : await processForIngestAt(await objectLocation(BUCKETS.raw, mediaKey), { allowVideo });
   } catch (err) {
     if (err instanceof MediaError) {
       // A missing transcoder is a deployment fault, not the recording's: retry.
@@ -982,12 +1008,11 @@ const finaliseIngest: Handler = async (payload) => {
     processed.canonical.mime,
   );
   const videoKept = processed.playback.mime.startsWith("video/");
-  const playback = await putObject(
-    BUCKETS.playback,
-    objectKey(session.workspace_id, sessionId, videoKept ? "video" : "audio", processed.playback.ext),
-    processed.playback.body,
-    processed.playback.mime,
-  );
+  const playbackKey = objectKey(session.workspace_id, sessionId, videoKept ? "video" : "audio", processed.playback.ext);
+  const playback = "source" in processed.playback
+    // Already what the player streams: copied inside the store, not re-encoded.
+    ? await copyObject({ bucket: BUCKETS.raw, key: mediaKey }, { bucket: BUCKETS.playback, key: playbackKey }).then(() => ({ key: playbackKey }))
+    : await putObject(BUCKETS.playback, playbackKey, processed.playback.body, processed.playback.mime);
 
   // Tenant predicate: the session's primary key; the job carries its workspace.
   await withServiceTx(async (db) => {
@@ -997,7 +1022,7 @@ const finaliseIngest: Handler = async (payload) => {
               canonical_key = $5, playback_key = $6, has_video = $7,
               duration_seconds = $8, billable_seconds = $8
         where id = $1`,
-      [sessionId, mediaKey, media.length, digest, canonical.key, playback.key, videoKept, duration],
+      [sessionId, mediaKey, mediaBytes, contentDigest, canonical.key, playback.key, videoKept, duration],
     );
     const moved = await transition(db, sessionId, "captured", "transcribing");
     if (moved) {
@@ -1006,15 +1031,15 @@ const finaliseIngest: Handler = async (payload) => {
         QUEUES.asrBatch,
         { session_id: sessionId, workspace_id: session.workspace_id },
         // Re-runs on new media, not on retry. §17.3
-        { key: idempotencyKey(QUEUES.asrBatch, [sessionId, digest]) },
+        { key: idempotencyKey(QUEUES.asrBatch, [sessionId, contentDigest]) },
       );
     }
   });
 
   return {
-    bytes: media.length,
+    bytes: mediaBytes,
     duration_seconds: duration,
-    sha256: digest.slice(0, 12),
+    sha256: contentDigest.slice(0, 12),
     had_video: processed.probe.hasVideo,
     video_kept: videoKept,
   };

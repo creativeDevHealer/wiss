@@ -129,9 +129,11 @@ export function useLiveMeeting(id: string, returnTo: string) {
     }
 
     void poll();
+    // Captions reach the server a second or two after they are spoken; polling
+    // every 1.5 s keeps the view within that of the meeting itself.
     const timer = window.setInterval(() => {
       if (!stopped) void poll();
-    }, 3_000);
+    }, 1_500);
     return () => {
       stopped = true;
       window.clearInterval(timer);

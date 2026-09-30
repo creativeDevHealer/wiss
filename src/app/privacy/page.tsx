@@ -58,6 +58,7 @@ export default async function PrivacyPage() {
       dataRegion: env.dataRegion,
       regions: env.subprocessorRegions,
       botProvider: env.botProvider,
+      botTranscription: env.attendeeTranscription,
       botApiUrl: env.vexaApiUrl,
       asrProvider: env.asrProvider,
       asrFallbackProvider: env.asrFallbackProvider,

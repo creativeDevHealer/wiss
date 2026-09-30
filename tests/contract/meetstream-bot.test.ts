@@ -636,7 +636,7 @@ test("a video too large to download gives way to its audio at once, without wait
   ], async () => {
     const recording = await bot().fetchRecording(ID);
     assert.equal(recording.state, "ready");
-    if (recording.state === "ready") {
+    if (recording.state === "ready" && "body" in recording) {
       assert.equal(recording.mime, "audio/wav");
       assert.equal(recording.body.toString(), "RIFF-audio");
     }

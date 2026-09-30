@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import type { Pool } from "pg";
 import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
-import { canonicalJson, mapAttendeeBot, parseAttendeeLive, parseAttendeeTranscript, verifyAttendeeSignature } from "../../src/lib/server/adapters/attendee";
+import { attendeeTranscriptionSettings, canonicalJson, mapAttendeeBot, parseAttendeeLive, parseAttendeeTranscript, verifyAttendeeSignature } from "../../src/lib/server/adapters/attendee";
 import { POST_attendeeWebhook } from "../../src/lib/server/api/attendee-webhook";
 import { QUEUES } from "../../src/lib/server/jobs";
 import { jsonBody, rejection, withFetch, type Route } from "./harness";
@@ -37,7 +37,7 @@ const created = (extra: Record<string, unknown> = {}): Route => ({
 });
 const detail = (bot: Record<string, unknown>): Route => ({ method: "GET", url: `${API}/bots/${BOT}`, response: { json: { id: BOT, events: [], ...bot } } });
 
-test("dispatch creates a bot with the join message, Hebrew Deepgram, gallery video and generous leave rules", async () => {
+test("dispatch creates a bot with the join message, Hebrew captions, gallery video and generous leave rules", async () => {
   await withFetch([IMAGE, created()], async (mock) => {
     assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: false, liveTranscriptEnabled: true });
     const call = mock.calls.find((c) => c.method === "POST")!;
@@ -54,7 +54,8 @@ test("dispatch creates a bot with the join message, Hebrew Deepgram, gallery vid
       url: `https://wiss.example.com/api/v1/webhooks/attendee?session_id=${SESSION}`,
       triggers: ["bot.state_change", "transcript.update", "participant_events.join_leave"],
     }]);
-    assert.deepEqual(body.transcription_settings, { deepgram: { language: "he", model: "nova-3" } });
+    // Google Meet's own Hebrew captions: near-instant, like the ones on screen.
+    assert.deepEqual(body.transcription_settings, { meeting_closed_captions: { google_meet_language: "iw-IL" } });
     assert.deepEqual(body.recording_settings, { format: "mp4", view: "gallery_view", resolution: "720p" });
     const leave = body.automatic_leave_settings as Record<string, unknown>;
     assert.equal(leave.only_participant_in_meeting_timeout_seconds, 120);
@@ -67,16 +68,27 @@ test("dispatch creates a bot with the join message, Hebrew Deepgram, gallery vid
   });
 });
 
-test("an audio-only plan records mp3; English uses en; a retry is a new deduplication key", async () => {
+test("an audio-only plan records mp3; English captions; a retry is a new deduplication key", async () => {
   await withFetch([IMAGE, created()], async (mock) => {
     await bot().dispatch({ ...INPUT, language: "en", recordVideo: false, joinMessage: null, attempt: 2 });
     const body = jsonBody(mock.calls.find((c) => c.method === "POST")!);
     assert.equal((body.recording_settings as Record<string, unknown>).format, "mp3");
-    assert.deepEqual(body.transcription_settings, { deepgram: { language: "en", model: "nova-3" } });
+    assert.deepEqual(body.transcription_settings, { meeting_closed_captions: { google_meet_language: "en-US" } });
     assert.equal(body.deduplication_key, `wiss:${SESSION}:2`);
     assert.equal(body.bot_chat_message, undefined);
     assert.deepEqual(body.metadata, { wiss_session_id: SESSION, wiss_join_message: "0" });
   });
+});
+
+test("live transcription: each platform's captions in the meeting's language, or Deepgram, or none", () => {
+  assert.deepEqual(attendeeTranscriptionSettings("captions", "he", "teams", "nova-3"), { meeting_closed_captions: { teams_language: "he-il" } });
+  assert.deepEqual(attendeeTranscriptionSettings("captions", "en", "zoom", "nova-3"), { meeting_closed_captions: { zoom_language: "English" } });
+  assert.deepEqual(attendeeTranscriptionSettings("captions", "he", "zoom", "nova-3"), { meeting_closed_captions: { zoom_language: "Hebrew" } });
+  // Captions cannot detect a language: an unset one is Hebrew, Wiss's default.
+  assert.deepEqual(attendeeTranscriptionSettings("captions", null, "meet", "nova-3"), { meeting_closed_captions: { google_meet_language: "iw-IL" } });
+  assert.deepEqual(attendeeTranscriptionSettings("deepgram", "he", "meet", "nova-3"), { deepgram: { language: "he", model: "nova-3" } });
+  assert.deepEqual(attendeeTranscriptionSettings("deepgram", null, "meet", "nova-3"), { deepgram: { language: "multi", model: "nova-3" } });
+  assert.equal(attendeeTranscriptionSettings("none", "he", "meet", "nova-3"), null);
 });
 
 test("a repeated dispatch adopts the running bot its deduplication key names", async () => {
@@ -149,14 +161,19 @@ test("the recording is fetched once post-processing has ended, as video", async 
   await withFetch([
     { method: "GET", url: `${API}/bots/${BOT}/recording`, response: { json: { url: "https://attendee-media.s3.amazonaws.com/rec.mp4?sig=1", start_timestamp_ms: 1790000000000 } } },
     detail({ state: "ended", recording_state: "complete" }),
-    { method: "GET", url: "https://attendee-media.s3.amazonaws.com/rec.mp4", response: { body: mp4, headers: { "content-type": "video/mp4" } } },
+    // S3 labels it binary/octet-stream; the .mp4 name says what it is.
+    { method: "GET", url: "https://attendee-media.s3.amazonaws.com/rec.mp4", response: { body: mp4, headers: { "content-type": "binary/octet-stream", "content-length": String(mp4.length) } } },
   ], async (mock) => {
     const result = await bot().fetchRecording(ID);
     assert.equal(result.state, "ready");
-    if (result.state === "ready") {
+    // Left streaming for capture to carry into storage: a meeting's video is hundreds of MB.
+    if (result.state === "ready" && "stream" in result) {
       assert.equal(result.mime, "video/mp4");
-      assert.deepEqual(result.body, mp4);
+      assert.equal(result.bytes, mp4.length);
+      assert.deepEqual(Buffer.from(await new Response(result.stream).arrayBuffer()), mp4);
       assert.equal(result.recordingId, BOT);
+    } else {
+      assert.fail("expected a streamed recording");
     }
     const s3 = mock.calls.find((c) => c.url.startsWith("https://attendee-media"))!;
     assert.equal(s3.headers.authorization, undefined, "the API key never goes to storage");

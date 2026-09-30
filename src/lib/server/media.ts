@@ -1,9 +1,12 @@
 import "server-only";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import ffmpegStatic from "ffmpeg-static";
 import ffprobeStatic from "ffprobe-static";
 
@@ -111,6 +114,9 @@ export interface MediaProbe {
   audioCodec: string | null;
   sampleRate: number | null;
   channels: number | null;
+  /** The first real video stream's codec and height, when there is one. */
+  videoCodec?: string | null;
+  videoHeight?: number | null;
   /** Measured while encoding the ASR copy (processForIngest only). dBFS. */
   meanVolumeDb?: number | null;
   peakVolumeDb?: number | null;
@@ -155,7 +161,7 @@ async function probePath(file: string): Promise<MediaProbe> {
   ]);
   let json: {
     format?: { duration?: string; format_name?: string };
-    streams?: { codec_type?: string; codec_name?: string; sample_rate?: string; channels?: number; duration?: string; disposition?: { attached_pic?: number } }[];
+    streams?: { codec_type?: string; codec_name?: string; sample_rate?: string; channels?: number; height?: number; duration?: string; disposition?: { attached_pic?: number } }[];
   };
   try {
     json = JSON.parse(stdout.toString("utf8"));
@@ -185,6 +191,8 @@ async function probePath(file: string): Promise<MediaProbe> {
     audioCodec: audio?.codec_name ?? null,
     sampleRate: audio?.sample_rate ? Number(audio.sample_rate) : null,
     channels: audio?.channels ?? null,
+    videoCodec: video?.codec_name ?? null,
+    videoHeight: typeof video?.height === "number" ? video.height : null,
   };
 }
 
@@ -356,6 +364,68 @@ export async function processForIngest(
   options: { allowVideo: boolean },
 ): Promise<{ probe: MediaProbe; canonical: Encoded; playback: Encoded }> {
   return withInput(media, async (input, dir) => {
+    const result = await ingestInput(input, dir, { ...options, passthrough: false });
+    return result as { probe: MediaProbe; canonical: Encoded; playback: Encoded };
+  });
+}
+
+/** The playback copy is the source itself: the caller copies it in storage. */
+export interface SourcePlayback {
+  source: true;
+  mime: "video/mp4";
+  ext: "mp4";
+}
+
+/**
+ * A video browsers already play as it is: H.264 with AAC or MP3 sound in MP4,
+ * no taller than 1080p. A meeting bot's recording is one (Attendee: 720p
+ * H.264, index first), and re-encoding it gains nothing but time: 34 minutes
+ * of 720p does not re-encode inside the job runner's four minutes.
+ */
+export function browserReady(info: MediaProbe): boolean {
+  const height = info.videoHeight ?? 0;
+  return /(^|,)mp4(,|$)/.test(info.container ?? "") && info.videoCodec === "h264" &&
+    (info.audioCodec === "aac" || info.audioCodec === "mp3") && height > 0 && height <= 1080;
+}
+
+/** ffmpeg input options for a URL: ride out a dropped connection mid-read. */
+function inputOptions(input: string): string[] {
+  return /^https?:\/\//.test(input) ? ["-reconnect", "1", "-reconnect_delay_max", "5"] : [];
+}
+
+/**
+ * processForIngest for a recording too large to hold: ffmpeg reads it where it
+ * is stored (a signed URL or, for the local driver, the file), only the small
+ * outputs touch this process, and a browser-ready video is not re-encoded
+ * (`playback` is then a SourcePlayback). If this ffmpeg build cannot read
+ * HTTPS, the object is streamed to a temporary file first.
+ */
+export async function processForIngestAt(
+  location: string,
+  options: { allowVideo: boolean },
+): Promise<{ probe: MediaProbe; canonical: Encoded; playback: Encoded | SourcePlayback }> {
+  return withTemp(async (dir) => {
+    try {
+      return await ingestInput(location, dir, { ...options, passthrough: true });
+    } catch (err) {
+      const unreadableUrl = /^https?:\/\//.test(location) && err instanceof MediaError &&
+        /protocol not found|https.*(not|unsupported)|not on whitelist/i.test(err.message);
+      if (!unreadableUrl) throw err;
+      const res = await fetch(location, { signal: AbortSignal.timeout(200_000) });
+      if (!res.ok || !res.body) throw new MediaError("media_unreadable", `media download ${res.status}`);
+      const file = path.join(dir, "input");
+      await pipeline(Readable.fromWeb(res.body as NodeWebReadableStream<Uint8Array>), createWriteStream(file));
+      return ingestInput(file, dir, { ...options, passthrough: true });
+    }
+  });
+}
+
+async function ingestInput(
+  input: string,
+  dir: string,
+  options: { allowVideo: boolean; passthrough: boolean },
+): Promise<{ probe: MediaProbe; canonical: Encoded; playback: Encoded | SourcePlayback }> {
+  {
     const info = await probePath(input);
     if (!info.hasAudio || info.durationSeconds <= 0) {
       throw new MediaError("media_empty", info.hasAudio ? "zero-duration audio" : "no audio track");
@@ -366,7 +436,7 @@ export async function processForIngest(
     const encodeCanonical = (filters: string) =>
       run(FFMPEG, [
         "-hide_banner", "-nostdin", "-y", "-loglevel", "info",
-        "-i", input, "-vn", "-ac", "1", "-ar", "16000", "-sample_fmt", "s16",
+        ...inputOptions(input), "-i", input, "-vn", "-ac", "1", "-ar", "16000", "-sample_fmt", "s16",
         "-af", filters, "-c:a", "flac", canonicalOut,
       ]);
     const { stderr } = await encodeCanonical("volumedetect");
@@ -378,26 +448,32 @@ export async function processForIngest(
     }
 
     const video = options.allowVideo && info.hasVideo;
+    const probe = { ...info, hasVideo: info.hasVideo, meanVolumeDb: meanDb, peakVolumeDb: peakDb, gainAppliedDb };
+    const canonical: Encoded = { body: await readFile(canonicalOut), mime: "audio/flac", ext: "flac" };
+    if (video && options.passthrough && browserReady(info)) {
+      return { probe, canonical, playback: { source: true, mime: "video/mp4", ext: "mp4" } };
+    }
+
     const playbackOut = path.join(dir, video ? "playback.mp4" : "playback.m4a");
     if (video) {
       await run(FFMPEG, [
-        ...QUIET, "-i", input,
+        ...QUIET, ...inputOptions(input), "-i", input,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
         "-vf", "scale='min(1280,iw)':-2", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", playbackOut,
       ]);
     } else {
-      await run(FFMPEG, [...QUIET, "-i", input, "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", playbackOut]);
+      await run(FFMPEG, [...QUIET, ...inputOptions(input), "-i", input, "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", playbackOut]);
     }
 
     return {
-      probe: { ...info, hasVideo: info.hasVideo, meanVolumeDb: meanDb, peakVolumeDb: peakDb, gainAppliedDb },
-      canonical: { body: await readFile(canonicalOut), mime: "audio/flac", ext: "flac" },
+      probe,
+      canonical,
       playback: video
         ? { body: await readFile(playbackOut), mime: "video/mp4", ext: "mp4" }
         : { body: await readFile(playbackOut), mime: "audio/mp4", ext: "m4a" },
     };
-  });
+  }
 }
 
 /** FR-MTG-007: a real excerpt of the media, not a range over the full recording. */

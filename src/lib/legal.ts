@@ -46,6 +46,8 @@ export interface DeploymentFacts {
   /** SUBPROCESSOR_REGIONS: "vexa=EU (Germany),deepgram=US". */
   regions?: string | null;
   botProvider?: string | null;
+  /** ATTENDEE_TRANSCRIPTION: what transcribes an Attendee meeting live. */
+  botTranscription?: string | null;
   /** VEXA_API_URL: Vexa's hosted cloud, or a self-hosted deployment of the open core. */
   botApiUrl?: string | null;
   asrProvider?: string | null;
@@ -188,8 +190,10 @@ export function subprocessors(facts: DeploymentFacts, locale: Locale = "he"): Su
       location: where("deepgram"),
       when: tr("deepgram.when"),
       category: "processor",
-      // Attendee transcribes meetings live with the Deepgram key saved in its dashboard.
-      active: asr === "deepgram" || fallback === "deepgram" || lower(facts.botProvider) === "attendee",
+      // Attendee transcribes meetings live with the Deepgram key saved in its
+      // dashboard, unless it reads the meeting's own captions.
+      active: asr === "deepgram" || fallback === "deepgram" ||
+        (lower(facts.botProvider) === "attendee" && lower(facts.botTranscription) === "deepgram"),
     },
     {
       key: "resend",
