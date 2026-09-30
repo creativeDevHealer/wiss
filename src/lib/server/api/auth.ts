@@ -501,9 +501,19 @@ export async function readMe(db: Db, userId: string) {
                  phone_e164_enc is not null as phone_set
             from app.user_preferences where user_id = $1) x) as preferences,
        (select coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb) from (
-          select kind, external_account, status, last_sync_at,
+          select kind::text as kind, external_account, status::text as status, last_sync_at,
                  status = 'active' as connected
-            from app.integrations where user_id = $1) x) as integrations`,
+            from app.integrations where user_id = $1 and kind::text <> 'whatsapp'
+          union all
+          -- WhatsApp is not an OAuth connection but a number the user opted in
+          -- with (POST /delivery/whatsapp): connected while delivery is on, a
+          -- number is held and the consent stands — what every screen shows.
+          select 'whatsapp', null, 'active', null, true
+            from app.user_preferences p
+           where p.user_id = $1 and p.deliver_whatsapp and p.phone_e164_enc is not null
+             and exists (select 1 from app.consents c
+                          where c.user_id = $1 and c.channel = 'whatsapp' and c.granted and c.revoked_at is null)
+        ) x) as integrations`,
     [userId],
   );
   if (!row.user) throw problem.notFound("user");

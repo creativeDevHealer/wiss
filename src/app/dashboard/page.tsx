@@ -189,12 +189,12 @@ function DashboardBody() {
   const microsoftConnected = integrations.microsoft.connected;
   const zoomConnected = integrations.zoom.connected;
   const calendarConnected = gcalConnected || microsoftConnected;
-  // The calendar ask shows in two places — the banner and the strip atop the
-  // question box — until BOTH a calendar and Zoom are connected; each
-  // banner button goes once its own service is. It cannot be dismissed (the
+  // The calendar ask shows in two places: the banner, until Google Calendar,
+  // Microsoft and Zoom are all connected (each button goes once its own
+  // service is), and the strip atop the question box, until any calendar is. It cannot be dismissed (the
   // owner's decision). Held until /me has loaded, so a connected user never
   // sees it flash.
-  const calendarAsk = ready && !(calendarConnected && zoomConnected);
+  const calendarAsk = ready && !(gcalConnected && microsoftConnected && zoomConnected);
   // The sidebar's plan pod rule: every plan but the top one has an upgrade.
   const planCode = normalisePlanCode(user.plan);
   const upgradeable = planCode !== "business";
@@ -304,11 +304,13 @@ function DashboardBody() {
                   {t.rich("mtg.dashboard.calendarPrompt", { brand: <bdi>{SHORT_BRAND}</bdi> })}
                 </p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  {!calendarConnected ? (
-                    <>
-                      <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
-                      <HeroConnect icon={<TeamsMark size={17} />} label={t("mtg.dashboard.connectTeams")} onClick={() => setConnectModal("microsoft")} />
-                    </>
+                  {/* Each button goes once its own service is connected: Google
+                      connected still offers Teams, whose meetings it does not see. */}
+                  {!gcalConnected ? (
+                    <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
+                  ) : null}
+                  {!microsoftConnected ? (
+                    <HeroConnect icon={<TeamsMark size={17} />} label={t("mtg.dashboard.connectTeams")} onClick={() => setConnectModal("microsoft")} />
                   ) : null}
                   {!zoomConnected ? (
                     <HeroConnect icon={<ZoomMark size={17} />} label={t("mtg.dashboard.connectZoom")} onClick={() => setConnectModal("zoom")} />

@@ -73,7 +73,7 @@ function whatsappUnavailable(s: DeliverySettings | null, t: Translator): string 
  */
 export function ConnectWhatsAppModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT();
-  const { delivery, set } = useStore();
+  const { delivery, set, refresh } = useStore();
   const settings = useDeliverySettings(open);
   const reason = whatsappUnavailable(settings.data, t);
   const id = useId();
@@ -111,6 +111,7 @@ export function ConnectWhatsAppModal({ open, onClose }: { open: boolean; onClose
         json: { phone: e164, consent: true, surface: "whatsapp_modal" },
       });
       set("delivery", { ...delivery, whatsapp: true, phone: "" });
+      void refresh();
       onClose();
     } catch (err) {
       const code = err instanceof ApiError ? (typeof err.meta.code === "string" ? err.meta.code : err.code) : "network";
