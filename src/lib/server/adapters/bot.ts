@@ -151,6 +151,13 @@ export interface BotAdapter {
    * empty list after admission means nobody came (not "unknown").
    */
   readonly reportsWhoJoined?: boolean;
+  /**
+   * Its transcript lines are timed from each speaker's own audio: exact, on
+   * the meeting's clock, and one line per turn however long. Speakers are then
+   * matched to the recording by time, not by words (which suit a provider
+   * whose times lag and whose lines are short).
+   */
+  readonly exactTranscriptTimes?: boolean;
   dispatch(input: BotDispatchInput): Promise<BotDispatch>;
   /** Throws on a transient provider error; the caller retries on the next scan. */
   status(externalBotId: string): Promise<BotState>;

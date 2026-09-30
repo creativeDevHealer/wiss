@@ -233,7 +233,13 @@ export const env = {
    * the recording's clock ("provider", the owner's choice of 22 September 2026;
    * see mergeProviderTranscript), or the recogniser's own ("recogniser").
    */
-  transcriptSource: (read("TRANSCRIPT_SOURCE") ?? "provider").toLowerCase() === "recogniser" ? "recogniser" : "provider",
+  // Unset, it follows the live feed: meeting captions (Attendee's default)
+  // are quick but rough, so the recording's own transcript is the record and
+  // the live lines lend it their speaker names; a Deepgram live feed stays
+  // the record, as chosen.
+  transcriptSource: (read("TRANSCRIPT_SOURCE") ??
+    (read("BOT_PROVIDER") === "attendee" && (read("ATTENDEE_TRANSCRIPTION") ?? "captions") === "captions" ? "recogniser" : "provider"))
+    .toLowerCase() === "recogniser" ? "recogniser" : "provider",
   asrStreamProvider: read("ASR_STREAM_PROVIDER") ?? "openai",
   asrApiKey: read("ASR_API_KEY") ?? read("OPENAI_API_KEY"),
   asrModel: read("ASR_MODEL") ?? read("OPENAI_TRANSCRIPTION_MODEL") ?? "whisper-1",

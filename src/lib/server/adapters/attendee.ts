@@ -409,6 +409,8 @@ export function attendeeAdapter(): BotAdapter {
     supportsAnnounce: true,
     // GET /participants lists everyone who came in (and never the bot itself).
     reportsWhoJoined: true,
+    // Per-participant audio: each utterance's timestamp_ms is when it was said.
+    exactTranscriptTimes: true,
 
     async dispatch(input) {
       const parsed = parseMeetingUrl(input.joinUrl);

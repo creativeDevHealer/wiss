@@ -568,6 +568,40 @@ export function mergeProviderTranscript(
   return { segments: named.segments, matched: aligned.size, filled: fillers.length };
 }
 
+/**
+ * The provider's transcript as the record when its times are exact (Attendee
+ * times each line from the speaker's own audio). Its lines stand as they are —
+ * words, speaker and time — and the recogniser fills only the stretches no
+ * line covers. mergeProviderTranscript's alignment by words is for lines whose
+ * times lag; applied to one long line per turn it matched none of them, and a
+ * speaker's whole monologue went to whoever spoke the short line beside it.
+ */
+export function mergeTimedProviderTranscript(
+  segments: AsrSegment[],
+  lines: { start_ms: number; end_ms: number; speaker: string | null; text: string; confidence?: number | null }[],
+): { segments: AsrSegment[]; matched: number; filled: number } | null {
+  const usable = lines.filter((l) => l.text.trim() && Number.isFinite(l.start_ms) && l.end_ms >= l.start_ms);
+  if (usable.length < 3) return null;
+  const covered = (seg: { start_ms: number; end_ms: number }) =>
+    usable.some((l) => l.end_ms + TIMED_COVERAGE_MS >= seg.start_ms && l.start_ms - TIMED_COVERAGE_MS <= seg.end_ms);
+  const fillers = segments.filter((seg) => !covered(seg));
+  const out: AsrSegment[] = [
+    ...usable.map((l) => ({
+      start_ms: l.start_ms,
+      end_ms: Math.max(l.start_ms + 1, l.end_ms),
+      text: l.text,
+      speaker_label: l.speaker || null,
+      confidence: l.confidence ?? null,
+    })),
+    ...fillers.map((f) => ({ ...f, speaker_label: f.speaker_label && !isAnonymous(f.speaker_label) ? f.speaker_label : null })),
+  ].sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+  const named = fillFromNearest(out);
+  return { segments: named.segments, matched: usable.length, filled: fillers.length };
+}
+
+/** How close to a provider line a recogniser segment may lie and still be the same speech, when times are exact. */
+const TIMED_COVERAGE_MS = 1_500;
+
 /** Anonymous recogniser labels ("S1"), which a provider name should replace. */
 function isAnonymous(label: string): boolean {
   return /^S\d+$/.test(label) || /^\?\d+$/.test(label);

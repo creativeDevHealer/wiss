@@ -8,7 +8,7 @@
 import "./env/schedule-ask";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignSpeakersByOverlap, assignSpeakersByText, assignSingleParticipant, excludeSilentSegments, mergeProviderTranscript } from "../../src/lib/server/adapters/asr";
+import { assignSpeakersByOverlap, assignSpeakersByText, assignSingleParticipant, excludeSilentSegments, mergeProviderTranscript, mergeTimedProviderTranscript } from "../../src/lib/server/adapters/asr";
 
 const seg = (start_ms: number, end_ms: number, text: string) => ({ start_ms, end_ms, text, speaker_label: null, confidence: null });
 const named = (start_ms: number, end_ms: number, speaker: string) => ({ start_ms, end_ms, speaker });
@@ -258,4 +258,56 @@ test("in a stretch the recogniser fills, a live line that could not be matched i
 test("with too little aligned there is no merge, and the caller keeps the recogniser's transcript", () => {
   assert.equal(mergeProviderTranscript([seg(0, 3000, "hello there everyone")], [pl("A", "something else entirely"), pl("B", "and again"), pl("A", "nothing alike")]), null);
   assert.equal(mergeProviderTranscript([seg(0, 3000, "hello there everyone")], [pl("A", "hello there everyone")]), null);
+});
+
+/**
+ * A call as Attendee transcribes it (30 September 2026): one line per turn,
+ * timed from the speaker's own audio. Ron talks for minutes at a time; Aiden
+ * answers "Okay" and "Yes". Matched by words, Ron's long lines matched no single
+ * sentence of ours, and his speech went to Aiden, the nearest name.
+ */
+const ronSentences = [
+  "So I will start with something easy and walk you through the sign in",
+  "When I sign in with Google it should recognise me right away",
+  "The integration badges should turn green once each one is connected",
+  "WhatsApp still shows connect even though the number was saved",
+  "On the dashboard I want icons instead of arrows beside each meeting",
+  "And the headlines should be shown in full without being cut",
+];
+const recogniser = [
+  seg(0, 1_200, "Okay."),
+  ...ronSentences.slice(0, 3).map((text, i) => seg(2_000 + i * 9_000, 10_000 + i * 9_000, text)),
+  seg(30_000, 31_500, "Yes, got it."),
+  ...ronSentences.slice(3).map((text, i) => seg(33_000 + i * 9_000, 41_000 + i * 9_000, text)),
+];
+const attendee = [
+  { start_ms: 0, end_ms: 1_200, speaker: "Aiden Lee", text: "Okay." },
+  { start_ms: 2_000, end_ms: 28_000, speaker: "Ron Ashri", text: ronSentences.slice(0, 3).join(". ") },
+  { start_ms: 30_000, end_ms: 31_500, speaker: "Aiden Lee", text: "Yes, got it." },
+  { start_ms: 33_000, end_ms: 59_000, speaker: "Ron Ashri", text: ronSentences.slice(3).join(". ") },
+];
+const ronShare = (segments: { start_ms: number; end_ms: number; speaker_label: string | null }[]) => {
+  const ms = (who: string) => segments.filter((s) => s.speaker_label === who).reduce((n, s) => n + s.end_ms - s.start_ms, 0);
+  return ms("Ron Ashri") / (ms("Ron Ashri") + ms("Aiden Lee"));
+};
+
+test("exactly timed provider lines name our segments by time: a long turn keeps its speaker", () => {
+  const byTime = assignSpeakersByOverlap(recogniser, attendee);
+  assert.deepEqual(byTime.segments.map((s) => s.speaker_label), [
+    "Aiden Lee", "Ron Ashri", "Ron Ashri", "Ron Ashri", "Aiden Lee", "Ron Ashri", "Ron Ashri", "Ron Ashri",
+  ]);
+  assert.ok(ronShare(byTime.segments) > 0.9);
+  // The words path is what went wrong on such lines: Ron is not the one it names.
+  assert.ok(ronShare(assignSpeakersByText(recogniser, attendee).segments) < 0.5);
+});
+
+test("the live transcript as the record, exactly timed: its lines stand, and only uncovered speech is filled", () => {
+  const extra = seg(70_000, 74_000, "One more thing about the pricing page");
+  const merged = mergeTimedProviderTranscript(assignSpeakersByOverlap([...recogniser, extra], attendee).segments, attendee)!;
+  assert.deepEqual(merged.segments.map((s) => [s.start_ms, s.speaker_label]), [
+    [0, "Aiden Lee"], [2_000, "Ron Ashri"], [30_000, "Aiden Lee"], [33_000, "Ron Ashri"], [70_000, "Ron Ashri"],
+  ]);
+  assert.equal(merged.segments[1].text, attendee[1].text);
+  assert.deepEqual([merged.matched, merged.filled], [4, 1]);
+  assert.equal(mergeTimedProviderTranscript(recogniser, attendee.slice(0, 2)), null, "too little to be the record");
 });

@@ -387,11 +387,18 @@ async function snapshotProvider(
   provenance: Record<string, unknown> | null,
 ): Promise<{ key: string; segments: number } | null> {
   const id = session.external_bot_id!;
+  const adapter = bot(id);
+  // Tenant predicate: the session and workspace of the bot being finalized.
+  const live = () => withService(db => readLiveSnapshot(db, session));
   const [transcript, participants] = await Promise.all([
-    (session.live_transcript_enabled
-      // Tenant predicate: the session and workspace of the bot being finalized.
-      ? withService(db => readLiveSnapshot(db, session))
-      : bot(id).transcript(id))
+    (adapter.exactTranscriptTimes
+      // Exactly timed: the provider's whole transcript on the recording's own
+      // clock (the live feed is the same lines, timed from admission, and
+      // misses any whose delivery failed); the live feed when it has none.
+      ? adapter.transcript(id).then((t) => (t.segments.length || !session.live_transcript_enabled ? t : live()))
+      : session.live_transcript_enabled
+        ? live()
+        : adapter.transcript(id))
       .catch((err) => {
         console.warn(`[capture] transcript ${session.id}:`, (err as Error).message);
         return null;

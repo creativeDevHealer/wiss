@@ -398,8 +398,10 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
       </p>,
     );
   }
-  // §8.2: no recording arrived from the meeting bot, so the bot's own live transcript is the record.
-  if (hasTranscript && ws.transcriptSource === "bot") {
+  // §8.2: no recording arrived from the meeting bot, so the bot's own live
+  // transcript is the record. With a recording, the live text may still be the
+  // record (TRANSCRIPT_SOURCE=provider), but then there is a recording to play.
+  if (hasTranscript && ws.transcriptSource === "bot" && !detail.mediaUrl) {
     notes.push(
       <p key="bot" role="note" className={note}>
         {t("mtg.workspace.botTranscript")}

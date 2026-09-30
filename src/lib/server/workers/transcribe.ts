@@ -13,6 +13,7 @@ import {
   assignSingleParticipant,
   excludeSilentSegments,
   mergeProviderTranscript,
+  mergeTimedProviderTranscript,
   groupIntoUtterances,
   isFallbackWorthy,
   type AsrOptions,
@@ -222,12 +223,22 @@ const transcribe: Handler = async (payload, job) => {
     // minute (assignSpeakersByText) — and by the clock only when the words
     // could not be aligned, as with a provider whose times are exact and
     // whose transcript differs too much from the recogniser's to match.
+    // A provider that times each line from the speaker's own audio (Attendee)
+    // is matched by time; one whose times lag is matched by words.
+    const exactTimes = !!snapshot && !!session.external_bot_id &&
+      !!bot(session.external_bot_id).exactTranscriptTimes && snapshot.provider === bot(session.external_bot_id).name;
     if (diarize && snapshot?.segments?.length) {
       const lines = snapshot.segments.map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, speaker: s.speaker, text: s.text }));
-      const byText = assignSpeakersByText(result.segments, lines);
-      const named = byText.mapped >= 3 ? byText : assignSpeakersByOverlap(result.segments, lines);
-      if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
-      provenance.speaker_attribution = named.mapped > 0 ? (byText.mapped >= 3 ? "provider_text" : "provider") : result.diarized ? "recogniser" : "none";
+      if (exactTimes) {
+        const named = assignSpeakersByOverlap(result.segments, lines);
+        if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
+        provenance.speaker_attribution = named.mapped > 0 ? "provider_time" : result.diarized ? "recogniser" : "none";
+      } else {
+        const byText = assignSpeakersByText(result.segments, lines);
+        const named = byText.mapped >= 3 ? byText : assignSpeakersByOverlap(result.segments, lines);
+        if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
+        provenance.speaker_attribution = named.mapped > 0 ? (byText.mapped >= 3 ? "provider_text" : "provider") : result.diarized ? "recogniser" : "none";
+      }
     } else {
       provenance.speaker_attribution = result.diarized ? "recogniser" : "none";
     }
@@ -235,18 +246,18 @@ const transcribe: Handler = async (payload, job) => {
     // The live transcript as the record, timed by the recogniser (env.ts
     // transcriptSource; mergeProviderTranscript says what is kept from each).
     if (env.transcriptSource === "provider" && session.source === "bot" && snapshot?.segments?.length) {
-      const merged = mergeProviderTranscript(
-        result.segments,
-        snapshot.segments.map((s) => ({
-          speaker: diarize ? s.speaker : null,
-          text: normaliseForStorage(s.text),
-          confidence: s.confidence ?? null,
-        })),
-      );
+      const lines = snapshot.segments.map((s) => ({
+        start_ms: s.start_ms,
+        end_ms: s.end_ms,
+        speaker: diarize ? s.speaker : null,
+        text: normaliseForStorage(s.text),
+        confidence: s.confidence ?? null,
+      }));
+      const merged = exactTimes ? mergeTimedProviderTranscript(result.segments, lines) : mergeProviderTranscript(result.segments, lines);
       if (merged) {
         result = { ...result, segments: merged.segments, diarized: merged.segments.some((s) => s.speaker_label !== null) };
         provenance.source = "provider_transcript";
-        provenance.timing = "recogniser";
+        provenance.timing = exactTimes ? "provider" : "recogniser";
         provenance.provider_lines_matched = merged.matched;
         provenance.filled_from_recogniser = merged.filled;
       } else {
