@@ -55,7 +55,7 @@ export function NavSidebar({ onNavigate }: { onNavigate?: () => void }) {
     <div className="flex h-full flex-col bg-[var(--page)]">
       <div className="px-5 pb-4 pt-5">
         <Link href="/dashboard" onClick={onNavigate} className="inline-flex">
-          <BrandLockup size={36} priority />
+          <BrandLockup size={48} priority />
         </Link>
       </div>
 

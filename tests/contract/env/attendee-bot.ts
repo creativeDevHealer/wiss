@@ -20,4 +20,10 @@ setEnv({
   STORAGE_BUCKET_PREFIX: "",
   SUPABASE_URL: "https://storage.example.test",
   SUPABASE_SERVICE_ROLE_KEY: "test-storage-key",
+  // Integration tokens are sealed at rest; the Zoom token callback reads one.
+  KMS_PROVIDER: "local",
+  KMS_KEY_ID: "attendee-contract-passphrase",
+  KMS_MASTER_KEYS: undefined,
+  KMS_ACTIVE_KEY_ID: undefined,
+  BOT_DISPLAY_NAME: undefined,
 });

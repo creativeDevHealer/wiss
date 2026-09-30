@@ -72,6 +72,24 @@ provider is part of each stored bot id.
   alone never ends a meeting (`silence_timeout_seconds` is 7260 too). Other
   notetakers do not count as people (`bot_keywords`). Wiss still enforces the
   plan cap itself.
+- **Nobody came.** Attendee's own timers do not cover a bot let into a room
+  nobody else joins (its alone-in-the-meeting timer starts only after someone
+  else has been there). Wiss checks: `BOT_NO_ONE_JOINED_SECONDS` (900) after
+  admission, with no person (other notetakers aside) in Attendee's participant
+  list and no `participant_events.join_leave` join seen, the session fails
+  `no_one_joined` and the bot leaves (`bot alone since admission` in the log).
+  A meeting that closes sooner, with a silent recording and nobody in the list,
+  fails `no_one_joined` instead of `media_empty`. Check the link the bot was
+  sent to: the usual cause is an old or wrong meeting link.
+- **Zoom meetings other accounts host.** Zoom admits a bot there only with an
+  on-behalf token for a user of the bot's Zoom app, and only once Zoom has
+  approved the app. Each Zoom bot is created with
+  `callback_settings.zoom_tokens_url` (`/api/v1/webhooks/attendee/zoom-tokens`,
+  signed like the webhooks); Wiss answers with a token from the meeting
+  owner's Zoom connection (`GET /users/me/token?type=onbehalf`, scope
+  `user:read:token`). No connection, or Zoom refusing, answers `{}` and the
+  bot joins as before. Logged as `zoom tokens: …`; users who connected Zoom
+  before the scope was added reconnect once.
 - **Diagnosis.** State changes are logged as `attendee bot state` / `attendee bot exit`
   with `new_state`, `event_type` and `event_sub_type` (for example
   `could_not_join_meeting` / `waiting_room_timeout_exceeded`). Attendee's

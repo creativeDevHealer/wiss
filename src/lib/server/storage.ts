@@ -135,6 +135,9 @@ export class ObjectTooLargeError extends Error {
 }
 
 // --- Supabase Storage ------------------------------------------------------
+/** Supabase's resumable (TUS) uploads take exactly 6 MB per request, the last excepted. */
+export const TUS_CHUNK_BYTES = 6 * 1024 * 1024;
+
 function supabaseDriver(): Driver {
   const base = () => `${env.supabaseUrl}/storage/v1`;
   const headers = () => ({
@@ -150,6 +153,74 @@ function supabaseDriver(): Driver {
     throw new Error(`storage ${what} failed: ${res.status} ${body.slice(0, 300)}`);
   }
 
+  async function tusUpload(bucket: Bucket, key: string, body: ReadableStream<Uint8Array>, contentType: string, length: number) {
+    const b64 = (value: string) => Buffer.from(value, "utf8").toString("base64");
+    const tus = { "tus-resumable": "1.0.0" };
+    const reader = body.getReader();
+    let location: string | null = null;
+    try {
+      const created = await fetch(`${base()}/upload/resumable`, {
+        method: "POST",
+        headers: {
+          ...headers(),
+          ...tus,
+          "upload-length": String(length),
+          "upload-metadata": [
+            `bucketName ${b64(bucketName(bucket))}`,
+            `objectName ${b64(key)}`,
+            `contentType ${b64(contentType)}`,
+            `cacheControl ${b64("3600")}`,
+          ].join(","),
+          "x-upsert": "true",
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+      await expectOk(created, `put ${bucket}/${key} (resumable)`);
+      const at = created.headers.get("location");
+      if (!at) throw new Error(`storage put ${bucket}/${key} (resumable): no upload location`);
+      location = new URL(at, `${base()}/upload/resumable/`).href;
+
+      let offset = 0;
+      const pending: Uint8Array[] = [];
+      let buffered = 0;
+      let done = false;
+      while (offset < length) {
+        while (!done && buffered < TUS_CHUNK_BYTES) {
+          const next = await reader.read();
+          if (next.done) done = true;
+          else { pending.push(next.value); buffered += next.value.byteLength; }
+        }
+        if (buffered === 0) break; // the source ended early: putObjectStream reports the short count
+        const all = Buffer.concat(pending, buffered);
+        const size = Math.min(TUS_CHUNK_BYTES, all.length);
+        const chunk = all.subarray(0, size);
+        pending.length = 0;
+        buffered = 0;
+        if (all.length > size) { pending.push(all.subarray(size)); buffered = all.length - size; }
+        const res = await fetch(location, {
+          method: "PATCH",
+          headers: { ...headers(), ...tus, "upload-offset": String(offset), "content-type": "application/offset+octet-stream" },
+          body: new Uint8Array(chunk),
+          signal: AbortSignal.timeout(120_000),
+        });
+        await expectOk(res, `put ${bucket}/${key} (resumable, at ${offset})`);
+        const acknowledged = Number(res.headers.get("upload-offset"));
+        offset = Number.isFinite(acknowledged) && acknowledged > offset ? acknowledged : offset + size;
+      }
+      // Drain what the source still holds, so the byte count sees an overlong source.
+      while (!done) {
+        const next = await reader.read();
+        if (next.done) done = true;
+      }
+    } catch (err) {
+      await reader.cancel().catch(() => {});
+      if (location) {
+        await fetch(location, { method: "DELETE", headers: { ...headers(), ...tus }, signal: AbortSignal.timeout(15_000) }).catch(() => {});
+      }
+      throw err;
+    }
+  }
+
   return {
     name: "supabase",
 
@@ -163,6 +234,13 @@ function supabaseDriver(): Driver {
     },
 
     async putStream(bucket, key, body, contentType, length) {
+      // A large object of known size goes up resumably: announced first with
+      // its length, so a refusal (the project's upload size limit) is a clear
+      // 413 before any bytes move, then sent in 6 MB requests that each get
+      // an answer. Streamed in one request instead, a refusal arrived while
+      // the body was still being written and surfaced only as "fetch failed"
+      // (a content-length mismatch), retried every minute for ever.
+      if (length !== null && length > TUS_CHUNK_BYTES) return tusUpload(bucket, key, body, contentType, length);
       const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
         method: "POST",
         headers: {

@@ -11,8 +11,13 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import type { Pool } from "pg";
 import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
-import { attendeeTranscriptionSettings, canonicalJson, mapAttendeeBot, parseAttendeeLive, parseAttendeeTranscript, verifyAttendeeSignature } from "../../src/lib/server/adapters/attendee";
-import { POST_attendeeWebhook } from "../../src/lib/server/api/attendee-webhook";
+import { attendeeTranscriptionSettings, canonicalJson, looksLikeBot, mapAttendeeBot, parseAttendeeLive, parseAttendeeTranscript, verifyAttendeeSignature } from "../../src/lib/server/adapters/attendee";
+import type { ProviderParticipant, ProviderSegment } from "../../src/lib/server/adapters/bot";
+import { POST_attendeeWebhook, POST_attendeeZoomTokens } from "../../src/lib/server/api/attendee-webhook";
+import { encryptSecret } from "../../src/lib/server/crypto";
+import type { SessionRow } from "../../src/lib/server/sessions";
+import { captureHandlers } from "../../src/lib/server/workers/capture";
+import { nobodyJoined } from "../../src/lib/server/workers/transcribe";
 import { QUEUES } from "../../src/lib/server/jobs";
 import { jsonBody, rejection, withFetch, type Route } from "./harness";
 
@@ -344,4 +349,172 @@ test("live phrases: wall-clock or relative timestamps, and nothing for an empty 
   assert.deepEqual([relative.startMs, relative.endMs], [4000, 4500]);
   assert.equal(parseAttendeeLive({ timestamp_ms: 1, transcription: { transcript: "  " } }, BOT), "ignored");
   assert.equal(parseAttendeeLive({ transcription: "x" }, BOT), "invalid");
+});
+
+// ---------------------------------------------------------------------------
+// An empty room, and Zoom meetings other accounts host
+// ---------------------------------------------------------------------------
+
+const OWNER = "01H00000000000000000000005";
+const WORKSPACE = "01H00000000000000000000004";
+
+test("other notetakers are told apart from people by name, word by word", () => {
+  for (const name of ["Ron's Fathom Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Wiss Notetaker (recording)", "tl;dv Recorder", "Read.ai meeting notes bot"]) {
+    assert.equal(looksLikeBot(name), true, name);
+  }
+  for (const name of ["Adir Cohen", "רון אשרי", "Botond Nagy", "Abbott", ""]) assert.equal(looksLikeBot(name), false, name);
+});
+
+test("a Zoom meeting's bot asks Wiss for an on-behalf token as it joins; other platforms do not", async () => {
+  await withFetch([IMAGE, created()], async (mock) => {
+    await bot().dispatch({ ...INPUT, joinUrl: "https://us02web.zoom.us/j/81234567890?pwd=abc" });
+    const body = jsonBody(mock.calls.find((c) => c.method === "POST")!);
+    assert.deepEqual(body.callback_settings, { zoom_tokens_url: `https://wiss.example.com/api/v1/webhooks/attendee/zoom-tokens?session_id=${SESSION}` });
+    assert.deepEqual(body.transcription_settings, { meeting_closed_captions: { zoom_language: "Hebrew" } });
+    assert.equal(body.meeting_url, "https://us02web.zoom.us/j/81234567890?pwd=abc", "the passcode travels with the link");
+  });
+  await withFetch([IMAGE, created()], async (mock) => {
+    await bot().dispatch(INPUT);
+    assert.equal(jsonBody(mock.calls.find((c) => c.method === "POST")!).callback_settings, undefined);
+  });
+});
+
+function scanRow(startedAt: Date, extra: Record<string, unknown> = {}) {
+  return {
+    id: SESSION, workspace_id: WORKSPACE, owner_user_id: OWNER, status: "capturing", source: "bot", external_bot_id: ID,
+    started_at: startedAt, status_changed_at: startedAt, created_at: startedAt, plan_cap: 7200, features: {},
+    humans_seen_at: null, leave_requested_at: null, provider_completed_at: null, live_transcript_enabled: true, ...extra,
+  };
+}
+const runScan = () => captureHandlers[QUEUES.captureScan].run({} as never, {} as never);
+
+test("a bot let into a room nobody comes to leaves after the no-one-joined wait, and the meeting says why", async () => {
+  const startedAt = new Date(Date.now() - 16 * 60_000);
+  const joined = { state: "joined_recording", events: [{ type: "joined_meeting", created_at: startedAt.toISOString() }] };
+  const writes: { sql: string; params: readonly unknown[] }[] = [];
+  await withDatabase((sql, params) => {
+    writes.push({ sql, params });
+    if (sql.includes("s.status = any(")) return [scanRow(startedAt)];
+    if (sql.includes("with prior as")) return [{ ...scanRow(startedAt), status: "failed", prior_status: "capturing" }];
+    return [];
+  }, async () => {
+    await withFetch([
+      // Only another notetaker ever came in.
+      { method: "GET", url: `${API}/bots/${BOT}/participants`, response: { json: { next: null, results: [{ id: "p1", name: "Ron's Fathom Notetaker", uuid: "u1", user_uuid: null, is_host: false }] } } },
+      { method: "POST", url: `${API}/bots/${BOT}/leave`, response: { json: { id: BOT, state: "leaving" } } },
+      detail(joined),
+    ], async (mock) => {
+      await runScan();
+      assert.ok(mock.calls.some((c) => c.method === "POST" && c.url.endsWith("/leave")), "the bot is sent away");
+    });
+  });
+  const failed = writes.find((w) => w.sql.includes("with prior as"))!;
+  assert.equal(failed.params[1], "no_one_joined");
+});
+
+test("someone having come in ends the check; before the wait is up, nobody is asked", async () => {
+  const startedAt = new Date(Date.now() - 16 * 60_000);
+  const joined = { state: "joined_recording", events: [{ type: "joined_meeting", created_at: startedAt.toISOString() }] };
+  const writes: { sql: string; params: readonly unknown[] }[] = [];
+  await withDatabase((sql, params) => {
+    writes.push({ sql, params });
+    return sql.includes("s.status = any(") ? [scanRow(startedAt)] : [];
+  }, async () => {
+    await withFetch([
+      { method: "GET", url: `${API}/bots/${BOT}/participants`, response: { json: { next: null, results: [{ id: "p1", name: "Adir Cohen", uuid: "u1", user_uuid: null, is_host: true }] } } },
+      detail(joined),
+    ], async (mock) => {
+      await runScan();
+      assert.equal(mock.calls.some((c) => c.url.endsWith("/leave")), false);
+    });
+  });
+  assert.ok(writes.some((w) => w.sql.includes("set humans_seen_at = now()")));
+  assert.equal(writes.some((w) => w.sql.includes("with prior as")), false);
+
+  // Five minutes in, the room may still fill: no participants call at all.
+  const early = new Date(Date.now() - 5 * 60_000);
+  await withDatabase((sql) => (sql.includes("s.status = any(") ? [scanRow(early)] : []), async () => {
+    await withFetch([detail({ state: "joined_recording", events: [{ type: "joined_meeting", created_at: early.toISOString() }] })], async (mock) => {
+      await runScan();
+      assert.equal(mock.calls.some((c) => c.url.includes("/participants")), false);
+    });
+  });
+});
+
+test("a person joining is remembered for the no-one-came check; another notetaker is not", async () => {
+  const writes: { sql: string; params: readonly unknown[] }[] = [];
+  await withDatabase((sql, params) => {
+    writes.push({ sql, params });
+    return [];
+  }, async () => {
+    for (const name of ["Ron's Fathom Notetaker", "Adir Cohen"]) {
+      const res = await post({
+        idempotency_key: `p-${name}`, bot_id: BOT, trigger: "participant_events.join_leave", bot_metadata: { wiss_session_id: SESSION },
+        data: { event_type: "join", participant_name: name, participant_is_host: false },
+      });
+      assert.equal(res.status, 200);
+    }
+  });
+  const sightings = writes.filter((w) => w.sql.includes("set humans_seen_at = now()"));
+  assert.equal(sightings.length, 1);
+  assert.deepEqual(sightings[0].params, [SESSION, `attendee:${BOT.replace(/_/g, "\\_")}:%`]);
+});
+
+test("a silent recording of a room nobody came to fails as 'nobody joined', not 'no speech'", () => {
+  const started = new Date("2026-09-30T13:58:00Z");
+  const session = { source: "bot", external_bot_id: ID, started_at: started, created_at: started, humans_seen_at: null } as unknown as SessionRow;
+  assert.equal(nobodyJoined(session, { provider: "attendee", participants: [], segments: [] }), true);
+  assert.equal(nobodyJoined(session, { provider: "attendee", participants: [{ name: "Ron's Fathom Notetaker" } as ProviderParticipant], segments: [] }), true);
+  assert.equal(nobodyJoined(session, { provider: "attendee", participants: [{ name: "Adir Cohen" } as ProviderParticipant], segments: [] }), false);
+  assert.equal(nobodyJoined(session, { provider: "attendee", participants: [], segments: [{ start_ms: 0, end_ms: 1, text: "שלום", speaker: null } as ProviderSegment] }), false);
+  assert.equal(nobodyJoined({ ...session, humans_seen_at: new Date("2026-09-30T14:00:00Z") } as unknown as SessionRow, { participants: [], segments: [] }), false);
+  assert.equal(nobodyJoined({ ...session, source: "upload" } as unknown as SessionRow, { participants: [], segments: [] }), false);
+});
+
+test("the Zoom token callback answers with the owner's on-behalf token, and with nothing it cannot vouch for", async () => {
+  const payload = { bot_id: BOT, bot_metadata: { wiss_session_id: SESSION, wiss_join_message: "1" }, callback_type: "zoom_tokens", meeting_url: "https://us02web.zoom.us/j/81234567890?pwd=abc" };
+  const call = (body: unknown, signature = sign(body)) => POST_attendeeZoomTokens(new Request(
+    `https://wiss.example.com/api/v1/webhooks/attendee/zoom-tokens?session_id=${SESSION}`,
+    { method: "POST", headers: { "content-type": "application/json", "x-webhook-signature": signature }, body: JSON.stringify(body) },
+  ));
+  await withDatabase(() => { throw new Error("nothing may be read"); }, async () => {
+    assert.equal((await call(payload, "bm9wZQ==")).status, 401);
+  });
+
+  const sealed = encryptSecret("zoom-access-token");
+  const owner = (integration: string | null, stored: string | null = null) => (sql: string) => {
+    if (sql.includes("as integration_id")) return [{ owner_user_id: OWNER, external_bot_id: stored, integration_id: integration }];
+    if (sql.includes("from app.integrations where id = $1 for update")) {
+      return [{ user_id: OWNER, workspace_id: WORKSPACE, kind: "zoom", access_token_enc: sealed, refresh_token_enc: null, token_expires_at: new Date(Date.now() + 3_600_000), status: "active" }];
+    }
+    return [];
+  };
+  await withDatabase(owner("01H00000000000000000000006"), async () => {
+    await withFetch([{
+      method: "GET", url: "https://api.zoom.us/v2/users/me/token",
+      response: (c) => ({ json: { token: `obf-for-${new URL(c.url).searchParams.get("meeting_id")}` } }),
+    }], async (mock) => {
+      const res = await call(payload);
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { onbehalf_token: "obf-for-81234567890" });
+      assert.equal(mock.calls[0].headers.authorization, "Bearer zoom-access-token");
+      assert.equal(new URL(mock.calls[0].url).searchParams.get("type"), "onbehalf");
+    });
+  });
+  // No Zoom connection: an empty answer, and the bot joins as it would have.
+  await withDatabase(owner(null), async () => {
+    await withFetch([], async () => assert.deepEqual(await (await call(payload)).json(), {}));
+  });
+  // The session is bound to another bot: not ours to vouch for.
+  await withDatabase(owner("01H00000000000000000000006", "attendee:bot_other:zoom:81234567890"), async () => {
+    await withFetch([], async () => assert.deepEqual(await (await call(payload)).json(), {}));
+  });
+  // Zoom refuses (the app lacks user:read:token, or the user left): empty, never an error.
+  await withDatabase(owner("01H00000000000000000000006"), async () => {
+    await withFetch([{ method: "GET", url: "https://api.zoom.us/v2/users/me/token", response: { status: 403, json: { code: 124, message: "Invalid access token, does not contain scopes" } } }], async () => {
+      const res = await call(payload);
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), {});
+    });
+  });
 });

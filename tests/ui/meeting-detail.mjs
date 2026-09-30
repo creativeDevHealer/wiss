@@ -19,6 +19,9 @@ if (!existsSync(recording)) execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "
 const compiled = await build({ entryPoints: ["tests/ui/meeting-detail-entry.tsx"], bundle: true, write: false, platform: "browser", format: "esm", jsx: "automatic",
   define: { "process.env.NODE_ENV": '"development"', "process.env": "{}" },
   plugins: [{ name: "isolated-meeting", setup(build) {
+    // CSS modules: class names only (the page's stylesheet is the dev server's).
+    build.onResolve({ filter: /\.module\.css$/ }, ({ path }) => ({ path, namespace: "css-module" }));
+    build.onLoad({ filter: /.*/, namespace: "css-module" }, () => ({ loader: "js", contents: "export default new Proxy({}, { get: (_, key) => String(key) });" }));
     build.onResolve({ filter: /^next\/(link|navigation)$/ }, ({ path }) => ({ path, namespace: "mock" }));
     build.onResolve({ filter: /^@\/lib\/store$/ }, () => ({ path: "store", namespace: "mock" }));
     build.onLoad({ filter: /.*/, namespace: "mock" }, ({ path }) => ({ loader: "js", resolveDir: process.cwd(), contents:

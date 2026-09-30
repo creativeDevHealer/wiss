@@ -19,7 +19,8 @@ import {
   type AsrResult,
   type AsrSegment,
 } from "../adapters/asr";
-import type { ProviderParticipant, ProviderSegment } from "../adapters/bot";
+import { bot, type ProviderParticipant, type ProviderSegment } from "../adapters/bot";
+import { looksLikeBot } from "../adapters/attendee";
 import { detectSilences, MediaError, toCanonical } from "../media";
 import { env } from "../env";
 import { normaliseForStorage } from "../hebrew";
@@ -49,10 +50,29 @@ import type { Handler, HandlerMap } from "./types";
  * record, and transcript_provenance says so.
  */
 
-interface ProviderSnapshot {
+export interface ProviderSnapshot {
   provider?: string;
   segments?: ProviderSegment[];
   participants?: ProviderParticipant[];
+}
+
+/**
+ * A bot meeting that came out silent because nobody else was in it: its
+ * provider lists everyone who came in, listed no one (notetakers aside), and
+ * no one was heard live either. Said as that, not as "no speech".
+ */
+export function nobodyJoined(session: SessionRow, snapshot: ProviderSnapshot | null): boolean {
+  if (session.source !== "bot" || !snapshot || !session.external_bot_id) return false;
+  if (!bot(session.external_bot_id).reportsWhoJoined) return false;
+  if (session.humans_seen_at && new Date(session.humans_seen_at) >= new Date(session.started_at ?? session.created_at)) return false;
+  return (snapshot.participants ?? []).every((p) => looksLikeBot(p.name)) && (snapshot.segments ?? []).length === 0;
+}
+
+/** "No speech", or why: nobody came. */
+function emptyOutcome(session: SessionRow, snapshot: ProviderSnapshot | null, detail: string): { code: FailureCode; detail: string } {
+  return nobodyJoined(session, snapshot)
+    ? { code: "no_one_joined", detail: "nobody else was in the meeting while the bot was there" }
+    : { code: "media_empty", detail };
 }
 
 type TranscribeSession = SessionRow & {
@@ -136,8 +156,9 @@ const transcribe: Handler = async (payload, job) => {
       }))
       .filter((s) => s.text.length > 0);
     if (!segments.length) {
-      await failSession(sessionId, "media_empty", "no recording and no provider transcript");
-      return { failed: "media_empty" };
+      const empty = emptyOutcome(session, snapshot, "no recording and no provider transcript");
+      await failSession(sessionId, empty.code, empty.detail);
+      return { failed: empty.code };
     }
     result = {
       language: session.language,
@@ -180,8 +201,11 @@ const transcribe: Handler = async (payload, job) => {
       job,
     );
     if ("failure" in recognised) {
-      await failSession(sessionId, recognised.failure, recognised.detail);
-      return { failed: recognised.failure };
+      const failure = recognised.failure === "media_empty"
+        ? emptyOutcome(session, snapshot, recognised.detail)
+        : { code: recognised.failure, detail: recognised.detail };
+      await failSession(sessionId, failure.code, failure.detail);
+      return { failed: failure.code };
     }
     // The recogniser's confidence alone does not exclude hallucinations on silence.
     const silences = await detectSilences(audio, { noiseDb: -55, minSeconds: 1 });
@@ -243,8 +267,9 @@ const transcribe: Handler = async (payload, job) => {
   // FR-ASR-016: paragraphs, not a line per recogniser segment.
   const utterances = groupIntoUtterances(result.segments);
   if (!utterances.length) {
-    await failSession(sessionId, "media_empty", "recogniser returned no speech");
-    return { failed: "media_empty" };
+    const empty = emptyOutcome(session, snapshot, "recogniser returned no speech");
+    await failSession(sessionId, empty.code, empty.detail);
+    return { failed: empty.code };
   }
   const durationSeconds = session.duration_seconds ?? result.duration_seconds;
 

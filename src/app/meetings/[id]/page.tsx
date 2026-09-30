@@ -16,11 +16,13 @@ import { useMeetingDetail } from "@/components/meetings/useMeetingDetail";
 import { StageProgress } from "@/components/meetings/StageProgress";
 import { MediaPlayer, type PlayerHandle } from "@/components/meetings/MediaPlayer";
 import { TranscriptPane } from "@/components/meetings/TranscriptPane";
+import { LiveTranscriptPanel } from "@/components/record/LiveAssistant";
+import { LiveNotes } from "@/components/meetings/LiveNotes";
+import { useSessionLiveTranscript } from "@/lib/useLiveTranscript";
 import { SummaryPanel } from "@/components/meetings/SummaryPanel";
 import { ActionItemsPanel } from "@/components/meetings/ActionItems";
 import { ChatPanel } from "@/components/meetings/ChatPanel";
 import { InsightsPanel } from "@/components/meetings/InsightsPanel";
-import { HUES, type Hue } from "@/components/meetings/hues";
 import { MeetingMenu, type MeetingMenuItem } from "@/components/meetings/MeetingMenu";
 import { PRE_TRANSCRIPT, type Workspace as WorkspaceData, type WsParticipant } from "@/components/meetings/detail";
 import { RecipientsPanel } from "@/components/delivery/RecipientsPanel";
@@ -79,8 +81,6 @@ import { ApiError, api, useStore } from "@/lib/store";
  */
 
 type Tab = "summary" | "tasks" | "ask" | "insights";
-/** Each tab's icon keeps one accent hue; Ask Wiss wears the assistant gradient instead. */
-const TAB_HUES: Record<Exclude<Tab, "ask">, Hue> = { summary: "blue", tasks: "teal", insights: "amber" };
 
 /** The product's short name ("Wiss"), as the "Ask Wiss" tab reads in the existing app. */
 const SHORT_BRAND = brand.name.replace(/\s+AI$/i, "");
@@ -323,11 +323,17 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   const hasTranscript = ws.utterances.length > 0;
   const status = String(ws.status);
   const preTranscript = PRE_TRANSCRIPT.includes(status) && !hasTranscript;
+  // While the meeting is heard, and until its transcript of record is made
+  // from the recording, the transcript column shows the live one: provisional,
+  // then replaced by the full transcript once processing ends.
+  const live = useSessionLiveTranscript(ws.id, preTranscript && (ws.source === "bot" || ws.source === "browser"), 1_500);
+  const showLive = preTranscript && (live.lines.length > 0 || ["joining", "waiting_room", "capturing"].includes(status));
   const summarising = status === "transcribed" || status === "summarising";
   const failed = status === "failed";
   const cancelled = status === "cancelled";
   // Never recorded: nothing to resume from, and no bot goes back to a meeting that is over.
-  const canRetry = failed && ws.canWrite && ws.failureCode !== "not_recorded";
+  // Nothing to run again: a meeting never recorded, or a room nobody came to.
+  const canRetry = failed && ws.canWrite && ws.failureCode !== "not_recorded" && ws.failureCode !== "no_one_joined";
   const dark = theme === "dark" || (theme === "system" && prefersDark);
   const title = ws.title || t("mtg.common.untitled");
 
@@ -613,7 +619,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               <div ref={setVideoTarget} className="mx-auto aspect-video max-h-[34dvh] w-full" data-testid="meeting-video" />
             </div> : null}
             {preTranscript && !cancelled ? (
-              <div className="shrink-0 px-4 pt-4 lg:px-6">
+              <div className="shrink-0 px-4 pb-3 pt-4 lg:px-6">
                 <StageProgress
                   sessionId={ws.id}
                   status={status}
@@ -646,25 +652,17 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                   aria-controls={`panel-${x.v}`}
                   tabIndex={tab === x.v ? 0 : -1}
                   onClick={() => setTab(x.v)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-3 text-[0.875rem] font-medium transition ${
+                  // One colour for every tab, its icon included: the brand accent
+                  // and an underline for the open one, muted for the rest. The
+                  // colour is in the content (speakers, figures), not the tabs.
+                  className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-3 text-[0.875rem] font-medium transition-colors ${
                     tab === x.v
-                      ? "border-[var(--color-brand-600)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
+                      ? "border-[var(--accent-brand)] text-[var(--accent-brand-strong)]"
                       : "border-transparent text-[var(--muted)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  {x.v === "ask" ? (
-                    // The AI tab: its sparkle on the assistant gradient, and the
-                    // label in it. Forced-colors mode drops the gradient for plain text.
-                    <>
-                      <span aria-hidden className="grid size-5 place-items-center rounded-md bg-[image:var(--ai-gradient)] text-white forced-colors:bg-none">{x.icon}</span>
-                      <span className="bg-[image:var(--ai-gradient)] bg-clip-text font-semibold text-transparent forced-colors:bg-none forced-colors:text-[CanvasText]">{x.label}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className={HUES[TAB_HUES[x.v]].ink}>{x.icon}</span>
-                      {x.label}
-                    </>
-                  )}
+                  <span aria-hidden className="shrink-0">{x.icon}</span>
+                  {x.label}
                   {x.v === "tasks" && openTasks ? (
                     <span className="rounded-full bg-[var(--tint-brand)] px-1.5 text-[0.6875rem] text-[var(--accent-brand-strong)]">
                       <bdi>{openTasks}</bdi>
@@ -683,7 +681,12 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                 tab === "ask" ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1 overflow-y-auto scroll-thin px-4 py-5 lg:px-6"
               }
             >
-              {tab === "summary" && (
+              {/* While the meeting is heard, the summary tab shows its live notes;
+                  the summary of record replaces them once the recording is processed. */}
+              {tab === "summary" && showLive && ws.canWrite ? (
+                <LiveNotes sessionId={ws.id} lines={live.lines} live={["joining", "waiting_room", "capturing"].includes(status)} />
+              ) : null}
+              {tab === "summary" && !(showLive && ws.canWrite) && (
                 <SummaryPanel
                   ws={ws}
                   onCite={cite}
@@ -717,7 +720,9 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               <FileText size={18} className="text-[var(--accent-brand)]" />
               {t("mtg.common.transcript")}
             </h2>
-            <TranscriptPane
+            {showLive ? (
+              <LiveTranscriptPanel lines={live.lines} liveState={live.state === "error" ? "unavailable" : "listening"} className="flex-1" />
+            ) : <TranscriptPane
               utterances={ws.utterances}
               participants={ws.participants}
               currentMs={currentMs}
@@ -727,7 +732,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               onEdit={editUtterance}
               onRename={setRenaming}
               focus={focus}
-            />
+            />}
           </section>
         </div>
       </main>

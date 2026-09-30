@@ -293,7 +293,7 @@ export function ChatPanel({
                     disabled={busy}
                     className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3.5 py-1.5 text-[0.8125rem] text-[var(--ink-2)] shadow-[var(--shadow-card)] transition hover:border-[var(--color-brand-300)] hover:text-[var(--accent-brand-strong)] disabled:opacity-60"
                   >
-                    <span aria-hidden className={HUES[starter.hue].ink}>{starter.icon}</span>
+                    <span aria-hidden className="text-[var(--accent-brand)]">{starter.icon}</span>
                     {t(key)}
                   </button>
                 );

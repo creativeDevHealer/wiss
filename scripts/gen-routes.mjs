@@ -164,6 +164,7 @@ const ROUTES = {
   "webhooks/meetstream/transcript":     ["api/meetstream-live", { POST: "POST_meetstreamTranscript" }],
   // Attendee bot-level webhooks: state changes, live transcript, participants.
   "webhooks/attendee":                 ["api/attendee-webhook", { POST: "POST_attendeeWebhook" }],
+  "webhooks/attendee/zoom-tokens":     ["api/attendee-webhook", { POST: "POST_attendeeZoomTokens" }],
   // Meetings added, edited and deleted in Wiss only — never written to the
   // provider (FR-INT-002) — and "sync now" for the caller's own calendars.
   "calendar/events":                   ["api/integrations", { GET: "GET_calendarEvents", POST: "POST_calendarEvent" }],

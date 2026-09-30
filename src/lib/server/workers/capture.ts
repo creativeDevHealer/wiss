@@ -5,6 +5,7 @@ import { failSession, transition, type SessionRow } from "../sessions";
 import { availableForSession } from "../quota";
 import { BUCKETS, copyObject, getObject, getVerified, hashObject, objectLocation, ObjectTooLargeError, objectKey, putObject, putObjectStream, removeObjects } from "../storage";
 import { bot, BotError, type BotState, type RecordingFetch } from "../adapters/bot";
+import { looksLikeBot } from "../adapters/attendee";
 import { MediaError, processForIngest, processForIngestAt, type Encoded, type MediaProbe, type SourcePlayback } from "../media";
 import { notify } from "../notify";
 import { env } from "../env";
@@ -575,6 +576,8 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   const now = Date.now();
   const started = new Date(session.started_at ?? session.status_changed_at).getTime();
   if (now - started > session.plan_cap * 1000) return requestLeave(session, "hard_cap");
+  const empty = await nobodyCame(session, started, now);
+  if (empty) return empty;
   const alone = await aloneInMeeting(session);
   if (alone) {
     // Alone now; leave only if still alone BOT_EMPTY_LEAVE_SECONDS later. One
@@ -613,6 +616,42 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
     return "capturing";
   }
   return "capturing";
+}
+
+/**
+ * A bot let into a room nobody else came to. The provider's own timers do not
+ * cover it: its waiting-for-host timer stops once the bot is in, and its
+ * alone-in-the-meeting timer starts only after someone else has been there.
+ * So the bot sat in an empty room until the meeting closed, and the recording
+ * failed as "no speech". After BOT_NO_ONE_JOINED_SECONDS in the room with
+ * nobody (other notetakers aside) in the provider's participant list, the bot
+ * leaves and the meeting says why. Someone seen once ends the check for good.
+ */
+async function nobodyCame(session: SessionRow, started: number, now: number): Promise<string | null> {
+  const adapter = bot(session.external_bot_id);
+  if (!adapter.reportsWhoJoined) return null;
+  const captureStart = new Date(session.started_at ?? session.status_changed_at);
+  if (session.humans_seen_at && new Date(session.humans_seen_at) >= captureStart) return null;
+  if (now - started < env.botNoOneJoinedSeconds * 1000) return null;
+  const people = await adapter
+    .participants(session.external_bot_id!)
+    .then((list) => list.filter((p) => !looksLikeBot(p.name)))
+    .catch((err: unknown) => {
+      console.warn(`[capture] participants ${session.id}:`, (err as Error).message);
+      return null; // unknown is not empty: stay
+    });
+  if (!people) return null;
+  if (people.length) {
+    await withService((db) =>
+      // Tenant predicate: the session's primary key.
+      db.query("update app.sessions set humans_seen_at = now() where id = $1", [session.id]),
+    );
+    return null;
+  }
+  log.warn("bot alone since admission", { session_id: session.id, minutes: Math.round((now - started) / 60_000) });
+  // Failing a live session sends the bot away with it (sessions.ts).
+  await failSession(session.id, "no_one_joined", `nobody else joined within ${Math.round(env.botNoOneJoinedSeconds / 60)} minutes of the bot being admitted`);
+  return "failed:no_one_joined";
 }
 
 /**

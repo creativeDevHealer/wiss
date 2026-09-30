@@ -7,7 +7,7 @@ import { canStore } from "@/lib/consent";
 import { formatClock } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { useStore } from "@/lib/store";
-import { speakerLookup, type WsParticipant, type WsUtterance } from "./detail";
+import { SPEAKER_COLOURS, speakerLookup, type WsParticipant, type WsUtterance } from "./detail";
 import { PanelEmpty } from "./PanelEmpty";
 import { SpeakerAvatar } from "./SpeakerAvatar";
 import { LOW_CONFIDENCE, findMatches, queryKey, removeFillers } from "./transcriptText";
@@ -120,6 +120,17 @@ export function TranscriptPane({
   }, []);
 
   const speakerOf = useMemo(() => speakerLookup(participants), [participants]);
+  // A speaker not yet matched to a participant still keeps one colour of its
+  // own, in order of first appearance, so voices tell apart at a glance.
+  const labelColour = useMemo(() => {
+    const order = new Map<string, string>();
+    for (const u of utterances) {
+      if (u.speakerLabel && !order.has(u.speakerLabel)) {
+        order.set(u.speakerLabel, SPEAKER_COLOURS[(participants.length + order.size) % SPEAKER_COLOURS.length]);
+      }
+    }
+    return (label: string | null) => (label ? order.get(label) ?? null : null);
+  }, [utterances, participants.length]);
   // Whose voice is the reader's own: the speaker the meeting matched to their
   // account, by email or by the name they go by (server/participants.ts).
   const { user } = useStore();
@@ -334,6 +345,7 @@ export function TranscriptPane({
             {shown.map(({ u, text }) => {
               if (!text && editing?.id !== u.id) return null;
               const p = speakerOf(u);
+              const colour = p?.color ?? labelColour(u.speakerLabel);
               const isCurrent = u.id === currentId;
               const low = markConfidence && u.confidence !== null && u.confidence < LOW_CONFIDENCE;
               const ranges = byUtt.get(u.id) ?? [];
@@ -351,7 +363,7 @@ export function TranscriptPane({
                   } ${flash === u.id ? "ring-2 ring-[var(--color-brand-400)]" : ""}`}
                 >
                   <div className="flex items-center gap-2">
-                    <SpeakerAvatar name={p?.displayName ?? u.speakerLabel ?? t("mtg.common.speaker")} color={p?.color ?? "var(--muted)"} />
+                    <SpeakerAvatar name={p?.displayName ?? u.speakerLabel ?? t("mtg.common.speaker")} color={colour ?? "var(--muted)"} />
                     {/* FR-ASR-013: rename once, everywhere this speaker appears. */}
                     <button
                       type="button"
@@ -359,7 +371,7 @@ export function TranscriptPane({
                       disabled={!p || !canWrite}
                       title={p && canWrite ? t("mtg.transcript.renameSpeaker") : undefined}
                       className="min-w-0 break-words text-start text-[0.75rem] font-bold enabled:hover:underline"
-                      style={{ color: p ? `color-mix(in srgb, ${p.color} 75%, var(--ink))` : "var(--muted)" }}
+                      style={{ color: colour ? `color-mix(in srgb, ${colour} 75%, var(--ink))` : "var(--muted)" }}
                     >
                       <bdi>{p?.displayName ?? u.speakerLabel ?? t("mtg.common.speaker")}</bdi>
                       {p?.userId && p.userId === user.id ? (

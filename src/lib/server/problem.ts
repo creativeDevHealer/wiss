@@ -49,6 +49,9 @@ export const FAILURE_CODES = {
   // [meetings] A past calendar meeting nobody recorded, opened from the lists
   // (POST /calendar/events/:id/session). Nothing was captured; nothing resumes.
   not_recorded: { retryable: false, stage: "capture" },
+  // [capture] The bot was let in, but nobody else came: an empty room is not
+  // a meeting to transcribe. Said as such, not as "no speech".
+  no_one_joined: { retryable: false, stage: "capture" },
 } as const;
 
 export type FailureCode = keyof typeof FAILURE_CODES;

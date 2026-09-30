@@ -103,6 +103,7 @@ export const meetingsHe = {
     llm_timeout: "יצירת הסיכום נמשכה זמן רב מדי",
     media_too_large: "הקובץ חורג מהמגבלה של 500MB",
     not_recorded: "הפגישה לא הוקלטה",
+    no_one_joined: "אף אחד לא הצטרף לפגישה בזמן שהבוט היה בה, ולכן אין מה לתמלל. כדאי לבדוק שהקישור הוא של הפגישה הנכונה",
   },
   /** Notification codes → the words a person reads (§16.1). */
   notification: {
@@ -655,6 +656,16 @@ export const meetingsHe = {
   },
 
   // The meeting workspace (/meetings/:id)
+  liveNotes: {
+    title: "סיכום חי",
+    provisional: "מתעדכן תוך כדי הפגישה. הסיכום המלא, המשימות וההחלטות ייווצרו מההקלטה בסיום.",
+    refresh: "עדכון עכשיו",
+    updating: "מעדכן…",
+    waiting: "הנקודות העיקריות יופיעו כאן אחרי כמה משפטים בשיחה.",
+    processing: "הפגישה הסתיימה. הסיכום המלא נוצר עכשיו מההקלטה.",
+    notInPlan: "סיכום חי אינו כלול בחבילה הנוכחית. הסיכום המלא יופיע בסיום הפגישה.",
+    failed: "לא הצלחנו לעדכן כרגע. ננסה שוב בעוד כמה דקות.",
+  },
   workspace: {
     forbiddenTitle: "אין לכם גישה לפגישה הזו",
     forbiddenBody: "הפגישה נמצאת בסביבת העבודה שלכם, אבל לא שותפה איתכם. אפשר לבקש מבעלי הפגישה לשתף אותה.",
@@ -899,6 +910,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     llm_timeout: "Creating the summary took too long",
     media_too_large: "The file is over the 500 MB limit",
     not_recorded: "This meeting wasn't recorded",
+    no_one_joined: "Nobody joined the meeting while the bot was there, so there was nothing to transcribe. Check that the link is for the right meeting",
   },
   notification: {
     "session.ready": "Your summary is ready",
@@ -1436,6 +1448,16 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     system: "System recording",
   },
 
+  liveNotes: {
+    title: "Live notes",
+    provisional: "Updated as the meeting goes. The full summary, tasks and decisions are made from the recording at the end.",
+    refresh: "Update now",
+    updating: "Updating…",
+    waiting: "The main points will appear here after a few sentences of conversation.",
+    processing: "The meeting has ended. The full summary is being made from the recording.",
+    notInPlan: "Live notes aren't included in your current plan. The full summary will appear when the meeting ends.",
+    failed: "We couldn't update just now. We'll try again in a few minutes.",
+  },
   workspace: {
     forbiddenTitle: "You don't have access to this meeting",
     forbiddenBody: "This meeting is in your workspace, but it hasn't been shared with you. You can ask its owner to share it.",

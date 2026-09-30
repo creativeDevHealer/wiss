@@ -146,6 +146,11 @@ export interface BotAdapter {
   readonly supportsLiveTranscript: boolean;
   /** FR-CAP-042: whether an in-meeting chat announcement can be sent at all. */
   readonly supportsAnnounce: boolean;
+  /**
+   * Its participant list names everyone who came into the meeting, so an
+   * empty list after admission means nobody came (not "unknown").
+   */
+  readonly reportsWhoJoined?: boolean;
   dispatch(input: BotDispatchInput): Promise<BotDispatch>;
   /** Throws on a transient provider error; the caller retries on the next scan. */
   status(externalBotId: string): Promise<BotState>;

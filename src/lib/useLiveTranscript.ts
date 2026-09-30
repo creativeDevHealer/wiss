@@ -27,6 +27,7 @@ const MIN_BYTES = 4_000;
 export interface LiveLine {
   id: string;
   startMs: number;
+  endMs?: number;
   text: string;
   /** The speaker the bot provider heard, where it knows; browser slices carry none. */
   speaker?: string | null;
@@ -151,12 +152,20 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
       try {
         const res = await api<{
           status: string;
-          segments: { start_ms: number; end_ms: number; text: string; speaker: string | null }[];
+          replace?: boolean;
+          segments: { id?: string; start_ms: number; end_ms: number; text: string; speaker: string | null }[];
         }>(`/sessions/${sessionId}/live?after_ms=${Math.max(0, afterRef.current - 30_000)}`);
         if (cancelled) return;
         setStatus(res.status);
         setState("live");
-        if (res.segments.length) {
+        if (res.replace) {
+          // A bot meeting's feed is the whole recent transcript each time, with
+          // late and corrected lines in place: shown as sent.
+          setLines(res.segments
+            .filter((s) => typeof s.text === "string" && s.text.trim())
+            .map((s) => ({ id: s.id ?? `live-${s.start_ms}`, startMs: s.start_ms, endMs: s.end_ms, text: s.text.trim(), speaker: s.speaker }))
+            .slice(-300));
+        } else if (res.segments.length) {
           afterRef.current = Math.max(afterRef.current, ...res.segments.map((s) => s.end_ms));
           setLines((prev) => {
             const byId = new Map(prev.map((l) => [l.id, l]));

@@ -8,7 +8,7 @@ import "./env/attendee-bot";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyObject, hashObject, ObjectTooLargeError, putObjectStream } from "../../src/lib/server/storage";
+import { copyObject, hashObject, ObjectTooLargeError, putObjectStream, TUS_CHUNK_BYTES } from "../../src/lib/server/storage";
 import { jsonBody, rejection, withFetch } from "./harness";
 
 const STORE = "https://storage.example.test/storage/v1";
@@ -75,5 +75,67 @@ test("verification reads the stored object as a stream; a playback copy is made 
   await withFetch([{ method: "POST", url: `${STORE}/object/copy`, response: { json: { Key: `media-playback/${target}` } } }], async (mock) => {
     await copyObject({ bucket: "media-raw", key: KEY }, { bucket: "media-playback", key: target });
     assert.deepEqual(jsonBody(mock.calls[0]), { bucketId: "media-raw", sourceKey: KEY, destinationBucket: "media-playback", destinationKey: target });
+  });
+});
+
+const TUS = `${STORE}/upload/resumable`;
+const UPLOAD = `${TUS}/dXBsb2FkLWlk`;
+
+test("a large recording goes up resumably: announced with its length, then sent in 6 MB pieces", async () => {
+  const whole = Buffer.alloc(TUS_CHUNK_BYTES + 1_000_000, 3);
+  let acknowledged = 0;
+  await withFetch([
+    { method: "PATCH", url: UPLOAD, response: (call) => {
+      acknowledged += (call.body as Buffer).length;
+      return { status: 204, headers: { "upload-offset": String(acknowledged), "tus-resumable": "1.0.0" } };
+    } },
+    { method: "POST", url: TUS, response: { status: 201, headers: { location: UPLOAD, "tus-resumable": "1.0.0" } } },
+  ], async (mock) => {
+    // Delivered in uneven pieces, as a download is.
+    const parts = [whole.subarray(0, 4_000_000), whole.subarray(4_000_000, 5_000_000), whole.subarray(5_000_000)];
+    const stored = await putObjectStream("media-raw", KEY, streamOf(...parts), "video/mp4", { length: whole.length, maxBytes: 50_000_000 });
+    assert.equal(stored.bytes, whole.length);
+    assert.equal(stored.sha256, createHash("sha256").update(whole).digest("hex"));
+
+    const create = mock.calls.find((c) => c.method === "POST")!;
+    assert.equal(create.headers["upload-length"], String(whole.length));
+    assert.equal(create.headers["tus-resumable"], "1.0.0");
+    assert.equal(create.headers["x-upsert"], "true");
+    const metadata = Object.fromEntries(create.headers["upload-metadata"].split(",").map((pair) => {
+      const [name, value] = pair.split(" ");
+      return [name, Buffer.from(value, "base64").toString("utf8")];
+    }));
+    assert.deepEqual(metadata, { bucketName: "media-raw", objectName: KEY, contentType: "video/mp4", cacheControl: "3600" });
+
+    const patches = mock.calls.filter((c) => c.method === "PATCH");
+    assert.deepEqual(patches.map((c) => [c.headers["upload-offset"], (c.body as Buffer).length]), [
+      ["0", TUS_CHUNK_BYTES],
+      [String(TUS_CHUNK_BYTES), 1_000_000],
+    ]);
+    assert.equal(patches[0].headers["content-type"], "application/offset+octet-stream");
+    assert.deepEqual(Buffer.concat(patches.map((c) => c.body as Buffer)), whole);
+  });
+});
+
+test("a recording over the project's upload limit is refused when announced, before any of it is sent", async () => {
+  await withFetch([
+    { method: "POST", url: TUS, response: { status: 413, json: { statusCode: "413", error: "Payload too large" } } },
+  ], async (mock) => {
+    const err = await rejection(putObjectStream("media-raw", KEY, streamOf(Buffer.alloc(TUS_CHUNK_BYTES + 10)), "video/mp4", { length: 400_000_000 }));
+    assert.ok(err instanceof ObjectTooLargeError, String(err));
+    assert.equal(mock.calls.filter((c) => c.method === "PATCH").length, 0);
+  });
+});
+
+test("a piece the store refuses ends the upload, and the partial upload is discarded", async () => {
+  await withFetch([
+    { method: "PATCH", url: UPLOAD, response: { status: 409, json: { error: "locked" } } },
+    { method: "DELETE", url: UPLOAD, response: { status: 204 } },
+    { method: "POST", url: TUS, response: { status: 201, headers: { location: UPLOAD } } },
+  ], async (mock) => {
+    const size = TUS_CHUNK_BYTES + 5;
+    const err = await rejection(putObjectStream("media-raw", KEY, streamOf(Buffer.alloc(size)), "video/mp4", { length: size }));
+    assert.match(String(err), /storage put media-raw\/.+ \(resumable, at 0\) failed: 409/);
+    assert.equal(mock.calls.filter((c) => c.method === "DELETE").length, 1);
   });
 });

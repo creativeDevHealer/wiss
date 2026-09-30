@@ -69,12 +69,6 @@ export function ConnectZoomModal({ open, onClose, returnTo }: { open: boolean; o
         {t.rich("cap.connect.zoom.body", { brand: <bdi>{brand.name}</bdi>, zoom: <bdi>Zoom</bdi> })}
       </p>
 
-      {/* FR-INT-014: said before the attempt, not discovered after it fails. */}
-      <p className="mt-3 text-[0.75rem] leading-5 text-[var(--muted)]">
-        <span className="font-semibold text-[var(--ink-2)]">{t("cap.connect.zoom.basicTitle")}.</span>{" "}
-        {t.rich("cap.connect.zoom.basicBody", { zoom: <bdi>Zoom</bdi> })}
-      </p>
-
       <ScopeNote reads={t("cap.connect.zoom.reads")} never={t("cap.connect.zoom.never")} />
       {error ? (
         <p role="alert" className="mt-3 text-[0.8125rem] text-[var(--color-danger)]">

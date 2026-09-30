@@ -53,8 +53,19 @@ const BOT_KEYWORDS = ["notetaker", "bot", "fathom", "otter", "fireflies", "tldv"
 const KNOWN_FIELDS = [
   "meeting_url", "bot_name", "bot_image", "bot_chat_message", "metadata", "deduplication_key", "webhooks",
   "transcription_settings", "deepgram", "language", "model", "recording_settings", "view", "resolution", "format",
-  "automatic_leave_settings", "credentials", "zoom", "google_meet", "teams",
+  "automatic_leave_settings", "callback_settings", "zoom_tokens_url", "credentials", "zoom", "google_meet", "teams",
 ];
+
+/**
+ * A participant that is another notetaker (or this one), by name, word by
+ * word as Attendee matches bot_keywords: "Ron's Fathom Notetaker" is one.
+ */
+export function looksLikeBot(name: string | null | undefined): boolean {
+  const lower = (name ?? "").trim().toLowerCase();
+  if (!lower) return false;
+  if (lower === env.botDisplayName.trim().toLowerCase()) return true;
+  return lower.split(/[^\p{L}\p{N}]+/u).some((word) => BOT_KEYWORDS.includes(word));
+}
 
 function date(value: unknown): string | null {
   if (typeof value !== "string" || !value) return null;
@@ -396,6 +407,8 @@ export function attendeeAdapter(): BotAdapter {
     // Live lines arrive by webhook into the shared store, not by polling transcript().
     supportsLiveTranscript: false,
     supportsAnnounce: true,
+    // GET /participants lists everyone who came in (and never the bot itself).
+    reportsWhoJoined: true,
 
     async dispatch(input) {
       const parsed = parseMeetingUrl(input.joinUrl);
@@ -409,6 +422,16 @@ export function attendeeAdapter(): BotAdapter {
         const url = new URL("/api/v1/webhooks/attendee", env.appUrl);
         url.searchParams.set("session_id", input.sessionId);
         webhookUrl = url.href;
+      }
+      // Zoom lets a bot into a meeting another account hosts only on behalf
+      // of a user (an on-behalf token, required since March 2026). Attendee
+      // asks for one as the bot joins; Wiss answers from the owner's Zoom
+      // connection (api/attendee-webhook.ts, POST_attendeeZoomTokens).
+      let zoomTokensUrl: string | null = null;
+      if (webhookUrl && target.platform === "zoom") {
+        const url = new URL("/api/v1/webhooks/attendee/zoom-tokens", env.appUrl);
+        url.searchParams.set("session_id", input.sessionId);
+        zoomTokensUrl = url.href;
       }
       const transcription = attendeeTranscriptionSettings(env.attendeeTranscription, input.language, target.platform, env.attendeeDeepgramModel);
       const live = transcription !== null;
@@ -428,6 +451,7 @@ export function attendeeAdapter(): BotAdapter {
             webhooks: [{ url: webhookUrl, triggers: ["bot.state_change", "transcript.update", "participant_events.join_leave"] }],
           } : {}),
           ...(transcription ? { transcription_settings: transcription } : {}),
+          ...(zoomTokensUrl ? { callback_settings: { zoom_tokens_url: zoomTokensUrl } } : {}),
           recording_settings: {
             format: input.recordVideo ? "mp4" : "mp3",
             view: env.attendeeRecordingView,

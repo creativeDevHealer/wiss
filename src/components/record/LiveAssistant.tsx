@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Close, Expand, MessageSquare, Pause, Play, Shield, Sparkles, Sync } from "@/components/icons";
+import { ChevronDown, ChevronLeft, ChevronRight, Close, Expand, MessageSquare, Pause, Play, Shield, Sparkles, Sync } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { SPEAKER_COLOURS } from "@/components/meetings/detail";
 import { BrandMark, brand } from "@/lib/brand";
 import { formatClock } from "@/lib/format";
 import { useT, type Translator } from "@/lib/i18n/client";
@@ -29,6 +30,11 @@ import styles from "./LiveAssistant.module.css";
  * the whole of the /live/[id]/float popup. There it fills the window and asks
  * the two questions a user has mid-meeting — what do I answer, what do I ask.
  *
+ * What to answer, what to ask and the summary so far are one place, not
+ * three: three tabs over a single result, each showing the latest of its kind
+ * (earlier ones a step back). In the small window the transcript is a strip of
+ * its last lines under the result, taller on request.
+ *
  * Transport (§12.1): server → client over SSE (GET …/assistant/stream),
  * client → server as POSTs (…/assistant/events). Every rate limit is the
  * server's; this component only reports the transcript and the owner's
@@ -47,7 +53,12 @@ interface Suggestion {
   rationale: string;
   source_document: string | null;
   feedback?: 1 | -1;
+  /** Which tab shows it: what was asked for, or "answer" for one offered unprompted. */
+  intent?: Intent;
 }
+
+type Intent = "answer" | "ask";
+type Tab = Intent | "recap";
 
 /** GET /sessions/:id/assistant and the SSE `ready` event. */
 export interface AssistantInfo {
@@ -263,18 +274,46 @@ export function LiveAssistant({
   const t = useT();
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [recap, setRecap] = useState<string[] | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [recapBusy, setRecapBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>("answer");
+  const tabRef = useRef<Tab>("answer");
+  tabRef.current = tab;
+  /** Which tab is waiting on the server; one request at a time. */
+  const [busy, setBusy] = useState<Tab | null>(null);
+  /** Per tab, how far back from the newest suggestion the user has stepped. */
+  const [back, setBack] = useState<Record<Intent, number>>({ answer: 0, ask: 0 });
+  /** Something arrived for a tab the user is not looking at. */
+  const [unseen, setUnseen] = useState<Partial<Record<Tab, boolean>>>({});
   const [enabling, setEnabling] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tab: Tab; text: string } | null>(null);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [transcriptTall, setTranscriptTall] = useState(false);
   const transcriptVisible = showTranscript && (!floating || transcriptOpen);
 
-  const addSuggestion = useCallback((s: Suggestion) => {
-    setSuggestions((prev) => (prev.some((p) => p.id === s.id) ? prev : [s, ...prev].slice(0, 12)));
+  // A suggestion can arrive twice: on the stream and as the answer to the
+  // request that made it. Known ids are kept here, synchronously.
+  const known = useRef(new Set<string>());
+  const addSuggestion = useCallback((s: Suggestion, intent: Intent = "answer", asked = false) => {
+    if (known.current.has(s.id)) {
+      // The stream was first; the request says which tab it belongs to.
+      if (asked) {
+        setSuggestions((prev) => prev.map((p) => (p.id === s.id ? { ...p, intent } : p)));
+        setBack((b) => ({ ...b, [intent]: 0 }));
+      }
+      return;
+    }
+    known.current.add(s.id);
+    setSuggestions((prev) => [{ ...s, intent }, ...prev].slice(0, 24));
+    // What was asked for is shown; one offered unprompted keeps a reader who
+    // stepped back on the suggestion they are reading.
+    setBack((b) => ({ ...b, [intent]: asked || b[intent] === 0 ? 0 : b[intent] + 1 }));
+    if (!asked && tabRef.current !== intent) setUnseen((u) => ({ ...u, [intent]: true }));
   }, []);
-  const { info, setInfo, phase, blocked } = useAssistantChannel(sessionId, addSuggestion, setRecap);
+  const onRecap = useCallback((points: string[]) => {
+    setRecap(points);
+    if (tabRef.current !== "recap") setUnseen((u) => ({ ...u, recap: true }));
+  }, []);
+  const { info, setInfo, phase, blocked } = useAssistantChannel(sessionId, addSuggestion, onRecap);
 
   const speakingMs = useSpeakingMs(micStream);
   const linesRef = useRef(lines);
@@ -325,9 +364,9 @@ export function LiveAssistant({
   }, [active, send, addSuggestion, setInfo, speakingMs]);
 
   /** On demand: something to say back ("answer"), or a question to put ("ask"). */
-  async function helpNow(intent: "answer" | "ask") {
+  async function helpNow(intent: Intent) {
     if (!lines.length) return;
-    setAsking(true);
+    setBusy(intent);
     setNotice(null);
     try {
       const res = await send<{ fired: boolean; suggestion?: Suggestion; reason?: string }>({
@@ -335,21 +374,22 @@ export function LiveAssistant({
         intent,
         segments: toSegments(lines),
       });
-      if (res.fired && res.suggestion) addSuggestion(res.suggestion);
+      if (res.fired && res.suggestion) addSuggestion(res.suggestion, intent, true);
       else
-        setNotice(
-          res.reason === "over_budget" ? t("cap.liveAssistant.errors.overBudget") : t("cap.liveAssistant.errors.noSuggestion"),
-        );
+        setNotice({
+          tab: intent,
+          text: res.reason === "over_budget" ? t("cap.liveAssistant.errors.overBudget") : t("cap.liveAssistant.errors.noSuggestion"),
+        });
     } catch (err) {
-      setNotice(errorText(err, t));
+      setNotice({ tab: intent, text: errorText(err, t) });
     } finally {
-      setAsking(false);
+      setBusy(null);
     }
   }
 
   async function summariseSoFar() {
     if (!lines.length) return;
-    setRecapBusy(true);
+    setBusy("recap");
     setNotice(null);
     try {
       const res = await send<{ points: string[] }>({
@@ -357,12 +397,26 @@ export function LiveAssistant({
         segments: toSegments(lines, Number.POSITIVE_INFINITY),
       });
       if (res.points.length) setRecap(res.points);
-      else setNotice(t("cap.liveAssistant.errors.notEnough"));
+      else setNotice({ tab: "recap", text: t("cap.liveAssistant.errors.notEnough") });
     } catch (err) {
-      setNotice(errorText(err, t));
+      setNotice({ tab: "recap", text: errorText(err, t) });
     } finally {
-      setRecapBusy(false);
+      setBusy(null);
     }
+  }
+
+  /**
+   * A tab both shows and asks. Something new already waiting there is shown
+   * as it is; otherwise the tab asks for a fresh one, into the same place.
+   */
+  function choose(next: Tab) {
+    setTab(next);
+    if (unseen[next]) {
+      setUnseen((u) => ({ ...u, [next]: false }));
+      return;
+    }
+    if (next === "recap") void summariseSoFar();
+    else void helpNow(next);
   }
 
   async function toggleMute() {
@@ -383,7 +437,7 @@ export function LiveAssistant({
       });
       setInfo((i) => (i ? { ...i, assistant_enabled: res.assistant_enabled } : i));
     } catch (err) {
-      setNotice(errorText(err, t));
+      setNotice({ tab, text: errorText(err, t) });
     } finally {
       setEnabling(false);
     }
@@ -505,208 +559,255 @@ export function LiveAssistant({
         {t("cap.liveAssistant.privacy")}
       </p>
 
-      <div className={`grid min-h-0 flex-1 ${transcriptVisible ? floating ? "grid-rows-[minmax(0,2fr)_minmax(0,3fr)]" : "sm:grid-cols-2" : ""}`}>
-        {transcriptVisible ? (
-          <LiveTranscriptPanel
-            lines={lines}
-            liveState={liveState}
-            className={`border-b border-[var(--line)] ${floating ? "" : "sm:border-b-0 sm:border-e"}`}
-          />
+      {floating ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {renderOutput()}
+          {transcriptVisible ? (
+            <LiveTranscriptPanel
+              lines={lines}
+              liveState={liveState}
+              compact
+              tall={transcriptTall}
+              onToggleTall={() => setTranscriptTall((v) => !v)}
+              className={`shrink-0 border-t border-[var(--line)] ${transcriptTall ? "h-[13rem] max-h-[55%]" : "h-[6.5rem]"}`}
+            />
+          ) : null}
+        </div>
+      ) : (
+        <div className={`grid min-h-0 flex-1 ${transcriptVisible ? "sm:grid-cols-2" : ""}`}>
+          {transcriptVisible ? (
+            <LiveTranscriptPanel lines={lines} liveState={liveState} className="border-b border-[var(--line)] sm:border-b-0 sm:border-e" />
+          ) : null}
+          {renderOutput()}
+        </div>
+      )}
+    </aside>
+  );
+
+  function renderOutput() {
+    return (
+      <section aria-label={t("cap.liveAssistant.suggestionsAria")} className="min-h-0 min-w-0 flex-1 overflow-y-auto break-words scroll-thin p-3">
+        {blocked ? (
+          <BlockedView blocked={blocked} sessionId={sessionId} />
+        ) : !info ? (
+          <p role="status" className="flex items-center gap-2 text-[0.75rem] text-[var(--muted)]">
+            <Spinner size={12} /> {t("cap.liveAssistant.connectingAssistant")}
+          </p>
+        ) : !info.assistant_enabled ? (
+          <div className="space-y-2">
+            <p className="text-[0.8125rem] leading-5 text-[var(--ink-2)]">{t("cap.liveAssistant.offForMeeting")}</p>
+            {notice ? <p role="alert" className="text-[0.75rem] text-[var(--muted)]">{notice.text}</p> : null}
+            <Button size="sm" onClick={() => void enable()} disabled={enabling}>
+              {enabling ? t("cap.liveAssistant.enabling") : t("cap.liveAssistant.enable")}
+            </Button>
+          </div>
+        ) : (
+          <>
+            {/* Three tabs over one result: what to answer, what to ask, the
+                summary so far. Choosing one shows its result in the same place. */}
+            <div role="group" aria-label={t("cap.liveAssistant.outputAria")} className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--sunken)] p-1">
+              {([
+                ["answer", <Sparkles key="i" size={13} />, floating ? "cap.liveAssistant.compactAnswer" : "cap.liveAssistant.whatToAnswer"],
+                ["ask", <MessageSquare key="i" size={13} />, floating ? "cap.liveAssistant.compactAsk" : "cap.liveAssistant.whatToAsk"],
+                ["recap", <Sync key="i" size={13} />, floating ? "cap.liveAssistant.compactRecap" : "cap.liveAssistant.recapCta"],
+              ] as const).map(([key, icon, label]) => {
+                const selected = tab === key;
+                const recapLocked = key === "recap" && !info.entitled.live_interim;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => choose(key)}
+                    disabled={busy !== null || recapLocked || (lines.length === 0 && !unseen[key])}
+                    title={recapLocked ? t("cap.liveAssistant.recapNotInPlan") : undefined}
+                    className={`relative flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[0.75rem] font-bold leading-4 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:cursor-not-allowed ${
+                      selected
+                        ? "bg-[var(--surface)] text-[var(--accent-brand-strong)] shadow-[var(--shadow-lift)] ring-1 ring-[var(--line)] disabled:opacity-100"
+                        : "text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-50"
+                    }`}
+                  >
+                    {busy === key ? <Spinner size={12} /> : <span aria-hidden className="shrink-0">{icon}</span>}
+                    <span className="min-w-0 truncate">{t(label)}</span>
+                    {unseen[key] && !selected ? (
+                      <span className="absolute end-1 top-1 size-2 rounded-full bg-[var(--color-warn)]">
+                        <span className="sr-only">{t("cap.liveAssistant.newResult")}</span>
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              aria-live="polite"
+              aria-busy={busy === tab}
+              className="mt-2 flex min-h-[8.5rem] flex-col rounded-xl border border-[var(--color-brand-300)] bg-[var(--tint-brand)] p-3"
+            >
+              {renderResult()}
+            </div>
+
+            {/* Something the user can act on, kept to one line under the result. */}
+            {info.profile.drafts_excluded ? (
+              <p className="mt-2 rounded-lg bg-[var(--color-warn-soft)] px-2.5 py-1 text-[0.6875rem] leading-4 text-[var(--ink-2)]">
+                {t("cap.liveAssistant.draftExcluded")}{" "}
+                <Link href="/assistant" className="underline">
+                  {t("cap.liveAssistant.toConfirm")}
+                </Link>
+              </p>
+            ) : null}
+
+            {/* How often it may speak up, at the foot: true all meeting, and
+                not what anyone is looking for while one is running. */}
+            <p className="mt-2 text-[0.625rem] leading-4 text-[var(--muted)]">
+              {info.cadence === 0
+                ? t("cap.liveAssistant.cadenceManual")
+                : t("cap.liveAssistant.cadence", { n: info.cadence })}
+              {!info.entitled.live_interim ? t("cap.liveAssistant.recapNotIncluded") : ""}
+            </p>
+          </>
+        )}
+      </section>
+    );
+  }
+
+  function renderResult() {
+    if (busy === tab) {
+      return (
+        <p role="status" className="m-auto flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">
+          <Spinner size={14} /> {tab === "recap" ? t("cap.liveAssistant.summarising") : t("cap.liveAssistant.thinking")}
+        </p>
+      );
+    }
+    const said = notice && notice.tab === tab ? (
+      <button type="button" onClick={() => setNotice(null)} className="mb-2 block text-start text-[0.75rem] text-[var(--muted)]">
+        {notice.text}
+      </button>
+    ) : null;
+
+    if (tab === "recap") {
+      return (
+        <>
+          {said}
+          {recap ? (
+            <ul className="list-disc space-y-1 ps-4 text-[0.8125rem] leading-6 text-[var(--ink)]" dir="auto">
+              {recap.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          ) : !said ? (
+            <Empty text={t("cap.liveAssistant.emptyRecap")} />
+          ) : null}
+        </>
+      );
+    }
+
+    const list = suggestions.filter((s) => (s.intent ?? "answer") === tab);
+    const index = Math.min(back[tab], Math.max(0, list.length - 1));
+    const s = list[index];
+    if (!s) {
+      return said ?? (
+        <Empty
+          text={tab === "ask" ? t("cap.liveAssistant.emptyAsk") : muted ? t("cap.liveAssistant.emptyMuted") : t("cap.liveAssistant.empty")}
+        />
+      );
+    }
+    return (
+      <>
+        {said}
+        <p className="animate-fade-up text-[0.9375rem] font-medium leading-6 text-[var(--ink)]" dir="auto" key={s.id}>
+          {s.text}
+        </p>
+        {s.source_document ? (
+          <p className="mt-1.5 text-[0.6875rem] text-[var(--muted)]">
+            {t.rich("cap.common.source", { name: <bdi>{s.source_document}</bdi> })}
+          </p>
+        ) : null}
+        {open === s.id && s.rationale ? (
+          <p className="mt-2 rounded-lg bg-[var(--surface)]/70 p-2 text-[0.75rem] leading-5 text-[var(--ink-2)]" dir="auto">
+            {s.rationale}
+          </p>
         ) : null}
 
-        <section aria-label={t("cap.liveAssistant.suggestionsAria")} className="min-h-0 min-w-0 overflow-y-auto break-words scroll-thin p-3">
-          {blocked ? (
-            <BlockedView blocked={blocked} sessionId={sessionId} />
-          ) : !info ? (
-            <p role="status" className="flex items-center gap-2 text-[0.75rem] text-[var(--muted)]">
-              <Spinner size={12} /> {t("cap.liveAssistant.connectingAssistant")}
-            </p>
-          ) : !info.assistant_enabled ? (
-            <div className="space-y-2">
-              <p className="text-[0.8125rem] leading-5 text-[var(--ink-2)]">{t("cap.liveAssistant.offForMeeting")}</p>
-              <Button size="sm" onClick={() => void enable()} disabled={enabling}>
-                {enabling ? t("cap.liveAssistant.enabling") : t("cap.liveAssistant.enable")}
-              </Button>
-            </div>
-          ) : (
-            <>
-              {/* The two questions someone actually has mid-meeting, equal and
-                  side by side; the recap is the quieter third. The row stays put
-                  while the suggestions below it scroll. */}
-              <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-3 bg-[var(--surface)] px-3 pb-2.5 pt-3">
-                <div className={floating ? "flex flex-wrap gap-1.5" : "grid grid-cols-2 gap-1.5"}>
-                  <Button size="sm" icon={floating ? <Sparkles size={14} /> : undefined} onClick={() => void helpNow("answer")} disabled={asking || lines.length === 0}>
-                    {asking ? t("cap.liveAssistant.thinking") : t(floating ? "cap.liveAssistant.compactAnswer" : "cap.liveAssistant.whatToAnswer")}
-                  </Button>
-                  <Button size="sm" variant="secondary" icon={floating ? <MessageSquare size={14} /> : undefined} onClick={() => void helpNow("ask")} disabled={asking || lines.length === 0}>
-                    {t(floating ? "cap.liveAssistant.compactAsk" : "cap.liveAssistant.whatToAsk")}
-                  </Button>
-                  {floating ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={<Sync size={14} />}
-                      onClick={() => void summariseSoFar()}
-                      disabled={recapBusy || lines.length === 0 || !info.entitled.live_interim}
-                      title={info.entitled.live_interim ? undefined : t("cap.liveAssistant.recapNotInPlan")}
-                    >
-                      {recapBusy ? t("cap.liveAssistant.summarising") : t("cap.liveAssistant.compactRecap")}
-                    </Button>
-                  ) : null}
-                </div>
-                {!floating ? (
-                  <Button
-                    block
-                    size="sm"
-                    variant="soft"
-                    className="mt-1.5"
-                    onClick={() => void summariseSoFar()}
-                    disabled={recapBusy || lines.length === 0 || !info.entitled.live_interim}
-                    title={info.entitled.live_interim ? undefined : t("cap.liveAssistant.recapNotInPlan")}
-                  >
-                    {recapBusy ? t("cap.liveAssistant.summarising") : t("cap.liveAssistant.recapCta")}
-                  </Button>
-                ) : null}
-              </div>
+        <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-2.5 text-[0.6875rem]">
+          <span className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--accent-brand-strong)]">
+            {t(`cap.liveAssistant.triggers.${TRIGGERS.has(s.trigger) ? s.trigger : "manual"}` as TKey)}
+          </span>
+          {s.rationale ? (
+            <button
+              type="button"
+              onClick={() => setOpen(open === s.id ? null : s.id)}
+              aria-expanded={open === s.id}
+              className="rounded-md px-1.5 py-0.5 text-[var(--muted)] hover:text-[var(--ink)]"
+            >
+              {t("cap.liveAssistant.whyNow")}
+            </button>
+          ) : null}
+          <span className="ms-auto flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => rate(s.id, 1)}
+              aria-pressed={s.feedback === 1}
+              className={`rounded-md border px-1.5 py-0.5 ${
+                s.feedback === 1
+                  ? "border-[var(--color-ok)] bg-[var(--color-ok-soft)] font-bold text-[var(--ink)]"
+                  : "border-transparent text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {t("cap.liveAssistant.helpful")}
+            </button>
+            <button
+              type="button"
+              onClick={() => rate(s.id, -1)}
+              aria-pressed={s.feedback === -1}
+              className={`rounded-md border px-1.5 py-0.5 ${
+                s.feedback === -1
+                  ? "border-[var(--line-strong)] bg-[var(--sunken)] font-bold text-[var(--ink)]"
+                  : "border-transparent text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {t("cap.liveAssistant.notHelpful")}
+            </button>
+          </span>
+        </div>
 
-              {/* Something the user can act on, so it stays near the buttons. */}
-              {info.profile.drafts_excluded ? (
-                <p className="mb-2 rounded-lg bg-[var(--color-warn-soft)] px-2.5 py-1.5 text-[0.6875rem] leading-4 text-[var(--ink-2)]">
-                  {t("cap.liveAssistant.draftExcluded")}{" "}
-                  <Link href="/assistant" className="underline">
-                    {t("cap.liveAssistant.toConfirm")}
-                  </Link>
-                </p>
-              ) : null}
+        {/* Earlier ones of this kind, a step back: the newest is what is shown. */}
+        {list.length > 1 ? (
+          <div className="mt-1.5 flex items-center justify-center gap-1 text-[0.6875rem] text-[var(--muted)]">
+            <button
+              type="button"
+              onClick={() => setBack((b) => ({ ...b, [tab]: Math.min(list.length - 1, index + 1) }))}
+              disabled={index >= list.length - 1}
+              aria-label={t("cap.liveAssistant.previousResult")}
+              className="grid size-6 place-items-center rounded-md hover:bg-[var(--surface)] disabled:opacity-40"
+            >
+              <ChevronLeft size={13} className="rtl:rotate-180" />
+            </button>
+            <span dir="ltr">{t("cap.liveAssistant.resultPosition", { n: list.length - index, total: list.length })}</span>
+            <button
+              type="button"
+              onClick={() => setBack((b) => ({ ...b, [tab]: Math.max(0, index - 1) }))}
+              disabled={index === 0}
+              aria-label={t("cap.liveAssistant.nextResult")}
+              className="grid size-6 place-items-center rounded-md hover:bg-[var(--surface)] disabled:opacity-40"
+            >
+              <ChevronRight size={13} className="rtl:rotate-180" />
+            </button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+}
 
-              <div aria-live="polite">
-                {notice ? (
-                  <button
-                    type="button"
-                    onClick={() => setNotice(null)}
-                    className="mb-2 block text-start text-[0.75rem] text-[var(--muted)]"
-                  >
-                    {notice}
-                  </button>
-                ) : null}
-
-                {recap ? (
-                  <div className="mb-3 rounded-lg bg-[var(--sunken)] p-3">
-                    <div className="mb-1 flex items-center justify-between text-[0.6875rem] font-bold text-[var(--muted)]">
-                      {t("cap.liveAssistant.recap")}
-                      <button type="button" onClick={() => setRecap(null)} aria-label={t("cap.liveAssistant.closeRecap")}>
-                        <Close size={11} />
-                      </button>
-                    </div>
-                    <ul className="list-disc space-y-1 ps-4 text-[0.8125rem] leading-6 text-[var(--ink)]" dir="auto">
-                      {recap.map((p, i) => (
-                        <li key={i}>{p}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-
-                {suggestions.length === 0 ? (
-                  <div className="flex min-h-[9rem] flex-col items-center justify-center gap-2 px-3 text-center">
-                    <span aria-hidden className="grid size-9 place-items-center rounded-full bg-[var(--sunken)] text-[var(--faint)]">
-                      <Sparkles size={16} />
-                    </span>
-                    <p className="text-[0.75rem] leading-5 text-[var(--muted)]">
-                      {muted ? t("cap.liveAssistant.emptyMuted") : t("cap.liveAssistant.empty")}
-                    </p>
-                  </div>
-                ) : (
-                  <ul className="space-y-2">
-                    {/* The newest suggestion is the one being read, and the only
-                        one tinted; the rest stay legible without competing. */}
-                    {suggestions.map((s, i) => (
-                      <li
-                        key={s.id}
-                        className={`animate-fade-up rounded-lg border p-3 ${
-                          i === 0
-                            ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)] shadow-[var(--shadow-lift)]"
-                            : "border-[var(--line)] bg-[var(--surface)]"
-                        }`}
-                      >
-                        <p className="text-[0.9375rem] font-medium leading-6 text-[var(--ink)]" dir="auto">
-                          {s.text}
-                        </p>
-                        {s.source_document ? (
-                          <p className="mt-1.5 text-[0.6875rem] text-[var(--muted)]">
-                            {t.rich("cap.common.source", { name: <bdi>{s.source_document}</bdi> })}
-                          </p>
-                        ) : null}
-                        {open === s.id && s.rationale ? (
-                          <p
-                            className="mt-2 rounded-lg bg-[var(--surface)]/70 p-2 text-[0.75rem] leading-5 text-[var(--ink-2)]"
-                            dir="auto"
-                          >
-                            {s.rationale}
-                          </p>
-                        ) : null}
-
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[0.6875rem]">
-                          {/* Bordered, because on an untinted card a surface
-                              pill on a surface background is not a pill. */}
-                          <span className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 font-bold text-[var(--accent-brand-strong)]">
-                            {t(`cap.liveAssistant.triggers.${TRIGGERS.has(s.trigger) ? s.trigger : "manual"}` as TKey)}
-                          </span>
-                          {s.rationale ? (
-                            <button
-                              type="button"
-                              onClick={() => setOpen(open === s.id ? null : s.id)}
-                              aria-expanded={open === s.id}
-                              className="rounded-md px-1.5 py-0.5 text-[var(--muted)] hover:text-[var(--ink)]"
-                            >
-                              {t("cap.liveAssistant.whyNow")}
-                            </button>
-                          ) : null}
-                          <span className="ms-auto flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => rate(s.id, 1)}
-                              aria-pressed={s.feedback === 1}
-                              className={`rounded-md border px-1.5 py-0.5 ${
-                                s.feedback === 1
-                                  ? "border-[var(--color-ok)] bg-[var(--color-ok-soft)] font-bold text-[var(--ink)]"
-                                  : "border-transparent text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
-                              }`}
-                            >
-                              {t("cap.liveAssistant.helpful")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => rate(s.id, -1)}
-                              aria-pressed={s.feedback === -1}
-                              className={`rounded-md border px-1.5 py-0.5 ${
-                                s.feedback === -1
-                                  ? "border-[var(--line-strong)] bg-[var(--sunken)] font-bold text-[var(--ink)]"
-                                  : "border-transparent text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]"
-                              }`}
-                            >
-                              {t("cap.liveAssistant.notHelpful")}
-                            </button>
-                          </span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {/* How often it may speak up, at the foot: true all meeting, and
-                    not what anyone is looking for while one is running. */}
-                <p className="mt-3 border-t border-[var(--line)] pt-2 text-[0.625rem] leading-4 text-[var(--muted)]">
-                  {info.cadence === 0
-                    ? t("cap.liveAssistant.cadenceManual")
-                    : t("cap.liveAssistant.cadence", { n: info.cadence })}
-                  {!info.entitled.live_interim ? t("cap.liveAssistant.recapNotIncluded") : ""}
-                </p>
-              </div>
-            </>
-          )}
-        </section>
-      </div>
-    </aside>
+function Empty({ text }: { text: string }) {
+  return (
+    <div className="m-auto flex flex-col items-center gap-2 px-2 text-center">
+      <span aria-hidden className="grid size-8 place-items-center rounded-full bg-[var(--surface)] text-[var(--faint)]">
+        <Sparkles size={15} />
+      </span>
+      <p className="text-[0.75rem] leading-5 text-[var(--muted)]">{text}</p>
+    </div>
   );
 }
 
@@ -737,30 +838,65 @@ function BlockedView({ blocked, sessionId }: { blocked: Exclude<Blocked, null>; 
 /**
  * The live transcript, labelled provisional (ADR-03): it is a preview, and the
  * transcript the meeting keeps is made from the full recording afterwards.
+ * `compact` is the strip under the small window's result: a one-line heading
+ * and the last lines, like captions, made taller on request.
  */
 export function LiveTranscriptPanel({
   lines,
   liveState,
   className = "",
+  compact = false,
+  tall = false,
+  onToggleTall,
 }: {
   lines: LiveTranscriptLine[];
   liveState: LiveState;
   className?: string;
+  compact?: boolean;
+  tall?: boolean;
+  onToggleTall?: () => void;
 }) {
   const t = useT();
   const end = useRef<HTMLLIElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
-  }, [lines.length, lines.at(-1)?.id, lines.at(-1)?.text]);
+  }, [lines.length, lines.at(-1)?.id, lines.at(-1)?.text, tall]);
 
+  const text = compact ? "text-[0.75rem] leading-5" : "text-[0.8125rem] leading-6";
+  // Each voice keeps one colour, in order of first appearance, as in the
+  // transcript of record.
+  const colours = new Map<string, string>();
+  for (const l of lines) {
+    if (l.speaker && !colours.has(l.speaker)) colours.set(l.speaker, SPEAKER_COLOURS[colours.size % SPEAKER_COLOURS.length]);
+  }
   return (
     <section aria-label={t("cap.common.liveTranscript")} className={`min-h-0 min-w-0 overflow-y-auto scroll-thin break-words ${className}`}>
-      <div className="sticky top-0 z-10 bg-[var(--surface)] px-3 pb-2 pt-3">
-        <h3 className="text-[0.6875rem] font-bold uppercase text-[var(--muted)]">
-          {t("cap.common.liveTranscript")}
-        </h3>
-        <p className="text-[0.6875rem] leading-4 text-[var(--faint)]">{t("cap.liveAssistant.transcript.provisional")}</p>
-      </div>
+      {compact ? (
+        <div className="sticky top-0 z-10 flex items-center gap-2 bg-[var(--surface)] px-3 pb-1 pt-1.5">
+          <h3 className="text-[0.6875rem] font-bold uppercase text-[var(--muted)]" title={t("cap.liveAssistant.transcript.provisional")}>
+            {t("cap.common.liveTranscript")}
+          </h3>
+          {onToggleTall ? (
+            <button
+              type="button"
+              onClick={onToggleTall}
+              aria-expanded={tall}
+              aria-label={t(tall ? "cap.liveAssistant.transcript.shrink" : "cap.liveAssistant.transcript.expand")}
+              title={t(tall ? "cap.liveAssistant.transcript.shrink" : "cap.liveAssistant.transcript.expand")}
+              className="ms-auto grid size-6 place-items-center rounded-md text-[var(--muted)] hover:bg-[var(--sunken)]"
+            >
+              <ChevronDown size={13} className={tall ? "" : "rotate-180"} />
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="sticky top-0 z-10 bg-[var(--surface)] px-3 pb-2 pt-3">
+          <h3 className="text-[0.6875rem] font-bold uppercase text-[var(--muted)]">
+            {t("cap.common.liveTranscript")}
+          </h3>
+          <p className="text-[0.6875rem] leading-4 text-[var(--faint)]">{t("cap.liveAssistant.transcript.provisional")}</p>
+        </div>
+      )}
       {liveState === "not_in_plan" ? (
         <p className="px-3 pb-3 text-[0.75rem] text-[var(--muted)]">{t("cap.liveAssistant.transcript.notInPlan")}</p>
       ) : liveState === "unavailable" ? (
@@ -770,13 +906,19 @@ export function LiveTranscriptPanel({
           <Spinner size={12} /> {t("cap.liveAssistant.transcript.listening")}
         </p>
       ) : (
-        <ol role="log" aria-label={t("cap.liveAssistant.transcript.linesAria")} className="space-y-1.5 px-3 pb-3">
+        <ol role="log" aria-label={t("cap.liveAssistant.transcript.linesAria")} className={`${compact ? "space-y-0.5 pb-2" : "space-y-1.5 pb-3"} px-3`}>
           {lines.slice(-60).map((l) => (
-            <li key={l.id} className="text-[0.8125rem] leading-6 text-[var(--ink)]" dir="auto">
-              <span className="me-1.5 text-[0.6875rem] text-[var(--faint)]" dir="ltr">
-                {formatClock(l.startMs)}
-              </span>
-              {l.speaker ? <span className="me-1 font-bold">{l.speaker}:</span> : null}
+            <li key={l.id} className={`${text} text-[var(--ink)]`} dir="auto">
+              {compact ? null : (
+                <span className="me-1.5 text-[0.6875rem] text-[var(--faint)]" dir="ltr">
+                  {formatClock(l.startMs)}
+                </span>
+              )}
+              {l.speaker ? (
+                <span className="me-1 font-bold" style={{ color: `color-mix(in srgb, ${colours.get(l.speaker)} 75%, var(--ink))` }}>
+                  {l.speaker}:
+                </span>
+              ) : null}
               {l.text}
             </li>
           ))}
