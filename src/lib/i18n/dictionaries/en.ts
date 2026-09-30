@@ -628,7 +628,12 @@ export const en: Mirror<typeof he> = {
   },
   team: {
     roles: { admin: "Admin", member: "Member", viewer: "Viewer" },
-    switcher: { label: "Workspace", mine: "{name} (mine)" },
+    switcher: { label: "Workspace", mine: "{name} (mine)", yours: "Your workspace", heading: "Switch workspace" },
+    roleHints: {
+      admin: "Sees every meeting and manages the team",
+      member: "Records meetings and sees what's shared",
+      viewer: "Sees what's shared, doesn't record",
+    },
     members: {
       title: "Team members",
       seats: "{used} of {limit} seats in use",
@@ -658,6 +663,9 @@ export const en: Mirror<typeof he> = {
       seatsFull: "All seats are taken. Add seats or cancel an open invitation.",
       failed: "The invitation wasn't sent. Please try again.",
       invalid: "That isn't a valid email address.",
+      loading: "Checking free seats…",
+      adminsOnly: "Only workspace admins can invite people. Ask an admin to invite them.",
+      manage: "Manage the team",
     },
     seats: {
       title: "Seats",

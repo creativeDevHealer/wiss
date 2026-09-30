@@ -39,7 +39,7 @@ function RailHeading({ children, action }: { children: React.ReactNode; action?:
 export function UtilityRail({
   onOpen,
 }: {
-  onOpen: (modal: "zoom" | "gcal" | "microsoft" | "whatsapp" | "account" | "summary" | "join" | "pricing") => void;
+  onOpen: (modal: "zoom" | "gcal" | "microsoft" | "whatsapp" | "account" | "summary" | "join" | "pricing" | "invite") => void;
 }) {
   const t = useT();
   const { integrations, hydrated, user } = useStore();
@@ -108,11 +108,12 @@ export function UtilityRail({
 
       <section>
         <RailHeading>{t("settings.tabs.team")}</RailHeading>
-        {/* The plan badge is the point of the row: inviting needs a plan with
-            more than one seat, so the whole card leads to the plan picker. */}
+        {/* On a plan with seats to share the card invites, in a dialog; on one
+            without, the plan badge is the point of the row and the card leads
+            to the plan picker. */}
         <button
           type="button"
-          onClick={() => onOpen("pricing")}
+          onClick={() => onOpen(canInvite ? "invite" : "pricing")}
           className="surface-flat flex w-full items-center gap-2.5 px-3 py-3 text-start transition hover:border-[var(--color-brand-200)]"
         >
           <UserPlus size={17} className="text-[var(--faint)]" />

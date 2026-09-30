@@ -5,6 +5,7 @@ import { ConnectWhatsAppModal, SummaryPrefsModal } from "./delivery";
 import { AccountSettingsModal } from "./account";
 import { JoinByLinkModal } from "./join";
 import { PaywallModal } from "./paywall";
+import { InviteTeammatesModal } from "./invite";
 
 /**
  * The app's modals, one module per area (connect, delivery, account, join,
@@ -20,9 +21,10 @@ export {
   AccountSettingsModal,
   JoinByLinkModal,
   PaywallModal,
+  InviteTeammatesModal,
 };
 
-export type ModalKey = "zoom" | "gcal" | "microsoft" | "whatsapp" | "account" | "summary" | "join" | "pricing" | null;
+export type ModalKey = "zoom" | "gcal" | "microsoft" | "whatsapp" | "account" | "summary" | "join" | "pricing" | "invite" | null;
 
 export function ModalHost({ modal, onClose }: { modal: ModalKey; onClose: () => void }) {
   return (
@@ -35,6 +37,7 @@ export function ModalHost({ modal, onClose }: { modal: ModalKey; onClose: () => 
       <SummaryPrefsModal open={modal === "summary"} onClose={onClose} />
       <JoinByLinkModal open={modal === "join"} onClose={onClose} />
       <PaywallModal open={modal === "pricing"} onClose={onClose} />
+      <InviteTeammatesModal open={modal === "invite"} onClose={onClose} />
     </>
   );
 }
