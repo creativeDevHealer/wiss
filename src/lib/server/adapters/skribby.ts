@@ -327,9 +327,13 @@ function liveSnapshot(botId: string, url: string): Promise<SkribbySnapshot> {
 // The adapter
 // ---------------------------------------------------------------------------
 
-/** The bot's picture: a public HTTPS image Skribby fetches itself. */
+/**
+ * The bot's picture: a public HTTPS image Skribby fetches itself, at most
+ * 1.5 MB. Not BOT_IMAGE_URL: the meeting cover PNG is 2.5 MB, so Skribby gets
+ * the same cover as a JPEG.
+ */
 function avatarUrl(): string | null {
-  const url = env.botImageUrl ?? (env.appUrl.startsWith("https://") ? `${env.appUrl.replace(/\/+$/, "")}/brand/wiss-meeting-cover-video.png` : null);
+  const url = env.skribbyAvatarUrl ?? (env.appUrl.startsWith("https://") ? `${env.appUrl.replace(/\/+$/, "")}/brand/wiss-meeting-cover-avatar.jpg` : null);
   return url && url.startsWith("https://") ? url : null;
 }
 
@@ -477,7 +481,8 @@ export function skribbyAdapter(): BotAdapter {
       let res = await create(true);
       // The picture is cosmetic: a create refused for it is sent again
       // without it, so the bot still joins on time.
-      if (avatar && (res.status === 400 || res.status === 422) && /bot_avatar/.test(await res.clone().text().catch(() => ""))) {
+      // Skribby refuses an oversized picture with 403, a malformed one with 422.
+      if (avatar && [400, 403, 413, 422].includes(res.status) && /avatar/i.test(await res.clone().text().catch(() => ""))) {
         log.warn("skribby refused the bot avatar; dispatching without it", { session_id: input.sessionId, status: res.status });
         res = await create(false);
       }

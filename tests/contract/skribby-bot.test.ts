@@ -122,7 +122,7 @@ test("dispatch creates a guest bot with the join message, live Hebrew, video and
     assert.equal(body.service, "gmeet");
     assert.equal(body.meeting_url, INPUT.joinUrl);
     assert.equal(body.bot_name, INPUT.displayName);
-    assert.equal(body.bot_avatar_url, "https://wiss.example.com/brand/wiss-meeting-cover-video.png");
+    assert.equal(body.bot_avatar_url, "https://wiss.example.com/brand/wiss-meeting-cover-avatar.jpg", "the cover as a JPEG: Skribby takes 1.5 MB at most");
     assert.equal(body.lang, "he");
     assert.equal(body.video, true);
     assert.equal(body.webhook_url, `https://wiss.example.com/api/v1/webhooks/skribby?session_id=${SESSION}`);
@@ -258,17 +258,23 @@ test("a refused create names only request fields, never the provider's words", a
 });
 
 test("a create refused for the bot's picture is sent again without it, so the bot still joins", async () => {
-  await withFetch([{ method: "POST", url: exact("/bot"), response: [
+  for (const refusal of [
     { status: 422, json: { message: "Invalid.", errors: { bot_avatar_url: ["The image could not be fetched."] } } },
-    created().response as { status: number; json: unknown },
-  ] }], async (mock) => {
-    assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: false });
-    const posts = mock.calls.filter((c) => c.method === "POST").map((c) => jsonBody(c));
-    assert.equal(posts.length, 2);
-    assert.ok(posts[0].bot_avatar_url);
-    assert.equal(posts[1].bot_avatar_url, undefined);
-    assert.equal(posts[1].initial_chat_message, posts[0].initial_chat_message);
-  });
+    // As production answered an oversized cover (2026-10-01).
+    { status: 403, json: { message: "The avatar file exceeds the maximum allowed size of 1.5 MB." } },
+  ]) {
+    await withFetch([{ method: "POST", url: exact("/bot"), response: [
+      refusal,
+      created().response as { status: number; json: unknown },
+    ] }], async (mock) => {
+      assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: false });
+      const posts = mock.calls.filter((c) => c.method === "POST").map((c) => jsonBody(c));
+      assert.equal(posts.length, 2, `retried after ${refusal.status}`);
+      assert.ok(posts[0].bot_avatar_url);
+      assert.equal(posts[1].bot_avatar_url, undefined);
+      assert.equal(posts[1].initial_chat_message, posts[0].initial_chat_message);
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------

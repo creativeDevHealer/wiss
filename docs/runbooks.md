@@ -64,6 +64,9 @@ provider is part of each stored bot id.
 - **Plan refusals.** A 403 is logged as `skribby refused the request` with
   Skribby's own wording. "Your plan does not allow the usage of addons" is the
   Free plan refusing video: upgrade to Pay As You Go, or set `SKRIBBY_VIDEO=false`.
+  The bot's picture must be at most 1.5 MB (`SKRIBBY_AVATAR_URL`, default the
+  cover as `/brand/wiss-meeting-cover-avatar.jpg`); a refused picture is
+  dropped and the create sent again, so it never stops a bot.
   The Free plan also refuses realtime models (only Audio Only and
   `groq/whisper-large-v3-turbo`).
 - **Recording.** WebM (video only for plans with video, and only while

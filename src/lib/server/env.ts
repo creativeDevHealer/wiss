@@ -198,6 +198,8 @@ export const env = {
    * that include video.
    */
   skribbyVideo: bool("SKRIBBY_VIDEO", true),
+  /** The bot's picture (public HTTPS, at most 1.5 MB). Unset: the meeting cover as a JPEG. */
+  skribbyAvatarUrl: read("SKRIBBY_AVATAR_URL"),
   /**
    * Stored accounts (Skribby dashboard, Settings -> Authenticated Accounts)
    * for meetings that refuse guests. The bot still tries as a guest first.
