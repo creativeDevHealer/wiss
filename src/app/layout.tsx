@@ -39,6 +39,9 @@ export async function generateMetadata(): Promise<Metadata> {
       template: `%s · ${brand.name}`,
     },
     description: t("common.metaDescription"),
+    verification: {
+      google: "7i41GHjCmfdkurg8HXpaRBJWjOg4uIB6eSXsvI_mVvE",
+    },
   };
 }
 
