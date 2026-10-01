@@ -173,6 +173,16 @@ export function subprocessors(facts: DeploymentFacts, locale: Locale = "he"): Su
       active: lower(facts.botProvider) === "attendee",
     },
     {
+      key: "skribby",
+      name: "Skribby",
+      role: tr("vexa.role"),
+      data: tr("vexa.data"),
+      location: where("skribby", null),
+      when: tr("vexa.when"),
+      category: "processor",
+      active: lower(facts.botProvider) === "skribby",
+    },
+    {
       key: "openai",
       name: "OpenAI",
       role: tr("openai.role"),

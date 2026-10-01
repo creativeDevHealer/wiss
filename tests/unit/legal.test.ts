@@ -57,6 +57,8 @@ test("the sub-processor list is complete (NFR-041)", () => {
     "supabase",
     "vexa",
     "meetstream",
+    "attendee",
+    "skribby",
     "openai",
     "deepgram",
     "resend",
@@ -104,4 +106,11 @@ test("MeetStream replaces Vexa in the active processor disclosure", () => {
   assert.equal(list.find((s) => s.key === "meetstream")?.active, true);
   assert.equal(list.find((s) => s.key === "meetstream")?.location, "EU");
   assert.equal(list.find((s) => s.key === "vexa")?.active, false);
+});
+
+test("Skribby replaces Attendee in the active processor disclosure", () => {
+  const list = subprocessors({ botProvider: "skribby", regions: "skribby=EU" });
+  assert.equal(list.find((s) => s.key === "skribby")?.active, true);
+  assert.equal(list.find((s) => s.key === "skribby")?.location, "EU");
+  assert.equal(list.find((s) => s.key === "attendee")?.active, false);
 });

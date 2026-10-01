@@ -11,6 +11,7 @@ import { notify } from "../notify";
 import { env } from "../env";
 import { log } from "../log";
 import { readLiveSnapshot } from "../live-transcripts";
+import { ownerZoomToken } from "../zoom-tokens";
 import { sha256 } from "../crypto";
 import { ProblemError, type FailureCode } from "../problem";
 import { chunkKey, MAX_UPLOAD_BYTES } from "../api/capture";
@@ -86,6 +87,8 @@ const dispatchBot: Handler = async (payload) => {
       joinMessage: await joinMessageForSession(session),
       recordVideo: !!session.features?.video,
       attempt,
+      // Asked for only by a provider that signs a bot in to a Zoom meeting refusing guests.
+      ownerZoomToken: (type) => ownerZoomToken(session.owner_user_id, type, sessionId),
     });
   } catch (err) {
     if (err instanceof BotError && !err.retryable) {
@@ -782,10 +785,13 @@ const scanCaptures: Handler = () => scanSessions(IN_MEETING);
 // ---------------------------------------------------------------------------
 // capture.bot_event — a signed provider webhook, applied. §8.2, §15.4
 // ---------------------------------------------------------------------------
+/** Providers whose events name their bot (data.bot_id) and the session Wiss registered them for. */
+const BOT_ID_PROVIDERS = new Set(["meetstream", "attendee", "skribby"]);
+
 function meetingIdOf(payload: Record<string, unknown>, provider: string): string | null {
   const data = (payload.data ?? {}) as Record<string, unknown>;
   const meeting = (payload.meeting ?? data.meeting ?? {}) as Record<string, unknown>;
-  const candidate = provider === "meetstream" || provider === "attendee" ? data.bot_id : meeting.id ?? payload.meeting_id ?? data.meeting_id ?? data.id;
+  const candidate = BOT_ID_PROVIDERS.has(provider) ? data.bot_id : meeting.id ?? payload.meeting_id ?? data.meeting_id ?? data.id;
   if (candidate === undefined || candidate === null) return null;
   const id = String(candidate);
   return /^[\w-]{1,64}$/.test(id) ? id : null;
@@ -796,7 +802,7 @@ const handleBotEvent: Handler = async (payload) => {
   const event = await withService((db) =>
     // Tenant predicate: the webhook event's primary key; it names no tenant until resolved below.
     db.maybe<{ id: string; provider: string; payload: Record<string, unknown>; applied_at: Date | null }>(
-      "select id, provider, payload, applied_at from app.webhook_events where id = $1 and provider in ('vexa', 'meetstream', 'attendee')",
+      "select id, provider, payload, applied_at from app.webhook_events where id = $1 and provider in ('vexa', 'meetstream', 'attendee', 'skribby')",
       [eventId],
     ),
   );
@@ -811,7 +817,7 @@ const handleBotEvent: Handler = async (payload) => {
 
   const meetingId = meetingIdOf(event.payload, event.provider);
   if (!meetingId) {
-    if (event.provider === "meetstream" || event.provider === "attendee") {
+    if (BOT_ID_PROVIDERS.has(event.provider)) {
       await markApplied("missing bot id");
       return { skipped: "missing_bot_id" };
     }
@@ -847,7 +853,7 @@ const handleBotEvent: Handler = async (payload) => {
     await markApplied("no session for meeting");
     return { skipped: "no_session" };
   }
-  if ((event.provider === "meetstream" || event.provider === "attendee") && event.payload.session_id && event.payload.session_id !== session.id) {
+  if (BOT_ID_PROVIDERS.has(event.provider) && event.payload.session_id && event.payload.session_id !== session.id) {
     await markApplied("callback session mismatch");
     return { skipped: "session_mismatch" };
   }

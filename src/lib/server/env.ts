@@ -120,7 +120,8 @@ export const env = {
   signedUrlTtlSeconds: int("SIGNED_URL_TTL_SECONDS", 900), // 15 min, §6.3
 
   // --- meeting bots [pipeline] ---------------------------------------------
-  // MeetStream for new meetings; Vexa remains available for older sessions.
+  // BOT_PROVIDER picks the provider for new meetings (skribby, attendee,
+  // meetstream, vexa, browser); a session already dispatched keeps its own.
   // The stub is selected only by USE_STUB_PROVIDERS, never by an absent key.
   botProvider: (read("BOT_PROVIDER") ?? "none").toLowerCase(),
   browserRecorderApiUrl: read("BROWSER_RECORDER_API_URL"),
@@ -174,6 +175,29 @@ export const env = {
   // from the recording after the meeting either way.
   attendeeTranscription: (["captions", "deepgram", "none"] as const).find((p) => p === read("ATTENDEE_TRANSCRIPTION")) ?? "captions",
   attendeeDeepgramModel: read("ATTENDEE_DEEPGRAM_MODEL") ?? "nova-3",
+  // --- Skribby (hosted meeting bots) --------------------------------------
+  /** The EU region by default; https://platform-jp.skribby.io/api/v1 for an account in Japan. */
+  skribbyApiUrl: (read("SKRIBBY_API_URL") ?? "https://platform.skribby.io/api/v1").replace(/\/+$/, ""),
+  skribbyApiKey: read("SKRIBBY_API_KEY"),
+  /**
+   * The webhook signing secret (Skribby dashboard, Settings -> Webhook
+   * Settings). Unset = the webhook endpoint refuses (503) and capture_scan
+   * polls instead. Skribby sends each status change once and never retries,
+   * so the polling stays on either way.
+   */
+  skribbyWebhookSecret: read("SKRIBBY_WEBHOOK_SECRET"),
+  /**
+   * What transcribes a meeting live. A realtime model is what gives the live
+   * transcript and the assistant their lines; Soniox's handles Hebrew and can
+   * detect the language itself when a session names none.
+   */
+  skribbyTranscriptionModel: read("SKRIBBY_TRANSCRIPTION_MODEL") ?? "soniox/stt-rt-v5",
+  /**
+   * Stored accounts (Skribby dashboard, Settings -> Authenticated Accounts)
+   * for meetings that refuse guests. The bot still tries as a guest first.
+   */
+  skribbyMeetAccountId: read("SKRIBBY_MEET_ACCOUNT_ID"),
+  skribbyTeamsAccountId: read("SKRIBBY_TEAMS_ACCOUNT_ID"),
   vexaApiUrl: (read("VEXA_API_URL") ?? "https://api.cloud.vexa.ai").replace(/\/+$/, ""),
   /**
    * Vexa's hosted keys are scoped, and a hosted account gets two. The Bot key
@@ -430,6 +454,7 @@ export function capabilities() {
       (env.botProvider === "browser" && !!env.browserRecorderApiUrl && !!env.browserRecorderApiKey) ||
       (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
       (env.botProvider === "attendee" && !!env.attendeeApiKey) ||
+      (env.botProvider === "skribby" && !!env.skribbyApiKey) ||
       (env.botProvider === "vexa" &&
         !!env.vexaApiKey &&
         (!env.vexaApiKey.startsWith("vxa_bot_") || !!env.vexaTranscriptionApiKey)),
@@ -439,12 +464,14 @@ export function capabilities() {
       (env.botProvider === "meetstream" &&
         (!!env.meetstreamWebhookSecret || (!!env.meetstreamCallbackSecret && env.appUrl.startsWith("https://")))) ||
       (env.botProvider === "attendee" && !!env.attendeeWebhookSecret && env.appUrl.startsWith("https://")) ||
+      (env.botProvider === "skribby" && !!env.skribbyWebhookSecret && env.appUrl.startsWith("https://")) ||
       (env.botProvider === "vexa" && !!env.vexaWebhookSecret),
     /** [pipeline] FR-CAP-042: an in-meeting chat announcement is only possible where the provider exposes chat. */
     botAnnouncements:
       (env.botProvider === "browser" && !!env.browserRecorderApiUrl && !!env.browserRecorderApiKey) ||
       (env.botProvider === "meetstream" && !!env.meetstreamApiKey) ||
       (env.botProvider === "attendee" && !!env.attendeeApiKey) ||
+      (env.botProvider === "skribby" && !!env.skribbyApiKey) ||
       (env.botProvider === "vexa" && !!env.vexaApiKey && env.vexaChatEnabled),
     /** [pipeline] §24: a secondary recogniser is configured for ASR outages. */
     transcriptionFallback:

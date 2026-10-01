@@ -165,6 +165,8 @@ const ROUTES = {
   // Attendee bot-level webhooks: state changes, live transcript, participants.
   "webhooks/attendee":                 ["api/attendee-webhook", { POST: "POST_attendeeWebhook" }],
   "webhooks/attendee/zoom-tokens":     ["api/attendee-webhook", { POST: "POST_attendeeZoomTokens" }],
+  // Skribby bot webhooks: status changes (live data is read from its WebSocket snapshot).
+  "webhooks/skribby":                  ["api/skribby-webhook", { POST: "POST_skribbyWebhook" }],
   // Meetings added, edited and deleted in Wiss only — never written to the
   // provider (FR-INT-002) — and "sync now" for the caller's own calendars.
   "calendar/events":                   ["api/integrations", { GET: "GET_calendarEvents", POST: "POST_calendarEvent" }],

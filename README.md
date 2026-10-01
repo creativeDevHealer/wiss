@@ -10,7 +10,7 @@ requirements). Section references in the code (`§7.1`) point at the first;
 `FR-`/`NFR-` identifiers at the second.
 
 Next.js 16 · React 19 · Tailwind 4 · Postgres 17 (Supabase) · TypeScript ·
-MeetStream meeting bots · ffmpeg.
+Skribby meeting bots · ffmpeg.
 
 The interface is Hebrew (right-to-left) by default and fully available in
 English (left-to-right), chosen per user in Settings → General and independent
@@ -115,7 +115,7 @@ src/lib/server/
   notify.ts       in-app + email notifications, per-event per-channel preferences
   realtime/       the live assistant: trigger pipeline, rate limits, SSE hub (§12)
   workers/        every queue handler, one module per area, merged by index.ts
-  adapters/       bot (MeetStream; legacy Vexa), ASR, LLM, embeddings, delivery, PSP — each behind an interface
+  adapters/       bot (Skribby; Attendee, MeetStream, legacy Vexa), ASR, LLM, embeddings, delivery, PSP — each behind an interface
   api/            route handlers, bound to paths by scripts/gen-routes.mjs
 
 src/lib/
@@ -207,7 +207,16 @@ stage past its §5.3 ceiling is marked delayed and the workspace says so.
 Failures carry a code from the closed set in appendix 25.1 — never a raw
 provider string.
 
-**Meeting bots use MeetStream.** Dispatch sends a stable session deduplication
+**Meeting bots use Skribby** (`BOT_PROVIDER=skribby`). Bots join Zoom, Teams and
+Meet as guests through the web client, so no Zoom Marketplace app is needed for
+meetings other accounts host. Live lines come from a realtime model
+(`SKRIBBY_TRANSCRIPTION_MODEL`, Soniox by default) and are read from Skribby's
+WebSocket snapshot on each poll; status changes arrive by signed webhook, with
+capture_scan polling as the backstop. See the Skribby section of
+[docs/runbooks.md](docs/runbooks.md). Meetings dispatched under an earlier
+provider finish with it.
+
+**MeetStream (an earlier provider).** Dispatch sends a stable session deduplication
 key so sequential retries return the same bot. The provider does not serialize
 simultaneous first requests; dispatch must remain on the job queue.
 Bots send `BOT_IMAGE_URL` (the Wiss meeting cover at

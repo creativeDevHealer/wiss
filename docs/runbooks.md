@@ -27,11 +27,69 @@ drops; `ops.mjs dead --queue capture.dispatch` fills.
 
 **Response.** Page.
 
-### Attendee (current provider)
+### Skribby (current provider)
 
-The bot provider is Attendee hosted (`BOT_PROVIDER=attendee`), configured with
-`ATTENDEE_API_KEY`. Sessions dispatched under an earlier provider keep it: the
+The bot provider is Skribby (`BOT_PROVIDER=skribby`), configured with
+`SKRIBBY_API_KEY`. Sessions dispatched under an earlier provider keep it: the
 provider is part of each stored bot id.
+
+- **Joining.** Bots join Zoom, Teams and Meet through the platform's web client,
+  as guests, so Zoom meetings other accounts host need no Zoom Marketplace app.
+  A meeting that refuses guests (`auth_required`, failing `meeting_locked`) needs
+  a signed-in bot: for Zoom, Wiss sends a ZAK from the owner's Zoom connection
+  (`GET /users/me/token?type=zak`, logged as `zoom token …` when refused); for
+  Meet and Teams, a stored account (`SKRIBBY_MEET_ACCOUNT_ID`,
+  `SKRIBBY_TEAMS_ACCOUNT_ID`; Teams accounts need MFA off). Skribby tries as a
+  guest first either way. A Zoom link must carry its passcode (`?pwd=`), or the
+  bot fails `not_admitted` at once. `bot_detected` means the platform blocked
+  the bot; Skribby retries three times on fresh addresses before giving up
+  (`join_timeout`).
+- **Webhooks.** Each bot is created with `/api/v1/webhooks/skribby?session_id=<id>`
+  when `SKRIBBY_WEBHOOK_SECRET` is set (Settings > Webhook Settings) and
+  `APP_URL` is HTTPS. Only `status_update` is sent, once, never retried:
+  capture_scan's polling is the backstop. Deliveries are verified against
+  `X-Skribby-Signature` and a timestamp within five minutes; a 401 in the logs
+  means the secret does not match or the server clock is off.
+- **Live transcript.** Skribby sends live lines, participants and chat only over
+  a WebSocket. Wiss does not hold one open: it connects, reads the `connected`
+  snapshot (the meeting so far), and disconnects, on each live-view poll and
+  capture scan (one connection serves several readers for 5 s). The model is
+  `SKRIBBY_TRANSCRIPTION_MODEL` (`soniox/stt-rt-v5`: Hebrew, and it detects the
+  language when a session names none). Other realtime models need a language;
+  Wiss sends `ASR_DEFAULT_LANGUAGE`. Early lines can carry "Speaker 1" until
+  Skribby matches voices to names; Wiss keeps those unnamed. The transcript of
+  record is Skribby's final one (`TRANSCRIPT_SOURCE` unset is `provider`);
+  `TRANSCRIPT_SOURCE=recogniser` transcribes the recording with
+  `ASR_BATCH_PROVIDER` instead.
+- **Recording.** WebM (video only for plans with video), fetched once the bot
+  reaches `finished`; `leaving`, `processing` and `transcribing` keep the session
+  capturing. Skribby's copy expires (`recording_available_until`); Wiss streams
+  it into `media-raw` when the meeting is collected.
+- **Join message.** Passed as `initial_chat_message`; Skribby posts it once in.
+  Further chat is a `chat-message` action on the full-access WebSocket (the REST
+  chat endpoint is deprecated).
+- **Leaving.** Skribby leaves by itself: `last_person_detection`
+  (`BOT_EMPTY_LEAVE_SECONDS`, rounded up to minutes), `empty_meeting_timeout`
+  (`BOT_NO_ONE_JOINED_SECONDS`), `waiting_room_timeout`
+  (`BOT_WAITING_ROOM_SECONDS`; over 10 minutes Skribby can charge for the wait),
+  and `time_limit` 121 minutes. `silence_detection` is off: silence alone never
+  ends a meeting. Skribby cannot tell another notetaker from a person, so Wiss's
+  presence check (from the snapshot, by name) leaves a room only bots remain in.
+- **Capacity.** Skribby limits concurrent bots per organisation (Free 3, PAYG 25).
+  At the limit a create is refused with 403 (`concurrency_limit` in the log) and
+  the dispatch job retries.
+- **Duplicates.** Skribby has no deduplication key. A create whose answer was
+  lost to a timeout is retried and can leave a second bot in the meeting; stop
+  the stray one from Skribby's dashboard.
+- **Diagnosis.** Status changes are logged as `skribby bot state` / `skribby bot exit`
+  with `new_status`, `old_status` and `stop_reason`. 401 on dispatch means the
+  API key needs attention.
+- **Rollback.** Restore `BOT_PROVIDER=attendee` and redeploy. New meetings use
+  Attendee; bots already dispatched finish with Skribby.
+
+### Attendee (previous provider)
+
+Attendee hosted (`BOT_PROVIDER=attendee`) is configured with `ATTENDEE_API_KEY`.
 
 - **Webhooks.** Each bot is created with its own webhook,
   `/api/v1/webhooks/attendee?session_id=<id>`, for `bot.state_change`,

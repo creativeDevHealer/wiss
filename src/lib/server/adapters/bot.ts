@@ -6,13 +6,15 @@ import { parseMeetingUrl } from "../meetingLinks";
 import { noteRefusal, readRefusal, transportKind } from "./failure";
 import { meetstreamAdapter } from "./meetstream";
 import { attendeeAdapter } from "./attendee";
+import { skribbyAdapter } from "./skribby";
 import { browserRecorderAdapter } from "./browser-recorder";
 
 /**
  * Meeting bot adapter. §8.2, [ADR-02], [ADR-09]
  *
- * A bot joins Zoom, Meet or Teams on the user's behalf. MeetStream is
- * the current provider; Vexa handles remain readable during migration.
+ * A bot joins Zoom, Meet or Teams on the user's behalf. Skribby is the
+ * current provider; Attendee, MeetStream and Vexa handles stay readable, so a
+ * meeting dispatched before a switch finishes with the provider it started on.
  * "Call ended" must never be confused with "recording ready".
  *
  * Everything provider-specific stops at the adapters. The provider's status
@@ -60,6 +62,12 @@ export interface BotDispatchInput {
   joinMessage?: string | null;
   /** Enabled only when the workspace plan includes video retention. */
   recordVideo?: boolean;
+  /**
+   * A short-lived token from the session owner's own Zoom connection, for a
+   * provider that signs its bot in when a Zoom meeting refuses guests. Null
+   * without a usable connection. Never logged.
+   */
+  ownerZoomToken?: (type: "zak") => Promise<string | null>;
   /**
    * Set on a user's retry (sessions.ts retrySession), absent on the first
    * dispatch. A retry is a new bot: it must not be deduplicated onto the one
@@ -899,6 +907,7 @@ export function bot(externalBotId?: string | null): BotAdapter {
   const adapter = provider === "stub" ? stubAdapter()
     : provider === "meetstream" ? meetstreamAdapter()
     : provider === "attendee" ? attendeeAdapter()
+    : provider === "skribby" ? skribbyAdapter()
     : provider === "browser" ? browserRecorderAdapter()
     : provider === "vexa" ? vexaAdapter()
     : noneAdapter();
