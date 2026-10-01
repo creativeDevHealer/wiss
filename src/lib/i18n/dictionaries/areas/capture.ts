@@ -893,6 +893,7 @@ export const captureHe = {
     mainNav: "ניווט ראשי",
     toDark: "מעבר למצב כהה",
     toLight: "מעבר למצב בהיר",
+    profile: "הגדרות פרופיל",
     quota: {
       details: "פרטים",
       loadFailed: "לא הצלחנו לטעון את המכסה.",
@@ -2113,6 +2114,7 @@ export const captureEn: Mirror<typeof captureHe> = {
     mainNav: "Main navigation",
     toDark: "Switch to dark mode",
     toLight: "Switch to light mode",
+    profile: "Profile settings",
     quota: {
       details: "Details",
       loadFailed: "We couldn't load your hours.",

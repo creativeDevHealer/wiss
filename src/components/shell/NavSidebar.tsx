@@ -98,12 +98,19 @@ export function NavSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <div className="flex items-center gap-2 border-t border-[var(--line)] px-4 py-3">
         {hydrated ? (
-          <>
+          // The profile lives on the General tab.
+          <Link
+            href="/settings?tab=general"
+            onClick={onNavigate}
+            title={t("cap.nav.profile")}
+            className="-m-1 flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1 transition hover:bg-[var(--sunken)]"
+          >
             <Avatar name={user.displayName} url={user.avatarUrl} />
             <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-semibold text-[var(--ink)]">
               <bdi>{user.displayName}</bdi>
             </span>
-          </>
+            <span className="sr-only">{t("cap.nav.profile")}</span>
+          </Link>
         ) : (
           <>
             <Skeleton w={30} h={30} circle />
