@@ -193,6 +193,12 @@ export const env = {
    */
   skribbyTranscriptionModel: read("SKRIBBY_TRANSCRIPTION_MODEL") ?? "soniox/stt-rt-v5",
   /**
+   * Video is a paid Skribby add-on, refused on its Free plan ("Your plan does
+   * not allow the usage of addons"). false records audio only, even for plans
+   * that include video.
+   */
+  skribbyVideo: bool("SKRIBBY_VIDEO", true),
+  /**
    * Stored accounts (Skribby dashboard, Settings -> Authenticated Accounts)
    * for meetings that refuse guests. The bot still tries as a guest first.
    */

@@ -450,7 +450,7 @@ export function skribbyAdapter(): BotAdapter {
           bot_name: input.displayName,
           ...(withAvatar && avatar ? { bot_avatar_url: avatar } : {}),
           ...(lang ? { lang } : {}),
-          video: !!input.recordVideo,
+          video: !!input.recordVideo && env.skribbyVideo,
           ...(webhookUrl ? { webhook_url: webhookUrl } : {}),
           custom_metadata: {
             wiss_session_id: input.sessionId,

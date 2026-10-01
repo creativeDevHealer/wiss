@@ -61,7 +61,13 @@ provider is part of each stored bot id.
   record is Skribby's final one (`TRANSCRIPT_SOURCE` unset is `provider`);
   `TRANSCRIPT_SOURCE=recogniser` transcribes the recording with
   `ASR_BATCH_PROVIDER` instead.
-- **Recording.** WebM (video only for plans with video), fetched once the bot
+- **Plan refusals.** A 403 is logged as `skribby refused the request` with
+  Skribby's own wording. "Your plan does not allow the usage of addons" is the
+  Free plan refusing video: upgrade to Pay As You Go, or set `SKRIBBY_VIDEO=false`.
+  The Free plan also refuses realtime models (only Audio Only and
+  `groq/whisper-large-v3-turbo`).
+- **Recording.** WebM (video only for plans with video, and only while
+  `SKRIBBY_VIDEO` is not `false`), fetched once the bot
   reaches `finished`; `leaving`, `processing` and `transcribing` keep the session
   capturing. Skribby's copy expires (`recording_available_until`); Wiss streams
   it into `media-raw` when the meeting is collected.

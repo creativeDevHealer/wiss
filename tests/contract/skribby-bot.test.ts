@@ -15,6 +15,7 @@ import { bot, BotError } from "../../src/lib/server/adapters/bot";
 import { mapSkribbyBot, parseSkribbySegments, skribbyLanguage, skribbySockets, verifySkribbySignature } from "../../src/lib/server/adapters/skribby";
 import { POST_skribbyWebhook } from "../../src/lib/server/api/skribby-webhook";
 import { encryptSecret } from "../../src/lib/server/crypto";
+import { env } from "../../src/lib/server/env";
 import { QUEUES } from "../../src/lib/server/jobs";
 import { captureHandlers } from "../../src/lib/server/workers/capture";
 import { ownerZoomToken } from "../../src/lib/server/zoom-tokens";
@@ -182,6 +183,17 @@ test("an audio-only plan records audio; no language lets Soniox detect it; a ret
     await bot().dispatch({ ...INPUT, language: "en" });
     assert.equal(createBody(mock).lang, "en");
   });
+  // SKRIBBY_VIDEO=false: audio only even for a plan with video (Skribby's Free plan refuses the add-on).
+  const settings = env as { skribbyVideo: boolean };
+  settings.skribbyVideo = false;
+  try {
+    await withFetch([created()], async (mock) => {
+      await bot().dispatch({ ...INPUT, recordVideo: true });
+      assert.equal(createBody(mock).video, false);
+    });
+  } finally {
+    settings.skribbyVideo = true;
+  }
   // Every other realtime model needs a language: Wiss's default.
   assert.equal(skribbyLanguage(null, "deepgram/nova-3-multilingual-realtime"), "he");
   assert.equal(skribbyLanguage("en", "deepgram/nova-3-multilingual-realtime"), "en");
