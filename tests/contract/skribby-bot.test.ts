@@ -211,6 +211,18 @@ test("a refused create names only request fields, never the provider's words", a
     assert.equal(err.retryable, true);
     assert.match(err.message, /concurrency_limit/);
   });
+  // The Free plan refuses a realtime model, and refuses everything past its monthly hours.
+  for (const [message, reason] of [
+    ["The selected transcription model is not available on your plan.", "plan_refused"],
+    ["You have exceeded your monthly bot hours limit.", "monthly_hours_exceeded"],
+    ["Forbidden.", "forbidden"],
+  ]) {
+    await withFetch([{ method: "POST", url: exact("/bot"), response: { status: 403, json: { message } } }], async () => {
+      const err = await rejection(bot().dispatch(INPUT)) as BotError;
+      assert.equal(err.retryable, false);
+      assert.equal(err.message, `skribby dispatch 403 (${reason})`);
+    });
+  }
   await withFetch([{ method: "POST", url: exact("/bot"), response: { status: 503, text: "upstream down" } }], async () => {
     assert.equal((await rejection(bot().dispatch(INPUT)) as BotError).retryable, true);
   });

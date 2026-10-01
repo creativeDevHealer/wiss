@@ -351,8 +351,16 @@ export function skribbyAdapter(): BotAdapter {
   async function refusal(res: Response, action: string, text?: string): Promise<BotError> {
     const body = text ?? await res.text().catch(() => "");
     if (res.status === 401) return new BotError("internal_error", "provider refused the credentials (401)", false);
-    // At the plan's concurrent-bot limit nothing is created or queued; another attempt can succeed.
-    if (res.status === 403 && /limit of concurrent/i.test(body)) return new BotError("internal_error", `skribby ${action} 403 (concurrency_limit)`, true);
+    if (res.status === 403) {
+      // A plan refusal, named by a fixed code. At the concurrent-bot limit
+      // nothing is created or queued, so another attempt can succeed; the
+      // Free plan's hours and models are the account's to change.
+      const reason = /limit of concurrent/i.test(body) ? "concurrency_limit"
+        : /monthly bot hours/i.test(body) ? "monthly_hours_exceeded"
+        : /model|plan/i.test(body) ? "plan_refused"
+        : "forbidden";
+      return new BotError("internal_error", `skribby ${action} 403 (${reason})`, reason === "concurrency_limit");
+    }
     const retryable = res.status === 408 || res.status === 429 || res.status >= 500;
     const parsed = parseObject(body);
     const errors = parsed?.errors && typeof parsed.errors === "object" ? Object.keys(parsed.errors as Record<string, unknown>) : [];
