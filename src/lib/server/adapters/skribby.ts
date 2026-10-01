@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { env } from "../env";
 import { parseMeetingUrl } from "../meetingLinks";
 import { problem, type FailureCode } from "../problem";
-import { log } from "../log";
+import { log, redactString } from "../log";
 import { downloadArtifact, openRecording } from "./artifact";
 import { looksLikeBot } from "./attendee";
 import {
@@ -350,6 +350,7 @@ export function skribbyAdapter(): BotAdapter {
   /** A refusal as a BotError. A 400 or 422 names the request fields it objects to, from a fixed list. */
   async function refusal(res: Response, action: string, text?: string): Promise<BotError> {
     const body = text ?? await res.text().catch(() => "");
+    const parsed = parseObject(body);
     if (res.status === 401) return new BotError("internal_error", "provider refused the credentials (401)", false);
     if (res.status === 403) {
       // A plan refusal, named by a fixed code. At the concurrent-bot limit
@@ -357,12 +358,20 @@ export function skribbyAdapter(): BotAdapter {
       // Free plan's hours and models are the account's to change.
       const reason = /limit of concurrent/i.test(body) ? "concurrency_limit"
         : /monthly bot hours/i.test(body) ? "monthly_hours_exceeded"
-        : /model|plan/i.test(body) ? "plan_refused"
+        : /video/i.test(body) ? "plan_refused_video"
+        : /model|transcri/i.test(body) ? "plan_refused_model"
+        : /plan/i.test(body) ? "plan_refused"
         : "forbidden";
+      // Skribby's 403s are its own account and plan notices, not meeting
+      // content: the operator log keeps the wording, redacted and short.
+      const said = typeof parsed?.message === "string" ? parsed.message : body;
+      log.warn("skribby refused the request", {
+        action, status: 403, reason,
+        provider_text: redactString(said.split(env.skribbyApiKey ?? "\u0000").join("[key]").replace(/\s+/g, " ").slice(0, 200)),
+      });
       return new BotError("internal_error", `skribby ${action} 403 (${reason})`, reason === "concurrency_limit");
     }
     const retryable = res.status === 408 || res.status === 429 || res.status >= 500;
-    const parsed = parseObject(body);
     const errors = parsed?.errors && typeof parsed.errors === "object" ? Object.keys(parsed.errors as Record<string, unknown>) : [];
     const named = KNOWN_FIELDS.filter((field) => errors.some((key) => key === field || key.startsWith(`${field}.`)));
     const detail = res.status === 400 || res.status === 422 ? `validation_failed${named.length ? `; fields=${named.join(",")}` : ""}` : "";

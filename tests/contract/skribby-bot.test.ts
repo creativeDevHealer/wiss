@@ -213,7 +213,9 @@ test("a refused create names only request fields, never the provider's words", a
   });
   // The Free plan refuses a realtime model, and refuses everything past its monthly hours.
   for (const [message, reason] of [
-    ["The selected transcription model is not available on your plan.", "plan_refused"],
+    ["The selected transcription model is not available on your plan.", "plan_refused_model"],
+    ["Video recording is not available on your plan.", "plan_refused_video"],
+    ["Upgrade your plan to use this feature.", "plan_refused"],
     ["You have exceeded your monthly bot hours limit.", "monthly_hours_exceeded"],
     ["Forbidden.", "forbidden"],
   ]) {
@@ -223,6 +225,21 @@ test("a refused create names only request fields, never the provider's words", a
       assert.equal(err.message, `skribby dispatch 403 (${reason})`);
     });
   }
+  // The operator log keeps Skribby's own wording of a 403, never the key.
+  const lines: string[] = [];
+  const error = console.error;
+  console.error = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+  try {
+    await withFetch([{ method: "POST", url: exact("/bot"), response: { status: 403, json: { message: "Key test-skribby-key: video is not available on the Free plan." } } }], async () => {
+      await rejection(bot().dispatch(INPUT));
+    });
+  } finally {
+    console.error = error;
+  }
+  const logged = lines.find((l) => l.includes("skribby refused the request"));
+  assert.ok(logged, "the refusal is logged");
+  assert.match(logged!, /video is not available on the Free plan/);
+  assert.equal(logged!.includes("test-skribby-key"), false);
   await withFetch([{ method: "POST", url: exact("/bot"), response: { status: 503, text: "upstream down" } }], async () => {
     assert.equal((await rejection(bot().dispatch(INPUT)) as BotError).retryable, true);
   });
