@@ -362,6 +362,12 @@ test("an unreadable snapshot is not an empty room; a finished bot is read from i
       assert.ok(await rejection(bot().participants(ID)) instanceof BotError);
     });
   });
+  // No realtime features (Skribby's Free plan): mid-meeting there is no snapshot
+  // at all, and an empty list must not end the meeting as "nobody came".
+  await withFetch([detail({ ...recording, websocket_url: null, websocket_read_only_url: null })], async () => {
+    assert.ok(await rejection(bot().participants(ID)) instanceof BotError);
+    assert.equal(await bot().presence!(ID), null);
+  });
   await withSockets(() => assert.fail("a finished bot has no live connection to read"), async (opened) => {
     await withFetch([detail({ status: "finished", participants: [{ name: "Maya Levi" }, { name: "Maya Levi" }, { name: " " }] })], async () => {
       assert.deepEqual(await bot().participants(ID), [{ name: "Maya Levi", email: null, source: null, response: null }]);

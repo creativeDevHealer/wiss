@@ -555,9 +555,14 @@ export function skribbyAdapter(): BotAdapter {
     async participants(id) {
       const value = await details(id);
       let names = participantNames(value.participants, "name");
-      const live = names.length ? null : snapshotOf(value);
-      // Unknown is not empty: a failed snapshot throws, and capture keeps waiting.
-      if (live) names = participantNames((await live).participants, "participantName");
+      if (!names.length && LIVE.has(value.status)) {
+        // Unknown is not empty: mid-meeting, only the live snapshot can say
+        // nobody came. Without one (no realtime features, as on Skribby's Free
+        // plan) or when it fails, this throws and capture keeps waiting.
+        const live = snapshotOf(value);
+        if (!live) throw new BotError("internal_error", "skribby participants unknown mid-meeting", true);
+        names = participantNames((await live).participants, "participantName");
+      }
       return names.map((name) => ({ name, email: null, source: null, response: null }));
     },
 

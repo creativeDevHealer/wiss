@@ -779,10 +779,10 @@ export const captureHe = {
       never: "שינוי או מחיקה של אירועים, Gmail, Drive או אנשי קשר",
     },
     microsoft: {
-      title: "חיבור Microsoft Teams",
+      title: "חיבור יומן Outlook",
       redirecting: "מעבירים ל־Microsoft…",
       cta: "התחברות ל־Microsoft",
-      body: "אחרי החיבור, {brand} יראה פגישות עתידיות ביומן Microsoft ויצטרף אוטומטית לפגישות {teams} עם קישור.",
+      body: "אחרי החיבור, {brand} יראה פגישות עתידיות ביומן Outlook ויצטרף אוטומטית לפגישות עם קישור Zoom, Meet או Teams.",
       reads: "פגישות עתידיות, קישורי הצטרפות וכתובות המייל של המוזמנים",
       never: "שינוי או מחיקה של אירועים, הודעות Outlook, קבצים או צ׳אטים ב־Teams",
     },
@@ -951,7 +951,7 @@ export const captureHe = {
   rail: {
     zoom: "זום",
     gcal: "יומן גוגל",
-    teams: "Microsoft Teams",
+    outlook: "יומן Outlook",
     whatsapp: "וואטסאפ",
     invite: "הזמנת חברי צוות",
     inviteHint: "שיתוף גישה לפגישות",
@@ -2000,10 +2000,10 @@ export const captureEn: Mirror<typeof captureHe> = {
       never: "Changing or deleting events, Gmail, Drive or contacts",
     },
     microsoft: {
-      title: "Connect Microsoft Teams",
+      title: "Connect Outlook Calendar",
       redirecting: "Taking you to Microsoft…",
       cta: "Sign in to Microsoft",
-      body: "Once connected, {brand} sees upcoming meetings in your Microsoft calendar and automatically joins {teams} meetings that have a link.",
+      body: "Once connected, {brand} sees upcoming meetings in your Outlook calendar and automatically joins those with a Zoom, Meet or Teams link.",
       reads: "Upcoming meetings, join links and invitees' email addresses",
       never: "Changing or deleting events, Outlook messages, files, or Teams chats",
     },
@@ -2172,7 +2172,7 @@ export const captureEn: Mirror<typeof captureHe> = {
   rail: {
     zoom: "Zoom",
     gcal: "Google Calendar",
-    teams: "Microsoft Teams",
+    outlook: "Outlook Calendar",
     whatsapp: "WhatsApp",
     invite: "Invite teammates",
     inviteHint: "Share access to meetings",

@@ -276,7 +276,7 @@ export const he = {
       sub: "{brand} יצטרף אוטומטית לפגישות שלך",
       meet: "Google Meet",
       zoom: "Zoom",
-      teams: "Microsoft Teams",
+      outlook: "יומן Outlook",
       connectLabel: "חיבור {name}",
       connected: "מחובר",
       connecting: "מעבירים…",

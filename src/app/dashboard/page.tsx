@@ -18,7 +18,7 @@ import { PaywallModal } from "@/components/modals";
 import { ConnectCalendarModal, ConnectMicrosoftModal, ConnectZoomModal } from "@/components/modals/connect";
 import { ButtonLink } from "@/components/ui/Button";
 import { IconBadge } from "@/components/ui/primitives";
-import { GCalMark, TeamsMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { MeetingRow } from "@/components/meetings/MeetingRow";
 import { CalendarMeetingRow } from "@/components/meetings/CalendarMeetingRow";
 import {
@@ -310,7 +310,7 @@ function DashboardBody() {
                     <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
                   ) : null}
                   {!microsoftConnected ? (
-                    <HeroConnect icon={<TeamsMark size={17} />} label={t("mtg.dashboard.connectTeams")} onClick={() => setConnectModal("microsoft")} />
+                    <HeroConnect icon={<OutlookMark size={17} />} label={t("mtg.dashboard.connectOutlook")} onClick={() => setConnectModal("microsoft")} />
                   ) : null}
                   {!zoomConnected ? (
                     <HeroConnect icon={<ZoomMark size={17} />} label={t("mtg.dashboard.connectZoom")} onClick={() => setConnectModal("zoom")} />

@@ -281,7 +281,7 @@ export const en: Mirror<typeof he> = {
       sub: "{brand} will join your meetings automatically",
       meet: "Google Meet",
       zoom: "Zoom",
-      teams: "Microsoft Teams",
+      outlook: "Outlook Calendar",
       connectLabel: "Connect {name}",
       connected: "Connected",
       connecting: "Redirecting…",

@@ -131,7 +131,7 @@ export function IntegrationsTab() {
     modal: Exclude<Modal, null>;
   }[] = [
     { kind: "google_calendar", label: t("cap.rail.gcal"), scopes: t("cap.integrationsTab.scopes.google_calendar"), modal: "gcal" },
-    { kind: "microsoft", label: t("cap.rail.teams"), scopes: t("cap.integrationsTab.scopes.microsoft"), modal: "microsoft" },
+    { kind: "microsoft", label: t("cap.rail.outlook"), scopes: t("cap.integrationsTab.scopes.microsoft"), modal: "microsoft" },
     { kind: "zoom", label: t("cap.rail.zoom"), scopes: t("cap.integrationsTab.scopes.zoom"), modal: "zoom" },
     { kind: "whatsapp", label: t("cap.rail.whatsapp"), scopes: t("cap.integrationsTab.scopes.whatsapp"), modal: "whatsapp" },
   ];

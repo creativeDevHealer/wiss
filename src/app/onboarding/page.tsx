@@ -7,7 +7,7 @@ import { Check, ChevronDown, Mail } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
-import { GCalMark, GoogleG, MeetMark, TeamsMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, GoogleG, MeetMark, OutlookMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { toE164 } from "@/lib/phone";
@@ -625,8 +625,8 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
               onClick={() => void connect("zoom")}
             />
             <PlatformButton
-              icon={<TeamsMark size={24} />}
-              label={t("onboarding.connect.teams")}
+              icon={<OutlookMark size={24} />}
+              label={t("onboarding.connect.outlook")}
               connected={connected("microsoft")}
               busy={connecting === "microsoft"}
               disabled={connected("microsoft") || connecting !== null}

@@ -142,7 +142,6 @@ export function ConnectMicrosoftModal({ open, onClose, returnTo }: { open: boole
       <p className="text-[0.9375rem] leading-7 text-[var(--ink-2)]">
         {t.rich("cap.connect.microsoft.body", {
           brand: <bdi>{brand.name}</bdi>,
-          teams: <bdi>Microsoft Teams</bdi>,
         })}
       </p>
       <ScopeNote reads={t("cap.connect.microsoft.reads")} never={t("cap.connect.microsoft.never")} />

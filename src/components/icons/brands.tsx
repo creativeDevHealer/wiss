@@ -128,6 +128,18 @@ export function TeamsMark({ size = 18 }: { size?: number }) {
   );
 }
 
+/** Outlook: the light-blue mail page behind a dark-blue tile with a white "O". */
+export function OutlookMark({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="8" y="4" width="14" height="16" rx="1.8" fill="#28A8EA" />
+      <path d="M8 11.4 15 15.5l7-4.1v6.8a1.8 1.8 0 0 1-1.8 1.8H9.8A1.8 1.8 0 0 1 8 18.2v-6.8Z" fill="#0078D4" />
+      <rect x="2" y="7" width="11" height="11" rx="1.6" fill="#0364B8" />
+      <ellipse cx="7.5" cy="12.5" rx="2.5" ry="3" fill="none" stroke="#fff" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
 export function GmailMark({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">

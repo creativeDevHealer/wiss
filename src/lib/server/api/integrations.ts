@@ -96,7 +96,7 @@ const PROVIDER_LABEL: Record<Kind, string> = {
   google_calendar: "Google Calendar",
   zoom: "Zoom",
   whatsapp: "WhatsApp",
-  microsoft: "Microsoft",
+  microsoft: "Outlook Calendar",
 };
 
 function basicAuth(config: Provider): string {

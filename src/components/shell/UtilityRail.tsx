@@ -14,7 +14,7 @@ import {
   Sync,
   UserPlus,
 } from "@/components/icons";
-import { GCalMark, TeamsMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, OutlookMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
 import { fmtEventWhen, monthName, weekdayHeaders } from "@/components/capture/intlFormat";
 import { MonthDialog } from "./MonthDialog";
 import { DayPanel, MeetingDialog, type DayEvent } from "./CalendarDayPanel";
@@ -60,7 +60,7 @@ export function UtilityRail({
   }[] = [
     { kind: "zoom", label: t("cap.rail.zoom"), icon: <ZoomMark size={20} />, modal: "zoom" },
     { kind: "google_calendar", label: t("cap.rail.gcal"), icon: <GCalMark size={20} />, modal: "gcal" },
-    { kind: "microsoft", label: t("cap.rail.teams"), icon: <TeamsMark size={20} />, modal: "microsoft" },
+    { kind: "microsoft", label: t("cap.rail.outlook"), icon: <OutlookMark size={20} />, modal: "microsoft" },
     { kind: "whatsapp", label: t("cap.rail.whatsapp"), icon: <WhatsAppMark size={20} />, modal: "whatsapp" },
   ];
 
