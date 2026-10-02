@@ -78,9 +78,12 @@ provider is part of each stored bot id.
   reaches `finished`; `leaving`, `processing` and `transcribing` keep the session
   capturing. Skribby's copy expires (`recording_available_until`); Wiss streams
   it into `media-raw` when the meeting is collected.
-- **Join message.** Passed as `initial_chat_message`; Skribby posts it once in.
-  Further chat is a `chat-message` action on the full-access WebSocket (the REST
-  chat endpoint is deprecated).
+- **Join message.** On Meet and Teams, passed as `initial_chat_message`;
+  Skribby posts it once in (`native_assumed` in the log). On Zoom, Skribby's
+  own message goes to whichever chat the Zoom window has selected and did not
+  appear, so Wiss posts it itself 20 s after admission: a `chat-message` action
+  on the full-access WebSocket, `to: "Meeting Group Chat"` (logged as
+  `bot join announcement` … `accepted`). The REST chat endpoint is deprecated.
 - **Leaving.** Skribby leaves by itself: `last_person_detection`
   (`BOT_EMPTY_LEAVE_SECONDS`, rounded up to minutes), `empty_meeting_timeout`
   (`BOT_NO_ONE_JOINED_SECONDS`), `waiting_room_timeout`

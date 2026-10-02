@@ -149,6 +149,9 @@ test("Zoom carries the owner's ZAK for meetings that refuse guests; Teams its st
     assert.equal(body.service, "zoom");
     assert.equal(body.meeting_url, "https://us02web.zoom.us/j/81234567890?pwd=abc", "the passcode travels with the link");
     assert.deepEqual(body.authentication, { zoom_zak_token: "zak-123" });
+    // Skribby's own join message never reached Zoom's chat (2026-10-02): Wiss posts it after admission.
+    assert.equal(body.initial_chat_message, undefined);
+    assert.deepEqual(body.custom_metadata, { wiss_session_id: SESSION, wiss_join_message: "0" });
   });
   // No Zoom connection, or Zoom refusing: a guest, as before.
   await withFetch([created({ service: "zoom" })], async (mock) => {
@@ -525,6 +528,13 @@ test("a chat message is sent as an action on the full-access live connection", a
   });
   await withFetch([detail({ status: "recording", websocket_url: null })], async () => {
     assert.deepEqual(await bot().announce(ID, "hi"), { sent: false, reason: "failed", failureCode: "provider_rejected", retryable: false });
+  });
+  // On Zoom it is addressed to everyone, not to whichever chat Zoom has selected.
+  await withSockets(replay, async (opened) => {
+    await withFetch([detail(recording)], async () => {
+      assert.deepEqual(await bot().announce(`skribby:${BOT}:zoom:81234567890`, "Wiss"), { sent: true });
+    });
+    assert.deepEqual(opened[0].sent.map((s) => JSON.parse(s)), [{ action: "chat-message", data: { content: "Wiss", to: "Meeting Group Chat" } }]);
   });
 });
 

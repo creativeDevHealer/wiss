@@ -523,6 +523,11 @@ export function skribbyAdapter(): BotAdapter {
       } else if (target.platform === "teams" && env.skribbyTeamsAccountId) {
         authentication = { account_id: env.skribbyTeamsAccountId };
       }
+      // On Zoom, Skribby's own join message goes to whichever chat the Zoom
+      // window has selected, and in production (2026-10-02) it never appeared.
+      // Wiss posts it there itself after admission, addressed to everyone
+      // (announce). Meet and Teams have one chat, and Skribby posts it.
+      const nativeJoinMessage = !!input.joinMessage && target.platform !== "zoom";
       const lang = skribbyLanguage(input.language, env.skribbyTranscriptionModel);
       const minutes = (seconds: number) => Math.max(1, Math.ceil(seconds / 60));
       const avatar = avatarUrl();
@@ -539,11 +544,11 @@ export function skribbyAdapter(): BotAdapter {
           ...(webhookUrl ? { webhook_url: webhookUrl } : {}),
           custom_metadata: {
             wiss_session_id: input.sessionId,
-            wiss_join_message: input.joinMessage ? "1" : "0",
+            wiss_join_message: nativeJoinMessage ? "1" : "0",
             ...(input.attempt ? { wiss_attempt: String(input.attempt) } : {}),
           },
           // Posted by Skribby once the bot is in; Wiss does not post it again.
-          ...(input.joinMessage ? { initial_chat_message: input.joinMessage } : {}),
+          ...(nativeJoinMessage ? { initial_chat_message: input.joinMessage } : {}),
           stop_options: {
             time_limit: MAX_UPTIME_MINUTES,
             waiting_room_timeout: minutes(env.botWaitingRoomSeconds),
@@ -711,8 +716,11 @@ export function skribbyAdapter(): BotAdapter {
         log.warn("meeting chat command refused", { provider: "skribby", bot_id: id, failure_code: "provider_rejected" });
         return { sent: false, reason: "failed", failureCode: "provider_rejected", retryable: false };
       }
+      // Zoom sends to whichever chat its window has selected unless told:
+      // "Meeting Group Chat" is everyone in a meeting.
+      const zoom = decodeBotId(id)?.platform === "zoom";
       try {
-        await readSnapshot(url, { action: "chat-message", data: { content: message } });
+        await readSnapshot(url, { action: "chat-message", data: { content: message, ...(zoom ? { to: "Meeting Group Chat" } : {}) } });
         return { sent: true };
       } catch {
         const failureCode: BotAnnouncementResult["failureCode"] = "delivery_failed";
