@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import type { Pool } from "pg";
 import { bot, BotError } from "../../src/lib/server/adapters/bot";
-import { mapSkribbyBot, parseSkribbySegments, skribbyLanguage, skribbySockets, verifySkribbySignature } from "../../src/lib/server/adapters/skribby";
+import { attributeSpeakers, mapSkribbyBot, parseSkribbySegments, skribbyLanguage, skribbySockets, verifySkribbySignature } from "../../src/lib/server/adapters/skribby";
 import { POST_skribbyWebhook } from "../../src/lib/server/api/skribby-webhook";
 import { encryptSecret } from "../../src/lib/server/crypto";
 import { env } from "../../src/lib/server/env";
@@ -44,7 +44,8 @@ const created = (extra: Record<string, unknown> = {}): Route => ({
   response: { status: 201, json: { id: BOT, status: "booting", service: "gmeet", custom_metadata: {}, transcript: [], participants: [], events: [], ...extra } },
 });
 const detail = (value: Record<string, unknown>): Route => ({
-  method: "GET", url: exact(`/bot/${BOT}`),
+  // Asked with or without each participant's speaking timeline.
+  method: "GET", url: new RegExp(`${exact(`/bot/${BOT}`).source.slice(0, -1)}(\\?with-speaker-events=true)?$`),
   response: { json: { id: BOT, custom_metadata: {}, transcript: [], participants: [], events: [], ...value } },
 });
 const createBody = (mock: { calls: { method: string; url: string }[] }) =>
@@ -312,7 +313,7 @@ test("bot statuses map onto capture: in the meeting, wrapping up, gone, and why 
 // Transcript, participants and presence
 // ---------------------------------------------------------------------------
 
-test("the finished transcript is in milliseconds, with names but never a generic speaker label", async () => {
+test("the finished transcript is in milliseconds, with names, and unmatched voices as anonymous labels", async () => {
   await withFetch([detail({
     status: "finished", detected_lang: "he", finished_at: "2026-10-02T10:00:00Z", events: recording.events,
     transcript: [
@@ -326,7 +327,7 @@ test("the finished transcript is in milliseconds, with names but never a generic
       endedAt: "2026-10-02T10:00:00.000Z",
       segments: [
         { start_ms: 1250, end_ms: 3500, text: "שלום לכולם", speaker: "Maya Levi", confidence: 0.93, language: "he" },
-        { start_ms: 4000, end_ms: 5750, text: "מה המחיר?", speaker: null, confidence: 0.81, language: "he" },
+        { start_ms: 4000, end_ms: 5750, text: "מה המחיר?", speaker: "S2", confidence: 0.81, language: "he" },
       ],
     });
   });
@@ -339,7 +340,7 @@ test("mid-meeting, transcript, participants and presence read one live snapshot,
       const transcript = await bot().transcript(ID);
       assert.deepEqual(transcript.segments.map((s) => [s.start_ms, s.end_ms, s.speaker, s.text]), [
         [1250, 3500, "Maya Levi", "שלום לכולם"],
-        [4000, 5750, null, "מה המחיר?"],
+        [4000, 5750, "S2", "מה המחיר?"],
       ]);
       assert.equal(transcript.endedAt, null);
       assert.deepEqual((await bot().participants(ID)).map((p) => p.name),
@@ -377,6 +378,58 @@ test("an unreadable snapshot is not an empty room; a finished bot is read from i
   });
 });
 
+test("lines Skribby left anonymous take the name of whoever the platform showed speaking", () => {
+  const origin = Date.parse("2026-10-02T09:00:40Z");
+  const line = (start: number, end: number, speaker: string | null, text = "x") =>
+    ({ start_ms: start, end_ms: end, text, speaker, confidence: null, language: "he" });
+  const speaking = (name: string, spans: [number, number][]) => ({
+    name,
+    events: spans.flatMap(([from, to]) => [
+      { type: "started-speaking", timestamp: origin + from },
+      { type: "stopped-speaking", timestamp: origin + to },
+    ]),
+  });
+  const people = [
+    speaking("Maya Levi", [[0, 4000]]),
+    speaking("Dan Cohen", [[4200, 9000]]),
+    { name: "Ron's Fathom Notetaker", events: [{ type: "started-speaking", timestamp: origin }] },
+  ];
+  const named = attributeSpeakers([
+    line(500, 3500, "S1"),
+    line(4500, 8000, "S2"),
+    // No speaking indicator at this moment: S2's other lines say who it is.
+    line(20_000, 22_000, "S2"),
+    line(30_000, 31_000, null),
+    // Skribby's own match stands.
+    line(500, 3500, "Maya Levi"),
+  ], people, origin);
+  assert.deepEqual(named.map((s) => s.speaker), ["Maya Levi", "Dan Cohen", "Dan Cohen", null, "Maya Levi"]);
+
+  // One person in the meeting (another notetaker aside): every line is theirs, as in a solo test call.
+  assert.deepEqual(
+    attributeSpeakers([line(0, 1000, "S1"), line(2000, 3000, null)], [{ participantName: "Richard Stimson" }, { participantName: "Wiss Notetaker (recording)" }], null)
+      .map((s) => s.speaker),
+    ["Richard Stimson", "Richard Stimson"],
+  );
+  // No evidence at all: the anonymous label stays, never a guessed name.
+  assert.deepEqual(attributeSpeakers([line(0, 1000, "S1")], [{ name: "Maya Levi" }, { name: "Dan Cohen" }], origin).map((s) => s.speaker), ["S1"]);
+});
+
+test("the transcript asks for the speaking timeline and names its lines from it", async () => {
+  await withFetch([detail({
+    status: "finished", finished_at: "2026-10-02T10:00:00Z", events: recording.events,
+    transcript: [{ start: 1, end: 3, speaker: 0, speaker_name: "Speaker 1", transcript: "שלום" }],
+    participants: [{ name: "Maya Levi", events: [
+      { type: "started-speaking", timestamp: Date.parse("2026-10-02T09:00:41Z") },
+      { type: "stopped-speaking", timestamp: Date.parse("2026-10-02T09:00:43Z") },
+    ] }, { name: "Dan Cohen", events: [] }],
+  })], async (mock) => {
+    const transcript = await bot().transcript(ID);
+    assert.equal(transcript.segments[0].speaker, "Maya Levi");
+    assert.ok(mock.calls[0].url.endsWith("?with-speaker-events=true"));
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Recording, leaving, chat
 // ---------------------------------------------------------------------------
@@ -402,6 +455,36 @@ test("the recording is fetched once the bot has finished; an audio-only bot's We
       assert.equal(download.headers.authorization, undefined, "the API key never goes to storage");
     });
   }
+  // Just finished: Skribby's file is not whole yet (production, 2026-10-01: empty, then cut short).
+  await withFetch([detail({ status: "finished", finished_at: new Date(Date.now() - 5_000).toISOString(), recording_url: `${file}?sig=1` })], async (mock) => {
+    assert.deepEqual(await bot().fetchRecording(ID), { state: "pending", detail: "provider finalising the recording" });
+    assert.equal(mock.calls.some((c) => c.url.startsWith(file)), false, "nothing is downloaded yet");
+  });
+  // Once the grace window is over, it is taken as it is.
+  await withFetch([
+    detail({ status: "finished", finished_at: new Date(Date.now() - 5_000).toISOString(), video: false, recording_url: `${file}?sig=1` }),
+    { method: "GET", url: file, response: { body: webm, headers: { "content-type": "audio/webm", "content-length": String(webm.length) } } },
+  ], async () => {
+    assert.equal((await bot().fetchRecording(ID, { allowAudioFallback: true })).state, "ready");
+  });
+  // An empty file, declared or not, is "not ready yet", never stored.
+  for (const headers of [{ "content-type": "video/webm", "content-length": "0" }, { "content-type": "video/webm" }] as Record<string, string>[]) {
+    await withFetch([
+      detail({ status: "finished", finished_at: "2026-10-01T20:59:09Z", recording_url: `${file}?sig=1` }),
+      { method: "GET", url: file, response: { body: new Uint8Array(0), headers } },
+    ], async () => {
+      assert.deepEqual(await bot().fetchRecording(ID), { state: "pending", detail: "provider recording still empty" });
+    });
+  }
+  // A file with no declared length still arrives whole.
+  await withFetch([
+    detail({ status: "finished", finished_at: "2026-10-01T20:59:09Z", video: true, recording_url: `${file}?sig=1` }),
+    { method: "GET", url: file, response: { chunks: [webm.subarray(0, 4), webm.subarray(4)], headers: { "content-type": "video/webm" } } },
+  ], async () => {
+    const result = await bot().fetchRecording(ID);
+    if (result.state !== "ready" || !("stream" in result)) return assert.fail("expected a streamed recording");
+    assert.deepEqual(Buffer.from(await new Response(result.stream).arrayBuffer()), webm);
+  });
   await withFetch([detail({ status: "not_admitted", recording_url: null })], async () => {
     assert.deepEqual(await bot().fetchRecording(ID), { state: "none" });
   });

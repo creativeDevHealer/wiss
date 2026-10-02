@@ -479,6 +479,8 @@ export const captureHe = {
       unavailable: "תמלול חי אינו זמין כרגע. ההקלטה נשמרת כרגיל.",
       listening: "מקשיב… השורות הראשונות יופיעו בעוד כמה שניות.",
       linesAria: "שורות התמלול החי",
+      speaker: "דובר {n}",
+      you: "את/ה",
     },
   },
   override: {
@@ -1700,6 +1702,8 @@ export const captureEn: Mirror<typeof captureHe> = {
       unavailable: "The live transcript isn't available right now. The recording is being saved as usual.",
       listening: "Listening… the first lines will appear in a few seconds.",
       linesAria: "Live transcript lines",
+      speaker: "Speaker {n}",
+      you: "You",
     },
   },
   override: {

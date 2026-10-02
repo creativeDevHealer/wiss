@@ -57,7 +57,11 @@ provider is part of each stored bot id.
   `SKRIBBY_TRANSCRIPTION_MODEL` (`soniox/stt-rt-v5`: Hebrew, and it detects the
   language when a session names none). Other realtime models need a language;
   Wiss sends `ASR_DEFAULT_LANGUAGE`. Early lines can carry "Speaker 1" until
-  Skribby matches voices to names; Wiss keeps those unnamed. The transcript of
+  Skribby matches voices to names. Wiss names those lines from the platform's
+  speaking indicator (`GET /bot/{id}?with-speaker-events=true`): the person
+  shown speaking for most of a line said it, and with one person in the
+  meeting every line is theirs. Without evidence a line keeps an anonymous
+  label (`S1`, shown "Speaker 1"); the owner's own lines read "You". The transcript of
   record is Skribby's final one (`TRANSCRIPT_SOURCE` unset is `provider`);
   `TRANSCRIPT_SOURCE=recogniser` transcribes the recording with
   `ASR_BATCH_PROVIDER` instead.

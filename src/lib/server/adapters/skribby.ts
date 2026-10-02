@@ -78,6 +78,8 @@ const LIVE = new Set(["recording", "breakout_waiting_room", "leaving"]);
 /** The longest plan cap (2 h) plus a minute; the plan cap itself is Wiss's to enforce. */
 const MAX_UPTIME_MINUTES = 121;
 const SNAPSHOT_TIMEOUT_MS = 10_000;
+/** How long after "finished" Skribby's recording is left to settle before it is fetched. */
+const RECORDING_SETTLE_MS = 60_000;
 /** Several readers in one scan (presence, transcript) share one connection. */
 const SNAPSHOT_REUSE_MS = 5_000;
 /** Request fields a 400 or 422 may name; its prose is never kept (it can echo keys or meeting content). */
@@ -137,13 +139,20 @@ export function mapSkribbyBot(bot: SkribbyBot): BotState {
   return { state: "joining" };
 }
 
-/** A generic diarization label is not a person's name, and names are never guessed. */
-const GENERIC_SPEAKER = /^speaker\s*\d+$/i;
+const GENERIC_SPEAKER = /^speaker\s*(\d{1,2})$/i;
 
-function speakerName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const name = value.trim().slice(0, 200);
-  return name && !GENERIC_SPEAKER.test(name) ? name : null;
+/**
+ * Who spoke: the participant's name where Skribby matched the voice, else
+ * Wiss's anonymous label ("S2" for Skribby's "Speaker 2", as the recogniser
+ * labels voices), so voices stay apart while a label never passes for a name
+ * (participants.ts isAnonymousLabel). Skribby's index is zero-based.
+ */
+function speakerLabel(name: unknown, index: unknown): string | null {
+  const value = typeof name === "string" ? name.trim().slice(0, 200) : "";
+  const generic = GENERIC_SPEAKER.exec(value);
+  if (generic) return `S${Number(generic[1])}`;
+  if (value) return value;
+  return typeof index === "number" && Number.isInteger(index) && index >= 0 && index < 99 ? `S${index + 1}` : null;
 }
 
 /** Skribby's segments (seconds, from the recording's start) on Wiss's millisecond clock. */
@@ -161,12 +170,83 @@ export function parseSkribbySegments(payload: unknown, language: string | null):
       start_ms: start,
       end_ms: end,
       text,
-      speaker: speakerName(s.speaker_name),
+      speaker: speakerLabel(s.speaker_name, s.speaker),
       confidence: typeof s.confidence === "number" && Number.isFinite(s.confidence) ? s.confidence : null,
       language,
     });
   }
   return segments.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+}
+
+const ANONYMOUS = /^S\d+$/;
+
+/**
+ * When each person was speaking, from the meeting platform's own speaking
+ * indicator (Skribby's participant timeline, epoch ms). Other notetakers are
+ * left out. A live snapshot's entries carry a name but no timeline.
+ */
+function speakingTimelines(participants: unknown, nowMs: number): { name: string; spans: [number, number][] }[] {
+  const people: { name: string; spans: [number, number][] }[] = [];
+  for (const value of Array.isArray(participants) ? participants : []) {
+    if (!value || typeof value !== "object") continue;
+    const p = value as Record<string, unknown>;
+    const raw = typeof p.name === "string" ? p.name : typeof p.participantName === "string" ? p.participantName : "";
+    const name = raw.trim().slice(0, 200);
+    if (!name || looksLikeBot(name) || people.some((other) => other.name === name)) continue;
+    const events = (Array.isArray(p.events) ? p.events : [])
+      .filter((e): e is { type: string; timestamp: number } => !!e && typeof e.type === "string" && typeof e.timestamp === "number")
+      .sort((a, b) => a.timestamp - b.timestamp);
+    const spans: [number, number][] = [];
+    let open: number | null = null;
+    for (const e of events) {
+      if (e.type === "started-speaking") open ??= e.timestamp;
+      else if (e.type === "stopped-speaking" && open !== null) {
+        spans.push([open, e.timestamp]);
+        open = null;
+      }
+    }
+    if (open !== null) spans.push([open, nowMs]);
+    people.push({ name, spans });
+  }
+  return people;
+}
+
+/**
+ * Names for the lines Skribby left anonymous. Each takes the person the
+ * meeting platform showed speaking for most of it; a voice label (S2) none of
+ * whose lines overlap anyone takes the person its other lines point to. With
+ * one person in the meeting, every line is theirs. With no evidence, the line
+ * keeps its anonymous label: a name is never guessed.
+ */
+export function attributeSpeakers(
+  segments: ProviderSegment[], participants: unknown, recordingStartMs: number | null, nowMs = Date.now(),
+): ProviderSegment[] {
+  const people = speakingTimelines(participants, nowMs);
+  if (!people.length || !segments.some((s) => !s.speaker || ANONYMOUS.test(s.speaker))) return segments;
+  if (people.length === 1) {
+    return segments.map((s) => (!s.speaker || ANONYMOUS.test(s.speaker) ? { ...s, speaker: people[0].name } : s));
+  }
+  if (recordingStartMs === null) return segments;
+  const overlaps = (s: ProviderSegment) => people.map((p) => p.spans.reduce(
+    (sum, [from, to]) => sum + Math.max(0, Math.min(to, recordingStartMs + s.end_ms) - Math.max(from, recordingStartMs + s.start_ms)), 0,
+  ));
+  const best = (scores: number[]) => {
+    const top = Math.max(...scores);
+    return top > 0 ? people[scores.indexOf(top)].name : null;
+  };
+  // Per voice label, the person its lines overlap most in total.
+  const byLabel = new Map<string, number[]>();
+  for (const s of segments) {
+    if (!s.speaker || !ANONYMOUS.test(s.speaker)) continue;
+    const scores = overlaps(s);
+    const sum = byLabel.get(s.speaker) ?? people.map(() => 0);
+    byLabel.set(s.speaker, sum.map((v, i) => v + scores[i]));
+  }
+  return segments.map((s) => {
+    if (s.speaker && !ANONYMOUS.test(s.speaker)) return s;
+    const name = best(overlaps(s)) ?? (s.speaker ? best(byLabel.get(s.speaker) ?? []) : null);
+    return name ? { ...s, speaker: name } : s;
+  });
 }
 
 /** Display names from the bot's participant list or a live snapshot's, each once. */
@@ -388,9 +468,10 @@ export function skribbyAdapter(): BotAdapter {
     return handle.meetingId;
   }
 
-  async function details(externalBotId: string): Promise<SkribbyBot> {
+  /** The bot; with `speaking`, each participant's speaking timeline too. */
+  async function details(externalBotId: string, speaking = false): Promise<SkribbyBot> {
     const id = idOf(externalBotId);
-    const res = await request(`/bot/${encodeURIComponent(id)}`);
+    const res = await request(`/bot/${encodeURIComponent(id)}${speaking ? "?with-speaker-events=true" : ""}`);
     if (!res.ok) throw await refusal(res, "details");
     let body: unknown;
     try { body = await res.json(); } catch {
@@ -519,9 +600,40 @@ export function skribbyAdapter(): BotAdapter {
         return { state: "pending", detail: `provider ${status}` };
       }
       if (!url) return { state: "none" };
+      // Skribby says "finished" a moment before its file is whole: fetched at
+      // once (2026-10-01) it came back empty, then cut short, and each failed
+      // attempt cost a retry's backoff. It is given a minute, unless the grace
+      // window is over and whatever is there is taken.
+      const finishedAt = value.finished_at ? Date.parse(value.finished_at) : Number.NaN;
+      if (!options?.allowAudioFallback && Number.isFinite(finishedAt) && Date.now() - finishedAt < RECORDING_SETTLE_MS) {
+        return { state: "pending", detail: "provider finalising the recording" };
+      }
       // A meeting's video runs to hundreds of MB: streamed into storage, never
       // held, and given the job runner's time box to arrive.
-      const download = await downloadArtifact(url, 230_000);
+      let download = await downloadArtifact(url, 230_000);
+      const empty = { state: "pending" as const, detail: "provider recording still empty" };
+      if (download.headers.get("content-length") === "0") {
+        await download.body?.cancel().catch(() => {});
+        return empty;
+      }
+      if (!download.headers.get("content-length") && download.body) {
+        // No declared length: its first bytes say whether there is a file yet.
+        const reader = download.body.getReader();
+        const first = await reader.read();
+        if (first.done || !first.value?.byteLength) {
+          await reader.cancel().catch(() => {});
+          return empty;
+        }
+        download = new Response(new ReadableStream<Uint8Array>({
+          start(controller) { controller.enqueue(first.value); },
+          async pull(controller) {
+            const next = await reader.read();
+            if (next.done) controller.close();
+            else controller.enqueue(next.value);
+          },
+          cancel(reason) { return reader.cancel(reason); },
+        }), { headers: download.headers });
+      }
       const header = download.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       const ext = new URL(url).pathname.split(".").pop()?.toLowerCase() ?? "";
       const named = header && header.includes("/") && !header.includes("octet-stream") ? header : null;
@@ -536,20 +648,31 @@ export function skribbyAdapter(): BotAdapter {
     },
 
     async transcript(id) {
-      const value = await details(id);
+      const value = await details(id, true);
       const language = languageOf(value);
+      const startedAt = recordingStart(value);
+      const origin = startedAt ? Date.parse(startedAt) : null;
+      // Lines Skribby has not matched to a voice take a name from who the
+      // platform showed speaking; mid-meeting, the snapshot's list stands in
+      // for a participant list Skribby has not filled yet.
+      const named = (segments: ProviderSegment[], snapshot?: SkribbySnapshot) => attributeSpeakers(
+        segments,
+        Array.isArray(value.participants) && value.participants.length ? value.participants : snapshot?.participants ?? [],
+        origin,
+      );
       const stored = parseSkribbySegments(value.transcript, language);
       const live = snapshotOf(value);
       if (live) {
         // The meeting so far, as the live connection holds it.
         try {
-          const segments = parseSkribbySegments((await live).transcripts, language);
-          return { segments: segments.length ? segments : stored, startedAt: recordingStart(value), endedAt: null };
+          const snapshot = await live;
+          const segments = parseSkribbySegments(snapshot.transcripts, language);
+          return { segments: named(segments.length ? segments : stored, snapshot), startedAt, endedAt: null };
         } catch (err) {
           if (!stored.length) throw err;
         }
       }
-      return { ...EMPTY_TRANSCRIPT, segments: stored, startedAt: recordingStart(value), endedAt: date(value.finished_at) };
+      return { ...EMPTY_TRANSCRIPT, segments: named(stored), startedAt, endedAt: date(value.finished_at) };
     },
 
     async participants(id) {

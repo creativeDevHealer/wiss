@@ -10,7 +10,7 @@ import { BrandMark, brand } from "@/lib/brand";
 import { formatClock } from "@/lib/format";
 import { useT, type Translator } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
-import { ApiError, api } from "@/lib/store";
+import { ApiError, api, useStore } from "@/lib/store";
 import type { LiveLine, LiveState } from "@/lib/useLiveTranscript";
 import styles from "./LiveAssistant.module.css";
 
@@ -841,6 +841,11 @@ function BlockedView({ blocked, sessionId }: { blocked: Exclude<Blocked, null>; 
  * `compact` is the strip under the small window's result: a one-line heading
  * and the last lines, like captions, made taller on request.
  */
+/** A display name for comparison: case, spacing and a platform's "(Guest)" suffix aside. */
+function nameKey(name: string | null | undefined): string {
+  return (name ?? "").normalize("NFKC").replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+}
+
 export function LiveTranscriptPanel({
   lines,
   liveState,
@@ -857,12 +862,21 @@ export function LiveTranscriptPanel({
   onToggleTall?: () => void;
 }) {
   const t = useT();
+  const { user } = useStore();
   const end = useRef<HTMLLIElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [lines.length, lines.at(-1)?.id, lines.at(-1)?.text, tall]);
 
   const text = compact ? "text-[0.75rem] leading-5" : "text-[0.8125rem] leading-6";
+  // The owner's own lines read "You". A voice nobody could be matched to keeps
+  // an anonymous label ("S2"): said as "Speaker 2", never shown as a name.
+  const self = nameKey(user.displayName);
+  const speakerShown = (speaker: string) => {
+    const anonymous = /^S(\d+)$/.exec(speaker);
+    if (anonymous) return t("cap.liveAssistant.transcript.speaker", { n: anonymous[1] });
+    return self && nameKey(speaker) === self ? t("cap.liveAssistant.transcript.you") : speaker;
+  };
   // Each voice keeps one colour, in order of first appearance, as in the
   // transcript of record.
   const colours = new Map<string, string>();
@@ -916,7 +930,7 @@ export function LiveTranscriptPanel({
               )}
               {l.speaker ? (
                 <span className="me-1 font-bold" style={{ color: `color-mix(in srgb, ${colours.get(l.speaker)} 75%, var(--ink))` }}>
-                  {l.speaker}:
+                  {speakerShown(l.speaker)}:
                 </span>
               ) : null}
               {l.text}
