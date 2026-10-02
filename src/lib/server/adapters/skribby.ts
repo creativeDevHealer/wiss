@@ -278,6 +278,22 @@ export function presenceOf(snapshot: SkribbySnapshot): BotPresence {
   return { humans, present, shape: { keys: [...keys].sort(), statuses: [...statuses].sort() } };
 }
 
+/**
+ * The bot's name for a Teams meeting. A guest named with brackets never
+ * reached the Teams lobby: "Wiss Notetaker (recording)" and "Wiss (recording)"
+ * sat in "joining", while "Wiss Notetaker - recording" got in (2026-10-02;
+ * Teams adds its own "(Guest)"). Bracketed words keep their place after a dash.
+ */
+export function teamsGuestName(name: string): string {
+  const plain = name
+    .replace(/\s*[([]\s*([^)\]]*?)\s*[)\]]\s*/g, (_, inner: string) => (inner ? ` - ${inner} ` : " "))
+    .replace(/[()[\]]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s-]+|[\s-]+$/g, "")
+    .replace(/(\s-)+\s-/g, " -");
+  return plain || "Wiss";
+}
+
 /** A language Skribby takes: the session's, or none (Soniox detects it; other realtime models need one). */
 export function skribbyLanguage(language: string | null | undefined, model: string): string | null {
   if (language && /^[a-z]{2}$/.test(language)) return language;
@@ -537,7 +553,7 @@ export function skribbyAdapter(): BotAdapter {
           transcription_model: env.skribbyTranscriptionModel,
           service: SERVICE[target.platform],
           meeting_url: target.meetingUrl,
-          bot_name: input.displayName,
+          bot_name: target.platform === "teams" ? teamsGuestName(input.displayName) : input.displayName,
           ...(withAvatar && avatar ? { bot_avatar_url: avatar } : {}),
           ...(lang ? { lang } : {}),
           video: !!input.recordVideo && env.skribbyVideo,

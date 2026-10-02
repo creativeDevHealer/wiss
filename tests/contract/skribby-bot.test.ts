@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import type { Pool } from "pg";
 import { bot, BotError } from "../../src/lib/server/adapters/bot";
-import { attributeSpeakers, mapSkribbyBot, parseSkribbySegments, skribbyLanguage, skribbySockets, verifySkribbySignature } from "../../src/lib/server/adapters/skribby";
+import { attributeSpeakers, mapSkribbyBot, parseSkribbySegments, skribbyLanguage, skribbySockets, teamsGuestName, verifySkribbySignature } from "../../src/lib/server/adapters/skribby";
 import { POST_skribbyWebhook } from "../../src/lib/server/api/skribby-webhook";
 import { encryptSecret } from "../../src/lib/server/crypto";
 import { env } from "../../src/lib/server/env";
@@ -171,7 +171,19 @@ test("Zoom carries the owner's ZAK for meetings that refuse guests; Teams its st
     const body = createBody(mock);
     assert.equal(body.service, "teams");
     assert.deepEqual(body.authentication, { account_id: "teams-account-1" });
+    // Brackets kept a Teams guest out of the lobby (2026-10-02): the same words, after a dash.
+    assert.equal(body.bot_name, "Wiss Notetaker - recording");
   });
+  // Zoom and Meet keep the name as configured.
+  await withFetch([created({ service: "zoom" })], async (mock) => {
+    await bot().dispatch({ ...zoom, ownerZoomToken: async () => null });
+    assert.equal(createBody(mock).bot_name, "Wiss Notetaker (recording)");
+  });
+  assert.equal(teamsGuestName("Wiss Notetaker (recording)"), "Wiss Notetaker - recording");
+  assert.equal(teamsGuestName("Wiss (recording)"), "Wiss - recording");
+  assert.equal(teamsGuestName("Wiss Notetaker - recording"), "Wiss Notetaker - recording");
+  assert.equal(teamsGuestName("Wiss [notes] (rec)"), "Wiss - notes - rec");
+  assert.equal(teamsGuestName("()"), "Wiss");
 });
 
 test("an audio-only plan records audio; no language lets Soniox detect it; a retry is marked", async () => {

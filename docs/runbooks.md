@@ -41,7 +41,10 @@ provider is part of each stored bot id.
   Meet and Teams, a stored account (`SKRIBBY_MEET_ACCOUNT_ID`,
   `SKRIBBY_TEAMS_ACCOUNT_ID`; Teams accounts need MFA off). Skribby tries as a
   guest first either way. A Zoom link must carry its passcode (`?pwd=`), or the
-  bot fails `not_admitted` at once. `bot_detected` means the platform blocked
+  bot fails `not_admitted` at once. On Teams, a bot name with brackets never
+  reaches the lobby (it sits in `joining`; tested on teams.live.com 2026-10-02),
+  so Teams bots get `BOT_DISPLAY_NAME` with brackets turned into a dash:
+  "Wiss Notetaker - recording". `bot_detected` means the platform blocked
   the bot; Skribby retries three times on fresh addresses before giving up
   (`join_timeout`).
 - **Webhooks.** Each bot is created with `/api/v1/webhooks/skribby?session_id=<id>`
