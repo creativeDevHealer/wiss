@@ -62,7 +62,9 @@ class FakeSocket {
   constructor(readonly url: string) {}
   addEventListener(type: string, listener: (event: { data?: unknown }) => void) { (this.listeners[type] ??= []).push(listener); }
   emit(type: string, data?: unknown) { for (const listener of this.listeners[type] ?? []) listener({ data }); }
-  send(data: string) { this.sent.push(data); }
+  /** Called for each message the adapter sends: a script can answer it, as the meeting chat would. */
+  onSend?: (data: string) => void;
+  send(data: string) { this.sent.push(data); this.onSend?.(data); }
   close() { this.closed = true; }
 }
 
@@ -70,7 +72,10 @@ class FakeSocket {
 async function withSockets(script: (socket: FakeSocket) => void, run: (opened: FakeSocket[]) => Promise<void>) {
   const opened: FakeSocket[] = [];
   const before = skribbySockets.open;
+  const wait = skribbySockets.actionWaitMs;
   (globalThis as { __wissSkribbySnapshots?: Map<string, unknown> }).__wissSkribbySnapshots?.clear();
+  // A chat message nobody echoes waits this long, not the deployed 30 s.
+  skribbySockets.actionWaitMs = 200;
   skribbySockets.open = (url: string) => {
     const socket = new FakeSocket(url);
     opened.push(socket);
@@ -79,6 +84,7 @@ async function withSockets(script: (socket: FakeSocket) => void, run: (opened: F
   };
   try { await run(opened); } finally {
     skribbySockets.open = before;
+    skribbySockets.actionWaitMs = wait;
     (globalThis as { __wissSkribbySnapshots?: Map<string, unknown> }).__wissSkribbySnapshots?.clear();
   }
 }
@@ -541,12 +547,27 @@ test("a chat message is sent as an action on the full-access live connection", a
   await withFetch([detail({ status: "recording", websocket_url: null })], async () => {
     assert.deepEqual(await bot().announce(ID, "hi"), { sent: false, reason: "failed", failureCode: "provider_rejected", retryable: false });
   });
-  // On Zoom it is addressed to everyone, not to whichever chat Zoom has selected.
-  await withSockets(replay, async (opened) => {
+  // On Zoom it goes to everyone, on one line (a message with line breaks sat in
+  // Zoom's chat box unsent), and the connection stays until the chat shows it.
+  const echoes = (socket: FakeSocket) => {
+    socket.onSend = (data) => {
+      const content = String(JSON.parse(data).data.content);
+      setTimeout(() => socket.emit("message", JSON.stringify({ type: "chat-message", data: { username: "Wiss Notetaker (recording)", content } })), 20);
+    };
+    replay(socket);
+  };
+  await withSockets(echoes, async (opened) => {
     await withFetch([detail(recording)], async () => {
-      assert.deepEqual(await bot().announce(`skribby:${BOT}:zoom:81234567890`, "Wiss"), { sent: true });
+      const started = Date.now();
+      const notice = "Wiss is recording.\n\nOpen the live assistant: https://wiss.example.com/live/x/float\nOnly the person who added it can access it.";
+      assert.deepEqual(await bot().announce(`skribby:${BOT}:zoom:81234567890`, notice), { sent: true });
+      assert.ok(Date.now() - started < 150, "the echo, not the wait, ends it");
     });
-    assert.deepEqual(opened[0].sent.map((s) => JSON.parse(s)), [{ action: "chat-message", data: { content: "Wiss", to: "Meeting Group Chat" } }]);
+    assert.deepEqual(opened[0].sent.map((s) => JSON.parse(s)), [{ action: "chat-message", data: {
+      content: "Wiss is recording. Open the live assistant: https://wiss.example.com/live/x/float Only the person who added it can access it.",
+      to: "Meeting Group Chat",
+    } }]);
+    assert.equal(opened[0].closed, true);
   });
 });
 

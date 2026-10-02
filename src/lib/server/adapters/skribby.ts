@@ -333,6 +333,8 @@ interface SocketLike {
 /** The WebSocket constructor, replaceable in tests. The URL is the credential: it is never logged. */
 export const skribbySockets = {
   open: (url: string): SocketLike => new WebSocket(url) as unknown as SocketLike,
+  /** How long a chat message is given to appear in the meeting chat before the connection closes. */
+  actionWaitMs: 30_000,
 };
 
 function messageText(data: unknown): string | null {
@@ -346,19 +348,34 @@ function messageText(data: unknown): string | null {
  * Connects, reads the "connected" snapshot, optionally sends one action, and
  * disconnects. An action is given a moment to leave before the close.
  */
-function readSnapshot(url: string, action?: Record<string, unknown>): Promise<SkribbySnapshot> {
+function readSnapshot(url: string): Promise<SkribbySnapshot> {
+  return connect(url).then((result) => result.snapshot);
+}
+
+/**
+ * Connects, reads the "connected" snapshot and disconnects. With an action,
+ * sends it once connected and stays until the meeting chat shows `echo` (a
+ * chat-message event containing it) or `skribbySockets.actionWaitMs` passes:
+ * the bot types into the meeting's own chat box, and a connection closed at
+ * once left a Zoom message typed but never sent (2026-10-02).
+ */
+function connect(
+  url: string, send?: { action: Record<string, unknown>; echo?: string },
+): Promise<{ snapshot: SkribbySnapshot; echoed: boolean }> {
   return new Promise((resolve, reject) => {
     let socket: SocketLike | null = null;
     let settled = false;
-    const finish = (err: BotError | null, value?: SkribbySnapshot) => {
+    let snapshot: SkribbySnapshot | null = null;
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (err: BotError | null, echoed = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try { socket?.close(); } catch { /* already closed */ }
       if (err) reject(err);
-      else resolve(value!);
+      else resolve({ snapshot: snapshot!, echoed });
     };
-    const timer = setTimeout(() => finish(new BotError("internal_error", "skribby live snapshot timed out", true)), SNAPSHOT_TIMEOUT_MS);
+    timer = setTimeout(() => finish(new BotError("internal_error", "skribby live snapshot timed out", true)), SNAPSHOT_TIMEOUT_MS);
     try {
       socket = skribbySockets.open(url);
     } catch {
@@ -376,25 +393,31 @@ function readSnapshot(url: string, action?: Record<string, unknown>): Promise<Sk
       } catch {
         return;
       }
-      if ((message.type ?? message.event) !== "connected") return;
+      const type = message.type ?? message.event;
       const data = (message.data && typeof message.data === "object" ? message.data : {}) as Record<string, unknown>;
-      const snapshot: SkribbySnapshot = {
+      if (snapshot && type === "chat-message") {
+        if (send?.echo && typeof data.content === "string" && data.content.includes(send.echo)) finish(null, true);
+        return;
+      }
+      if (type !== "connected" || snapshot) return;
+      snapshot = {
         transcripts: Array.isArray(data.transcripts) ? data.transcripts : [],
         participants: Array.isArray(data.participants) ? data.participants : [],
         chatMessages: Array.isArray(data.chat_messages) ? data.chat_messages : [],
         status: typeof data.status === "string" ? data.status : null,
       };
-      if (!action) {
-        finish(null, snapshot);
+      if (!send) {
+        finish(null);
         return;
       }
       try {
-        socket!.send(JSON.stringify(action));
+        socket!.send(JSON.stringify(send.action));
       } catch {
         finish(new BotError("internal_error", "skribby live action not sent", true));
         return;
       }
-      setTimeout(() => finish(null, snapshot), 750);
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(null, false), send.echo ? skribbySockets.actionWaitMs : 750);
     });
     socket.addEventListener("error", () => finish(new BotError("internal_error", "skribby live connection failed", true)));
     socket.addEventListener("close", () => finish(new BotError("internal_error", "skribby live connection closed before its snapshot", true)));
@@ -733,10 +756,19 @@ export function skribbyAdapter(): BotAdapter {
         return { sent: false, reason: "failed", failureCode: "provider_rejected", retryable: false };
       }
       // Zoom sends to whichever chat its window has selected unless told:
-      // "Meeting Group Chat" is everyone in a meeting.
+      // "Meeting Group Chat" is everyone in a meeting. Its chat box sends on
+      // Enter, and a message with line breaks sat in the box unsent
+      // (2026-10-02), so on Zoom it goes as one line.
       const zoom = decodeBotId(id)?.platform === "zoom";
+      const content = zoom ? message.replace(/\s*\n+\s*/g, " ").trim() : message;
+      // The link is what makes the message distinctive: the chat showing it is the confirmation.
+      const echo = content.match(/https:\/\/\S+/)?.[0] ?? content.slice(0, 80);
       try {
-        await readSnapshot(url, { action: "chat-message", data: { content: message, ...(zoom ? { to: "Meeting Group Chat" } : {}) } });
+        const { echoed } = await connect(url, {
+          action: { action: "chat-message", data: { content, ...(zoom ? { to: "Meeting Group Chat" } : {}) } },
+          echo,
+        });
+        log.info("skribby chat message sent", { bot_id: id, seen_in_chat: echoed });
         return { sent: true };
       } catch {
         const failureCode: BotAnnouncementResult["failureCode"] = "delivery_failed";
