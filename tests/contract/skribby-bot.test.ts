@@ -353,6 +353,13 @@ test("the finished transcript is in milliseconds, with names, and unmatched voic
     });
   });
   assert.deepEqual(parseSkribbySegments("not a list", null), []);
+  // Soniox sends a question mark as a line of its own: it joins the line before; one with nothing before is dropped.
+  assert.deepEqual(parseSkribbySegments([
+    { start: 0.5, end: 0.6, speaker: 1, speaker_name: "Speaker 1", transcript: "?" },
+    { start: 104.604, end: 104.844, speaker: 1, speaker_name: "Speaker 1", transcript: "Can you hear me" },
+    { start: 106.824, end: 106.884, speaker: 1, speaker_name: "Speaker 1", transcript: "?" },
+    { start: 108.024, end: 108.504, speaker: 1, speaker_name: "Speaker 1", transcript: "Hello" },
+  ], "en").map((s) => [s.start_ms, s.end_ms, s.text]), [[104604, 106884, "Can you hear me?"], [108024, 108504, "Hello"]]);
 });
 
 test("mid-meeting, transcript, participants and presence read one live snapshot, then disconnect", async () => {

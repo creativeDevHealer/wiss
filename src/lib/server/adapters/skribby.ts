@@ -175,7 +175,19 @@ export function parseSkribbySegments(payload: unknown, language: string | null):
       language,
     });
   }
-  return segments.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+  segments.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+  // Soniox's live feed sends a question's "?" (and other closing marks) as a
+  // line of its own (production, 2026-10-02): it belongs to the line before.
+  const merged: ProviderSegment[] = [];
+  for (const s of segments) {
+    const previous = merged[merged.length - 1];
+    if (!/[\p{L}\p{N}]/u.test(s.text)) {
+      if (previous) merged[merged.length - 1] = { ...previous, text: `${previous.text}${s.text}`, end_ms: Math.max(previous.end_ms, s.end_ms) };
+      continue;
+    }
+    merged.push(s);
+  }
+  return merged;
 }
 
 const ANONYMOUS = /^S\d+$/;
