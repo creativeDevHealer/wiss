@@ -1,4 +1,5 @@
 import "server-only";
+import { refreshCalendarJoinIntent } from "../calendarPreferences";
 import { withUser, withService, withServiceTx } from "../db";
 import { route, readJson, field, readPage, decodeCursor, paginate, clientIp } from "../http";
 import { problem, ProblemError } from "../problem";
@@ -370,6 +371,9 @@ export const PATCH_preferences = route(async ({ principal, request }) => {
     if (sets.length === 1) throw problem.validation("No writable fields in the request.");
 
     await db.query(`update app.user_preferences set ${sets.join(", ")} where user_id = $1`, values);
+    if ("join_mode" in body) {
+      await refreshCalendarJoinIntent(db, principal.userId, body.join_mode === "all");
+    }
     return readMe(db, principal.userId);
   });
   return me;
