@@ -205,10 +205,12 @@ export function normaliseMicrosoftEvent(
 
   const onlineMeeting = (item.onlineMeeting ?? {}) as { joinUrl?: string };
   const location = (item.location ?? {}) as { displayName?: string };
+  const body = (item.body ?? {}) as { content?: string };
   const target = firstMeetingLink(
     typeof onlineMeeting.joinUrl === "string" ? onlineMeeting.joinUrl : null,
     typeof item.onlineMeetingUrl === "string" ? item.onlineMeetingUrl : null,
     typeof location.displayName === "string" ? location.displayName : null,
+    typeof body.content === "string" ? body.content : null,
     typeof item.bodyPreview === "string" ? item.bodyPreview : null,
   );
 
@@ -509,7 +511,7 @@ async function listZoom(token: string): Promise<Record<string, unknown>[]> {
 
 export const MICROSOFT_EVENT_FIELDS =
   "id,subject,start,end,isAllDay,isCancelled,responseStatus,organizer,attendees," +
-  "onlineMeeting,onlineMeetingUrl,location,bodyPreview";
+  "onlineMeeting,onlineMeetingUrl,location,body,bodyPreview";
 
 /** A bounded calendar view expands recurring meetings into concrete occurrences. */
 export async function listMicrosoft(token: string): Promise<Record<string, unknown>[]> {
