@@ -1,5 +1,6 @@
 "use client";
 
+import { showIntegration, zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
 import { useCallback, useEffect, useState } from "react";
 import { Link2, Settings as SettingsIcon, TriangleAlert, Unplug } from "@/components/icons";
 import { Pill } from "@/components/ui/primitives";
@@ -136,6 +137,8 @@ export function IntegrationsTab() {
     { kind: "whatsapp", label: t("cap.rail.whatsapp"), scopes: t("cap.integrationsTab.scopes.whatsapp"), modal: "whatsapp" },
   ];
 
+  const visibleRows = rows.filter((r) => showIntegration(r.kind, !!list?.data.some((d) => d.kind === r.kind)));
+
   return (
     <>
       <SettingsCard
@@ -163,7 +166,7 @@ export function IntegrationsTab() {
           </div>
         ) : null}
 
-        {rows.map((r, i) => {
+        {visibleRows.map((r, i) => {
           const server = list?.data.find((d) => d.kind === r.kind);
           const configured = list ? list.configured[r.kind] !== false : true;
           const connected = r.kind === "whatsapp" ? !!whatsapp.data?.channels.whatsapp : server?.status === "active";
@@ -173,7 +176,7 @@ export function IntegrationsTab() {
           return (
             <SettingsRow
               key={r.kind}
-              last={i === rows.length - 1}
+              last={i === visibleRows.length - 1}
               title={
                 <span className="flex flex-wrap items-center gap-2">
                   {r.label}
@@ -220,7 +223,7 @@ export function IntegrationsTab() {
                 </>
               }
               control={
-                connected && !broken ? (
+                (connected && !broken) || (r.kind === "zoom" && !!server && !zoomAccountConnectionEnabled) ? (
                   <PillButton
                     icon={<Unplug size={14} />}
                     disabled={busy === r.kind}
@@ -232,7 +235,7 @@ export function IntegrationsTab() {
                   <PillButton
                     variant="primary"
                     icon={<Link2 size={14} />}
-                    disabled={!configured || loading}
+                    disabled={!configured || loading || (r.kind === "zoom" && !zoomAccountConnectionEnabled)}
                     onClick={() => setModal(r.modal)}
                   >
                     {broken ? t("cap.integrationsTab.reconnect") : t("cap.integrationsTab.connect")}

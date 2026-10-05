@@ -1,5 +1,7 @@
 "use client";
 
+import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
+
 import { DashboardSkeleton, RecentMeetingsSkeleton } from "@/components/skeletons";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -194,7 +196,7 @@ function DashboardBody() {
   // service is), and the strip atop the question box, until any calendar is. It cannot be dismissed (the
   // owner's decision). Held until /me has loaded, so a connected user never
   // sees it flash.
-  const calendarAsk = ready && !(gcalConnected && microsoftConnected && zoomConnected);
+  const calendarAsk = ready && !(gcalConnected && microsoftConnected && (!zoomAccountConnectionEnabled || zoomConnected));
   // The sidebar's plan pod rule: every plan but the top one has an upgrade.
   const planCode = normalisePlanCode(user.plan);
   const upgradeable = planCode !== "business";
@@ -312,7 +314,7 @@ function DashboardBody() {
                   {!microsoftConnected ? (
                     <HeroConnect icon={<OutlookMark size={17} />} label={t("mtg.dashboard.connectOutlook")} onClick={() => setConnectModal("microsoft")} />
                   ) : null}
-                  {!zoomConnected ? (
+                  {zoomAccountConnectionEnabled && !zoomConnected ? (
                     <HeroConnect icon={<ZoomMark size={17} />} label={t("mtg.dashboard.connectZoom")} onClick={() => setConnectModal("zoom")} />
                   ) : null}
                 </div>
