@@ -7,6 +7,7 @@ import { Check, ChevronDown, Mail } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
+import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
 import { GCalMark, GoogleG, MeetMark, OutlookMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
@@ -616,14 +617,16 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
               disabled={calendarConnected || connecting !== null}
               onClick={() => void connect("google_calendar")}
             />
-            <PlatformButton
-              icon={<ZoomMark size={22} />}
-              label={t("onboarding.connect.zoom")}
-              connected={connected("zoom")}
-              busy={connecting === "zoom"}
-              disabled={connected("zoom") || connecting !== null}
-              onClick={() => void connect("zoom")}
-            />
+            {zoomAccountConnectionEnabled ? (
+              <PlatformButton
+                icon={<ZoomMark size={22} />}
+                label={t("onboarding.connect.zoom")}
+                connected={connected("zoom")}
+                busy={connecting === "zoom"}
+                disabled={connected("zoom") || connecting !== null}
+                onClick={() => void connect("zoom")}
+              />
+            ) : null}
             <PlatformButton
               icon={<OutlookMark size={24} />}
               label={t("onboarding.connect.outlook")}

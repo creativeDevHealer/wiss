@@ -1,5 +1,6 @@
 "use client";
 
+import { showIntegration } from "@/lib/integration-visibility";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -69,7 +70,7 @@ export function UtilityRail({
       <section data-tour="integrations">
         <RailHeading>{t("settings.tabs.integrations")}</RailHeading>
         <div className="space-y-1.5">
-          {rows.map((r) => {
+          {rows.filter((r) => showIntegration(r.kind, integrations[r.kind].connected)).map((r) => {
             const connected = integrations[r.kind].connected;
             return (
               // The action is plain text, not a padded button: its own padding
