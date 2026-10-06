@@ -952,9 +952,9 @@ export const captureHe = {
   },
   rail: {
     zoom: "זום",
-    gcal: "גוגל",
+    gcal: "Google",
     outlook: "Outlook",
-    whatsapp: "וואטסאפ",
+    whatsapp: "WhatsApp",
     invite: "הזמנת חברי צוות",
     inviteHint: "שיתוף גישה לפגישות",
     quick: "הגדרות מהירות",
