@@ -952,8 +952,8 @@ export const captureHe = {
   },
   rail: {
     zoom: "זום",
-    gcal: "יומן גוגל",
-    outlook: "יומן Outlook",
+    gcal: "גוגל",
+    outlook: "Outlook",
     whatsapp: "וואטסאפ",
     invite: "הזמנת חברי צוות",
     inviteHint: "שיתוף גישה לפגישות",
@@ -2175,8 +2175,8 @@ export const captureEn: Mirror<typeof captureHe> = {
   },
   rail: {
     zoom: "Zoom",
-    gcal: "Google Calendar",
-    outlook: "Outlook Calendar",
+    gcal: "Google",
+    outlook: "Outlook",
     whatsapp: "WhatsApp",
     invite: "Invite teammates",
     inviteHint: "Share access to meetings",
