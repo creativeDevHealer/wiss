@@ -121,6 +121,14 @@ export async function middleware(request: NextRequest) {
   // The landing page is for people who are not signed in (§14).
   if (pathname === "/" && signedIn) return redirectTo("/dashboard");
 
+  // The app subdomain (app.wiss.co.il) has no landing page: marketing lives on
+  // the bare domain, so a signed-out visitor goes straight to sign-in. Matched
+  // on the "app." prefix rather than APP_URL so localhost and the vercel.app
+  // address keep the landing page; app.localhost:3000 exercises this locally.
+  // Read from the Host header: `next dev` builds nextUrl from its own hostname.
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host;
+  if (pathname === "/" && host.startsWith("app.")) return redirectTo("/login");
+
   if (under(pathname, APP) && signedIn && request.cookies.get(ONBOARDED_COOKIE)?.value !== sub) {
     return redirectTo("/onboarding", { next: `${pathname}${search}` });
   }
