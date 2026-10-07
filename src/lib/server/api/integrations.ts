@@ -44,6 +44,12 @@ interface Provider {
   clientSecret?: string;
   redirectUri?: string;
   scopes: string[];
+  /**
+   * Earlier OAuth clients whose connections still refresh. A refresh token is
+   * honoured only by the client that issued it, so after a client migration a
+   * connection made with the old one keeps working until its owner reconnects.
+   */
+  previousClients?: { clientId: string; clientSecret: string }[];
 }
 
 function provider(kind: Kind): Provider {
@@ -57,11 +63,18 @@ function provider(kind: Kind): Provider {
         clientSecret: env.googleClientSecret,
         redirectUri: env.googleRedirectUri,
         // Read-only, deliberately. §15 — the product needs to know a meeting is
-        // happening, not to be able to change anyone's calendar.
+        // happening, not to be able to change anyone's calendar. calendar.readonly
+        // rather than the narrower calendar.events.readonly because it is the
+        // scope Google verified for this app; an unverified scope would bring
+        // back the "unverified app" screen.
         scopes: [
-          "https://www.googleapis.com/auth/calendar.events.readonly",
+          "https://www.googleapis.com/auth/calendar.readonly",
           "https://www.googleapis.com/auth/userinfo.email",
         ],
+        previousClients:
+          env.googleLegacyClientId && env.googleLegacyClientSecret
+            ? [{ clientId: env.googleLegacyClientId, clientSecret: env.googleLegacyClientSecret }]
+            : [],
       };
     case "zoom":
       return {
@@ -1028,16 +1041,31 @@ async function exchange(kind: Kind, code: string, codeVerifier: string | null): 
   return (await res.json()) as TokenResponse;
 }
 
-/** Whether a refresh response means the grant is gone, as opposed to a transient or config fault. */
-function refreshRejected(kind: Kind, status: number, body: string): boolean {
-  if (status !== 400 && status !== 401) return false;
-  let parsed: { error?: string; reason?: string } = {};
+function oauthError(body: string): { error?: string; reason?: string } {
   try {
-    parsed = JSON.parse(body) as typeof parsed;
+    return JSON.parse(body) as { error?: string; reason?: string };
   } catch {
-    /* not JSON */
+    return {};
   }
+}
+
+/**
+ * Whether a refresh was refused because the token belongs to a different OAuth
+ * client — the next client in `previousClients` may be the one that issued it.
+ * Not `invalid_client`: that is this deployment's own credential being wrong.
+ */
+export function wrongClient(status: number, body: string): boolean {
+  return (status === 400 || status === 401) && oauthError(body).error === "unauthorized_client";
+}
+
+/** Whether a refresh response means the grant is gone, as opposed to a transient or config fault. */
+export function refreshRejected(kind: Kind, status: number, body: string): boolean {
+  if (status !== 400 && status !== 401) return false;
+  const parsed = oauthError(body);
   if (parsed.error === "invalid_grant") return true;
+  // Issued to a client this deployment no longer holds: only a reconnect mends
+  // it, and leaving the row active would sync nothing without saying so.
+  if (wrongClient(status, body)) return true;
   // Zoom answers an expired or revoked refresh token with invalid_request / "Invalid Token!".
   return kind === "zoom" && /invalid token/i.test(parsed.reason ?? body);
 }
@@ -1098,24 +1126,33 @@ export async function getAccessToken(
     }
 
     const config = provider(row.kind);
-    let res: Response;
+    // The current client first; an earlier one only when the current client is
+    // told the token is not its own.
+    const clients = [{ clientId: config.clientId!, clientSecret: config.clientSecret! }, ...(config.previousClients ?? [])];
+    let res!: Response;
+    let body = "";
     try {
-      res = await fetch(config.tokenUrl, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded",
-          ...(row.kind === "zoom" ? { authorization: basicAuth(config) } : {}),
-        },
-        body: new URLSearchParams({
-          grant_type: "refresh_token",
-          refresh_token: refresh,
-          ...(row.kind === "google_calendar" || row.kind === "microsoft"
-            ? { client_id: config.clientId!, client_secret: config.clientSecret! }
-            : {}),
-          ...(row.kind === "microsoft" ? { scope: config.scopes.join(" ") } : {}),
-        }),
-        signal: AbortSignal.timeout(20_000),
-      });
+      for (const client of clients) {
+        res = await fetch(config.tokenUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            ...(row.kind === "zoom" ? { authorization: basicAuth(config) } : {}),
+          },
+          body: new URLSearchParams({
+            grant_type: "refresh_token",
+            refresh_token: refresh,
+            ...(row.kind === "google_calendar" || row.kind === "microsoft"
+              ? { client_id: client.clientId, client_secret: client.clientSecret }
+              : {}),
+            ...(row.kind === "microsoft" ? { scope: config.scopes.join(" ") } : {}),
+          }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (res.ok) break;
+        body = (await res.text().catch(() => "")).slice(0, 500);
+        if (!wrongClient(res.status, body)) break;
+      }
     } catch (err) {
       await db.query("update app.integrations set last_error = $2 where id = $1", [
         integrationId,
@@ -1125,7 +1162,6 @@ export async function getAccessToken(
     }
 
     if (!res.ok) {
-      const body = (await res.text().catch(() => "")).slice(0, 500);
       if (refreshRejected(row.kind, res.status, body)) {
         // The user revoked access on their side, or the grant lapsed. Mark it
         // and say so — silent failure here looks like the product not working.

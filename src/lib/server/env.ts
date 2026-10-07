@@ -342,6 +342,9 @@ export const env = {
   googleClientId: read("GOOGLE_CLIENT_ID"),
   googleClientSecret: read("GOOGLE_CLIENT_SECRET"),
   googleRedirectUri: read("GOOGLE_REDIRECT_URI"),
+  /** The client Google connections were made with before a client migration: refresh only. */
+  googleLegacyClientId: read("GOOGLE_LEGACY_CLIENT_ID"),
+  googleLegacyClientSecret: read("GOOGLE_LEGACY_CLIENT_SECRET"),
   zoomClientId: read("ZOOM_CLIENT_ID"),
   zoomClientSecret: read("ZOOM_CLIENT_SECRET"),
   zoomRedirectUri: read("ZOOM_REDIRECT_URI"),
