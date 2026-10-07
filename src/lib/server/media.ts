@@ -362,30 +362,37 @@ export async function toAsrChunks(
 export async function processForIngest(
   media: Buffer,
   options: { allowVideo: boolean },
-): Promise<{ probe: MediaProbe; canonical: Encoded; playback: Encoded }> {
-  return withInput(media, async (input, dir) => {
-    const result = await ingestInput(input, dir, { ...options, passthrough: false });
-    return result as { probe: MediaProbe; canonical: Encoded; playback: Encoded };
-  });
+): Promise<{ probe: MediaProbe; canonical: Encoded; playback: Encoded | SourcePlayback }> {
+  return withInput(media, (input, dir) => ingestInput(input, dir, options));
 }
 
 /** The playback copy is the source itself: the caller copies it in storage. */
 export interface SourcePlayback {
   source: true;
-  mime: "video/mp4";
-  ext: "mp4";
+  mime: "video/mp4" | "video/webm";
+  ext: "mp4" | "webm";
 }
 
 /**
- * A video browsers already play as it is: H.264 with AAC or MP3 sound in MP4,
- * no taller than 1080p. A meeting bot's recording is one (Attendee: 720p
- * H.264, index first), and re-encoding it gains nothing but time: 34 minutes
- * of 720p does not re-encode inside the job runner's four minutes.
+ * A video browsers already play as it is, no taller than 1080p: H.264 with AAC
+ * or MP3 sound in MP4 (Attendee: 720p H.264, index first), or VP8/VP9 with
+ * Opus or Vorbis sound in WebM (Skribby). Re-encoding either gains nothing but
+ * time: 34 minutes of 720p does not re-encode inside the job runner's four
+ * minutes, and a meeting that cannot finish ingest gets no transcript at all.
  */
-export function browserReady(info: MediaProbe): boolean {
+export function browserReady(info: MediaProbe): SourcePlayback | null {
   const height = info.videoHeight ?? 0;
-  return /(^|,)mp4(,|$)/.test(info.container ?? "") && info.videoCodec === "h264" &&
-    (info.audioCodec === "aac" || info.audioCodec === "mp3") && height > 0 && height <= 1080;
+  if (height <= 0 || height > 1080) return null;
+  const container = info.container ?? "";
+  if (/(^|,)mp4(,|$)/.test(container) && info.videoCodec === "h264" && (info.audioCodec === "aac" || info.audioCodec === "mp3")) {
+    return { source: true, mime: "video/mp4", ext: "mp4" };
+  }
+  // ffprobe names Matroska and WebM alike; the codecs are what make it WebM.
+  if (/(^|,)webm(,|$)/.test(container) && (info.videoCodec === "vp8" || info.videoCodec === "vp9") &&
+      (info.audioCodec === "opus" || info.audioCodec === "vorbis")) {
+    return { source: true, mime: "video/webm", ext: "webm" };
+  }
+  return null;
 }
 
 /** ffmpeg input options for a URL: ride out a dropped connection mid-read. */
@@ -406,7 +413,7 @@ export async function processForIngestAt(
 ): Promise<{ probe: MediaProbe; canonical: Encoded; playback: Encoded | SourcePlayback }> {
   return withTemp(async (dir) => {
     try {
-      return await ingestInput(location, dir, { ...options, passthrough: true });
+      return await ingestInput(location, dir, options);
     } catch (err) {
       const unreadableUrl = /^https?:\/\//.test(location) && err instanceof MediaError &&
         /protocol not found|https.*(not|unsupported)|not on whitelist/i.test(err.message);
@@ -415,7 +422,7 @@ export async function processForIngestAt(
       if (!res.ok || !res.body) throw new MediaError("media_unreadable", `media download ${res.status}`);
       const file = path.join(dir, "input");
       await pipeline(Readable.fromWeb(res.body as NodeWebReadableStream<Uint8Array>), createWriteStream(file));
-      return ingestInput(file, dir, { ...options, passthrough: true });
+      return ingestInput(file, dir, options);
     }
   });
 }
@@ -423,7 +430,7 @@ export async function processForIngestAt(
 async function ingestInput(
   input: string,
   dir: string,
-  options: { allowVideo: boolean; passthrough: boolean },
+  options: { allowVideo: boolean },
 ): Promise<{ probe: MediaProbe; canonical: Encoded; playback: Encoded | SourcePlayback }> {
   {
     const info = await probePath(input);
@@ -450,9 +457,8 @@ async function ingestInput(
     const video = options.allowVideo && info.hasVideo;
     const probe = { ...info, hasVideo: info.hasVideo, meanVolumeDb: meanDb, peakVolumeDb: peakDb, gainAppliedDb };
     const canonical: Encoded = { body: await readFile(canonicalOut), mime: "audio/flac", ext: "flac" };
-    if (video && options.passthrough && browserReady(info)) {
-      return { probe, canonical, playback: { source: true, mime: "video/mp4", ext: "mp4" } };
-    }
+    const ready = video ? browserReady(info) : null;
+    if (ready) return { probe, canonical, playback: ready };
 
     const playbackOut = path.join(dir, video ? "playback.mp4" : "playback.m4a");
     if (video) {

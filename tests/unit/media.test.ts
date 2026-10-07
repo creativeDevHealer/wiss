@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createReadStream, statSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import ffmpegStatic from "ffmpeg-static";
-import { probe, processForIngestAt, transcoderAvailable } from "../../src/lib/server/media";
+import { probe, processForIngest, processForIngestAt, transcoderAvailable } from "../../src/lib/server/media";
 
 /** A PCM WAV built in memory: `seconds` of a 440 Hz tone, 16-bit mono. */
 function wav(seconds: number, sampleRate = 16_000): Buffer {
@@ -49,14 +49,15 @@ test("probe refuses bytes that are not media", { skip }, async () => {
   await assert.rejects(() => probe(Buffer.from("definitely not a recording")));
 });
 
-/** A short test-pattern video with a tone, encoded with the given video codec into MP4. */
-async function video(dir: string, name: string, codec: "libx264" | "mpeg4"): Promise<string> {
+/** A short test-pattern video with a tone: MP4 with the given video codec, or a WebM (VP8 + Opus) when named .webm. */
+async function video(dir: string, name: string, codec: "libx264" | "mpeg4" | "libvpx"): Promise<string> {
   const out = path.join(dir, name);
+  const audio = name.endsWith(".webm") ? ["-c:a", "libopus"] : ["-c:a", "aac", "-movflags", "+faststart"];
   const result = spawnSync(ffmpegStatic as unknown as string, [
     "-hide_banner", "-loglevel", "error", "-y",
     "-f", "lavfi", "-i", "testsrc=size=640x360:rate=15:duration=3",
     "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
-    "-c:v", codec, "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "-movflags", "+faststart", out,
+    "-c:v", codec, "-pix_fmt", "yuv420p", ...audio, "-shortest", out,
   ]);
   if (result.status !== 0) throw new Error(`could not build the fixture: ${result.stderr.toString().slice(-300)}`);
   return out;
@@ -76,6 +77,29 @@ test("a browser-ready bot video is not re-encoded: ffmpeg reads it where it is s
 
     // Without the video entitlement, the playback copy is audio, encoded.
     const audioOnly = await processForIngestAt(file, { allowVideo: false });
+    assert.ok(!("source" in audioOnly.playback));
+    assert.equal(audioOnly.playback.mime, "audio/mp4");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a bot's WebM video (VP8 + Opus) is not re-encoded either, read from storage or from memory", { skip }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wiss-media-test-"));
+  try {
+    const file = await video(dir, "meeting.webm", "libvpx");
+    const result = await processForIngestAt(file, { allowVideo: true });
+    assert.equal(result.probe.videoCodec, "vp8");
+    assert.equal(result.probe.audioCodec, "opus");
+    assert.deepEqual(result.playback, { source: true, mime: "video/webm", ext: "webm" });
+    assert.equal(result.canonical.mime, "audio/flac");
+    assert.ok(result.canonical.body.length > 1000);
+
+    const held = await processForIngest(await readFile(file), { allowVideo: true });
+    assert.deepEqual(held.playback, { source: true, mime: "video/webm", ext: "webm" });
+
+    // Without the video entitlement, the playback copy is audio, encoded.
+    const audioOnly = await processForIngest(await readFile(file), { allowVideo: false });
     assert.ok(!("source" in audioOnly.playback));
     assert.equal(audioOnly.playback.mime, "audio/mp4");
   } finally {
