@@ -50,11 +50,11 @@ const ART: Record<Exclude<StepKey, "trial">, string> = {
   name: "/onboarding/step1.webp",
   defaults: "/onboarding/step2.webp",
   role: "/onboarding/step3.webp",
-  connect: "/onboarding/step4.webp",
-  delivery: "/onboarding/step5.webp",
+  connect: "/landing/step-calendar.webp",
+  delivery: "/landing/feature-assistant.webp",
   source: "/onboarding/step6.webp",
   calendar: "/onboarding/step7.webp",
-  about: "/onboarding/step8.webp",
+  about: "/landing/feature-assistant.webp",
 };
 
 const ROLE_KEYS = [
@@ -612,9 +612,9 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
             <PlatformButton
               icon={<MeetMark size={26} />}
               label={t("onboarding.connect.meet")}
-              connected={calendarConnected}
+              connected={connected("google_calendar")}
               busy={connecting === "google_calendar"}
-              disabled={calendarConnected || connecting !== null}
+              disabled={connected("google_calendar") || connecting !== null}
               onClick={() => void connect("google_calendar")}
             />
             {zoomAccountConnectionEnabled ? (

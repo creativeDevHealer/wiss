@@ -25,6 +25,7 @@ import { env } from "../env";
 import { hmacHex, safeEqual } from "../crypto";
 import { BUCKETS, signRead } from "../storage";
 import { LOCALE_COOKIE, isLocale } from "../../i18n/config";
+import { refreshCalendarJoinIntent } from "../calendarPreferences";
 
 /** Authentication and first-run endpoints. §16, §20, FR-AUTH-*, FR-ONB-* */
 
@@ -801,6 +802,12 @@ export const POST_onboarding = route(async ({ principal, request }) => {
         body.join_mode === "all" || body.join_mode === "none" ? body.join_mode : null,
       ],
     );
+
+    // A calendar may have synced while onboarding was still open. Apply the
+    // final preference to those events too; a delta sync may omit them.
+    if (body.join_mode === "all" || body.join_mode === "none") {
+      await refreshCalendarJoinIntent(db, principal.userId, body.join_mode === "all");
+    }
 
     if (roleKey || companyDescription) {
       const seed = ROLE_SEEDS[roleKey ?? "other"];
