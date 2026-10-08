@@ -323,7 +323,7 @@ function TrialArt() {
   return <HowItWorksCard price={price} />;
 }
 
-function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
+function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | null; onHandOff: () => void }) {
   const t = useT();
   const router = useRouter();
   const store = useStore();
@@ -480,6 +480,11 @@ function OnboardingFlow({ me, next }: { me: MeLite; next: string | null }) {
       } catch {
         /* see above */
       }
+      // The refresh below marks onboarding done, and the gate then sends a
+      // finished account to the dashboard — which used to win over this push
+      // and drop the trial on the floor before checkout. This flow says where
+      // to go now; the gate stands down.
+      onHandOff();
       await store.refresh();
       router.push(dest);
     } catch {
@@ -911,14 +916,17 @@ function OnboardingGate() {
   const next = safeNext(params.get("next"));
   const [me, setMe] = useState<MeLite | null>(null);
   const [loadError, setLoadError] = useState(false);
+  // Set by the flow as it finishes: it is navigating to its own destination
+  // (checkout for the trial), which this gate must not overrule.
+  const [handingOff, setHandingOff] = useState(false);
 
   // An account that has finished onboarding does not do it again, however it
   // arrived here — a stale link, the back button, a new device (where /me has
   // now set the cookie middleware looks for).
   useEffect(() => {
-    if (ready && onboardingDone) router.replace(next ?? "/dashboard");
+    if (ready && onboardingDone && !handingOff) router.replace(next ?? "/dashboard");
     if (ready && !signedIn) router.replace("/login?next=/onboarding");
-  }, [ready, signedIn, onboardingDone, next, router]);
+  }, [ready, signedIn, onboardingDone, handingOff, next, router]);
 
   const load = useCallback(() => {
     setLoadError(false);
@@ -942,7 +950,7 @@ function OnboardingGate() {
     );
   }
   if (!ready || onboardingDone || !signedIn || !me) return <OnboardingRouteLoading />;
-  return <OnboardingFlow me={me} next={next} />;
+  return <OnboardingFlow me={me} next={next} onHandOff={() => setHandingOff(true)} />;
 }
 
 export default function OnboardingPage() {
