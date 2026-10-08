@@ -194,9 +194,48 @@ export async function GET_whatsappVerify(request: Request): Promise<Response> {
 interface MetaPayload {
   entry?: {
     changes?: {
-      value?: { messages?: { id?: string; from?: string; type?: string; text?: { body?: string }; timestamp?: string }[] };
+      value?: {
+        messages?: {
+          id?: string;
+          from?: string;
+          type?: string;
+          text?: { body?: string };
+          // A quick-reply button ("STOP") and an interactive reply carry their text here.
+          button?: { text?: string };
+          interactive?: { button_reply?: { title?: string } };
+          timestamp?: string;
+        }[];
+        // Delivery reports for messages this app sent, on the same "messages" field.
+        statuses?: { id?: string; status?: string; errors?: { code?: number }[] }[];
+      };
     }[];
   }[];
+}
+
+type MetaStatus = { id: string; status: string; code: number | null };
+
+/**
+ * Meta's delivery report for a summary this app sent. FR-DLV-022
+ *
+ * Only ever moves a row forward from queued/sent, so a repeated or late report
+ * changes nothing. "read" implies delivered. A template error (132xxx) is told
+ * apart from the rest, as at send time.
+ */
+async function applyWhatsappStatus(db: Db, st: MetaStatus): Promise<void> {
+  if (st.status === "delivered" || st.status === "read") {
+    await db.query(
+      `update app.deliveries set status = 'delivered', settled_at = now()
+        where provider_message_id = $1 and channel = 'whatsapp' and status in ('queued','sent')`,
+      [st.id],
+    );
+  } else if (st.status === "failed") {
+    const code = st.code !== null && st.code >= 132000 && st.code < 133000 ? "template_rejected" : "provider_rejected";
+    await db.query(
+      `update app.deliveries set status = 'failed', error_code = $2, settled_at = now()
+        where provider_message_id = $1 and channel = 'whatsapp' and status in ('queued','sent')`,
+      [st.id, code],
+    );
+  }
 }
 
 /**
@@ -209,7 +248,8 @@ function twilioSignature(authToken: string, url: string, params: Record<string, 
 }
 
 /**
- * POST /webhooks/whatsapp — inbound messages. Only STOP is acted on.
+ * POST /webhooks/whatsapp — inbound messages and delivery reports. Of the
+ * messages only STOP is acted on; reports settle the summary's delivery row.
  *
  * Meta sends no timestamp header, so replay protection is the message id: each
  * is recorded once in app.webhook_events. The stored payload holds the keyed
@@ -218,6 +258,7 @@ function twilioSignature(authToken: string, url: string, params: Record<string, 
 export async function POST_whatsappInbound(request: Request): Promise<Response> {
   const raw = await request.text();
   const inbound: { id: string; from: string; body: string; at: Date }[] = [];
+  const statuses: MetaStatus[] = [];
 
   if (env.whatsappProvider === "twilio") {
     if (!env.twilioAuthToken) return NextResponse.json({ error: "not_configured" }, { status: 503 });
@@ -246,14 +287,18 @@ export async function POST_whatsappInbound(request: Request): Promise<Response> 
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
         for (const m of change.value?.messages ?? []) {
-          if (m.type === "text" && m.from && m.text?.body) {
+          const body = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title;
+          if (m.from && body) {
             inbound.push({
-              id: m.id || sha256(`${m.from}|${m.timestamp ?? ""}|${m.text.body}`),
+              id: m.id || sha256(`${m.from}|${m.timestamp ?? ""}|${body}`),
               from: `+${m.from.replace(/^\+/, "")}`,
-              body: m.text.body,
+              body,
               at: timestampFrom(m.timestamp ?? null) ?? new Date(),
             });
           }
+        }
+        for (const st of change.value?.statuses ?? []) {
+          if (st.id && st.status) statuses.push({ id: st.id, status: st.status, code: st.errors?.[0]?.code ?? null });
         }
       }
     }
@@ -273,6 +318,13 @@ export async function POST_whatsappInbound(request: Request): Promise<Response> 
           queue: QUEUES.integrationWebhook,
         });
       }
+    });
+  }
+
+  if (statuses.length) {
+    // Service pool: a delivery report has no user; each names the message id this app stored.
+    await withServiceTx(async (db) => {
+      for (const st of statuses) await applyWhatsappStatus(db, st);
     });
   }
 

@@ -168,6 +168,16 @@ export interface PaymentProvider {
   createPortalSession(customerId: string, returnUrl: string): Promise<{ url: string }>;
 
   /**
+   * A customer for a workspace's first checkout. Keyed to the workspace, so two
+   * checkouts opened together are the same customer's rather than two strangers'.
+   */
+  createCustomer(input: { email: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<string>;
+  /** The customer's subscriptions that bill, or are being paid for right now. */
+  liveSubscriptionIds(customerId: string): Promise<string[]>;
+  /** Expires the customer's open checkout pages, so only the newest one can be paid. */
+  expireOpenCheckouts(customerId: string): Promise<number>;
+
+  /**
    * The id of an active recurring price for exactly this amount, creating the
    * product and price when none exists. `lookupKey` names the slot (plan and
    * interval), so a repeat call finds the same price instead of making another.
@@ -181,6 +191,13 @@ export interface PaymentProvider {
     interval: "month" | "year";
   }): Promise<string>;
 
+  /**
+   * The payment behind a paid invoice, read from the processor. A webhook
+   * endpoint on a newer API version than this client's leaves it out of the
+   * event, and without it a paid invoice reads as a zero one.
+   */
+  invoicePaymentRef(invoiceId: string): Promise<string | null>;
+
   /** null when the processor has no such subscription. */
   getSubscription(id: string): Promise<PspSubscription | null>;
   listSubscriptions(status: string, startingAfter: string | null): Promise<{ data: PspSubscription[]; hasMore: boolean }>;
@@ -191,6 +208,8 @@ export interface PaymentProvider {
       items?: { id?: string; priceId?: string; quantity?: number; deleted?: boolean }[];
       metadata?: Record<string, string>;
       proration?: "create_prorations" | "always_invoice" | "none";
+      /** End a running trial now, so the new price bills today. */
+      endTrialNow?: boolean;
     },
     idempotencyKey?: string,
   ): Promise<PspSubscription>;
@@ -408,6 +427,55 @@ function stripeProvider(): PaymentProvider {
       return { url: session.url };
     },
 
+    async createCustomer(input) {
+      const customer = await stripe<Obj>("customers", {
+        form: { email: input.email, ...withMetadata("metadata", input.metadata) },
+        idempotencyKey: input.idempotencyKey,
+      });
+      return str(customer.id) ?? "";
+    },
+
+    async liveSubscriptionIds(customerId) {
+      const qs = new URLSearchParams({ customer: customerId, status: "all", limit: "20" });
+      const page = await stripe<{ data: Obj[] }>(`subscriptions?${qs.toString()}`);
+      // incomplete: a first payment in flight (3-D Secure) — a second checkout
+      // now would be a second subscription once both complete.
+      const billing = new Set(["active", "trialing", "past_due", "unpaid", "incomplete"]);
+      return page.data.filter((s) => billing.has(str(s.status) ?? "")).map((s) => str(s.id) ?? "");
+    },
+
+    async expireOpenCheckouts(customerId) {
+      const qs = new URLSearchParams({ customer: customerId, status: "open", limit: "20" });
+      const page = await stripe<{ data: Obj[] }>(`checkout/sessions?${qs.toString()}`);
+      let expired = 0;
+      for (const session of page.data) {
+        const id = str(session.id);
+        if (!id) continue;
+        try {
+          await stripe<Obj>(`checkout/sessions/${encodeURIComponent(id)}/expire`, { form: {}, idempotencyKey: `expire:${id}` });
+          expired++;
+        } catch (err) {
+          // Completed or expired between the list and this call: nothing to close.
+          if (!(err instanceof PspError) || (err.httpStatus !== 400 && err.httpStatus !== 404)) throw err;
+        }
+      }
+      return expired;
+    },
+
+    async invoicePaymentRef(invoiceId) {
+      const path = `invoices/${encodeURIComponent(invoiceId)}`;
+      // Requests are pinned to an API version (STRIPE_API_VERSION) that still
+      // carries payment_intent and charge on the invoice itself.
+      const invoice = await stripe<Obj>(path);
+      const direct = idOf(invoice.payment_intent) ?? idOf(invoice.charge);
+      if (direct) return direct;
+      // Newer versions list payments instead, and only when asked for.
+      const expanded = await stripe<Obj>(`${path}?expand[]=payments`);
+      const payments = ((expanded.payments as Obj | undefined)?.data as Obj[] | undefined) ?? [];
+      const payment = (payments[0]?.payment ?? {}) as Obj;
+      return idOf(payment.payment_intent) ?? idOf(payment.charge);
+    },
+
     async getSubscription(id) {
       try {
         return toSubscription(await stripe<Obj>(`subscriptions/${encodeURIComponent(id)}`));
@@ -435,6 +503,7 @@ function stripeProvider(): PaymentProvider {
       });
       Object.assign(form, withMetadata("metadata", input.metadata ?? {}));
       if (input.proration) form.proration_behavior = input.proration;
+      if (input.endTrialNow) form.trial_end = "now";
       return toSubscription(
         await stripe<Obj>(`subscriptions/${encodeURIComponent(id)}`, { form, idempotencyKey }),
       );
@@ -621,6 +690,10 @@ function unimplementedProvider(name: string): PaymentProvider {
     createPaymentCheckout: refuse,
     createPortalSession: refuse,
     ensureRecurringPrice: refuse,
+    createCustomer: refuse,
+    liveSubscriptionIds: refuse,
+    expireOpenCheckouts: refuse,
+    invoicePaymentRef: refuse,
     getSubscription: refuse,
     listSubscriptions: refuse,
     updateSubscription: refuse,

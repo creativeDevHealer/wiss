@@ -380,7 +380,11 @@ async function upsertEvent(
   // begun, in which case the move is ignored and the capture stands.
   const moved =
     stored && Math.abs(Date.parse(stored.startsAt) - Date.parse(merged.startsAt)) > RESCHEDULE_THRESHOLD_MS;
-  if (moved) return { sessionId: row.dispatched_session_id, eventId: row.id, reason: "reschedule" };
+  // A new meeting link is a new meeting: the bot sent to the old one is
+  // recalled and the event dispatched again to the new link. (A link removed
+  // altogether drops the join intent and is handled as declined below.)
+  const relinked = !!stored?.meetingKey && !!merged.meetingKey && stored.meetingKey !== merged.meetingKey;
+  if (moved || relinked) return { sessionId: row.dispatched_session_id, eventId: row.id, reason: "reschedule" };
   // Declined (or made all-day, or the link removed) after the bot was sent.
   if (!row.join_intent || row.join_cancelled_at) {
     return { sessionId: row.dispatched_session_id, eventId: row.id, reason: "declined" };
@@ -406,10 +410,24 @@ async function applyCancellations(integration: IntegrationRow, pending: PendingC
       console.warn(`[calendar_sync] cancel ${p.sessionId}:`, (err as Error).message);
       return null;
     });
-    if (!row) continue;
-    cancelled++;
-    if (p.reason === "reschedule") {
-      // Free the event so the scanner dispatches it at its new time.
+    let free = false;
+    if (row) {
+      cancelled++;
+      // Rescheduled: dispatched again at the new time or link. Declined: free
+      // too, so accepting again brings the bot back (the scan only dispatches
+      // events whose intent is on and that the user has not skipped).
+      free = p.reason === "reschedule" || p.reason === "declined";
+    } else if (p.reason === "reschedule") {
+      // Nothing to cancel because the bot for the old time already failed (not
+      // admitted, nobody came) or was cancelled: the new time still deserves a
+      // bot. A capture under way is left bound — the move does not stop it.
+      const status = await withService((db) =>
+        // Tenant predicate: the session the integration owner's own event points at.
+        db.maybe<{ status: string }>("select status::text as status from app.sessions where id = $1", [p.sessionId]),
+      );
+      free = !status || status.status === "failed" || status.status === "cancelled";
+    }
+    if (free) {
       await withService((db) =>
         // Tenant predicate: the integration owner's own event.
         db.query(

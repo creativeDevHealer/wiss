@@ -145,6 +145,11 @@ export async function runOnce(
               err instanceof Error ? err.message : String(err),
             );
           }
+          if (handler.onDeadLetter) {
+            await handler.onDeadLetter(job.payload as Payload, err).catch((hookErr: unknown) =>
+              log.error("dead letter hook failed", { queue, job_id: job.id, err: errorFields(hookErr) }),
+            );
+          }
           log.error("dead letter", { queue, job_id: job.id, session_id: sessionId ?? null, err: errorFields(err) });
         }
         reports.push({

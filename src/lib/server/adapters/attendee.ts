@@ -48,7 +48,8 @@ const MAX_UPTIME_SECONDS = 7260;
  * Names that mark another participant as a bot, matched by Attendee word by
  * word: two notetakers must not keep each other in an emptied meeting.
  */
-const BOT_KEYWORDS = ["notetaker", "bot", "fathom", "otter", "fireflies", "tldv", "meetgeek", "avoma", "recorder", "fred"];
+// Not "fred": that is a person's name. Fireflies' bot ("Fred from Fireflies.ai") is caught by "fireflies".
+const BOT_KEYWORDS = ["notetaker", "bot", "fathom", "otter", "fireflies", "tldv", "meetgeek", "avoma", "recorder"];
 /** Request fields a 400 may name; its prose is never kept (it can echo keys or meeting content). */
 const KNOWN_FIELDS = [
   "meeting_url", "bot_name", "bot_image", "bot_chat_message", "metadata", "deduplication_key", "webhooks",

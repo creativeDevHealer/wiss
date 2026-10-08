@@ -480,7 +480,8 @@ export const GET_calendarEvents = route(async ({ principal, url }) => {
               case when e.origin = 'manual' then 'manual' else i.kind::text end as source,
               not e.is_all_day as editable,
               (e.title_overridden or e.time_overridden or e.link_overridden) as edited,
-              s.status as session_status, s.failure_code as session_failure_code
+              s.status as session_status, s.failure_code as session_failure_code,
+              (s.status = 'capturing' and (s.provider_completed_at is not null or s.leave_requested_at is not null)) as session_saving
          from app.calendar_events e
          left join app.integrations i on i.id = e.integration_id
          left join app.sessions s on s.id = e.dispatched_session_id

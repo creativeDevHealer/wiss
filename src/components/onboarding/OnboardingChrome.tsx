@@ -109,12 +109,15 @@ export function ArtImage({ src, priority }: { src: string; priority?: boolean })
 }
 
 /** The trial step's panel: what happens today, during the week, and on day 7. */
-export function HowItWorksCard({ price }: { price: string }) {
+export function HowItWorksCard({ price }: { price: string | null }) {
   const t = useT();
   const rows = [
     { title: t("onboarding.trial.how.todayTitle"), body: t("onboarding.trial.how.todayBody") },
     { title: t("onboarding.trial.how.tryTitle"), body: t("onboarding.trial.how.tryBody") },
-    { title: t("onboarding.trial.how.endTitle"), body: t("onboarding.trial.how.endBody", { price }) },
+    {
+      title: t("onboarding.trial.how.endTitle"),
+      body: price ? t("onboarding.trial.how.endBody", { price }) : t("onboarding.trial.how.endBodyNoPrice"),
+    },
   ];
 
   return (

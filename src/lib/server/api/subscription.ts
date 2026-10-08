@@ -370,13 +370,16 @@ export function firstChargeAgorot(p: {
  * Sent directly rather than through notify()'s optional email: a user who has
  * turned billing emails off must still receive this one.
  */
-export async function sendTrialReminder(workspaceId: string): Promise<"sent" | "not_due" | "already_sent"> {
+export async function sendTrialReminder(
+  workspaceId: string,
+): Promise<"sent" | "not_due" | "already_sent" | "cancelled" | "email_not_configured"> {
   // Tenant predicate: workspace_id = the trialing workspace.
   const row = await withService((db) =>
     db.maybe<{
       trial_end: Date;
       trial_reminder_sent_at: Date | null;
       status: string;
+      cancel_at_period_end: boolean;
       interval: string;
       extra_seats: number;
       psp_subscription_id: string | null;
@@ -386,7 +389,7 @@ export async function sendTrialReminder(workspaceId: string): Promise<"sent" | "
       extra_seat_cents: number | null;
       to_email: string;
     }>(
-      `select s.trial_end, s.trial_reminder_sent_at, s.status, s.interval, s.extra_seats,
+      `select s.trial_end, s.trial_reminder_sent_at, s.status, s.cancel_at_period_end, s.interval, s.extra_seats,
               s.psp_subscription_id, p.display_name, p.monthly_price_cents, p.annual_price_cents,
               p.extra_seat_cents, coalesce(bp.invoice_email::text, u.email::text) as to_email
          from app.subscriptions s
@@ -400,6 +403,9 @@ export async function sendTrialReminder(workspaceId: string): Promise<"sent" | "
   );
   if (!row || row.status !== "trialing" || !row.trial_end || row.trial_end.getTime() <= Date.now()) return "not_due";
   if (row.trial_reminder_sent_at) return "already_sent";
+  // Cancelled during the trial: nothing will be charged, and a notice saying
+  // otherwise would be false.
+  if (row.cancel_at_period_end) return "cancelled";
 
   const amount = firstChargeAgorot(row);
   const date = formatDateHe(row.trial_end);
@@ -429,9 +435,10 @@ export async function sendTrialReminder(workspaceId: string): Promise<"sent" | "
     // throws before the row is marked, so the next hourly sweep tries again.
     await email().send({ to: row.to_email, subject, html, text, idempotencyKey: key, tags: { kind: "trial_reminder" } });
   } else {
-    // Loud, not silent: the in-app notice below still goes, but the statutory
-    // email could not — and an operator must see that.
+    // Loud, and not marked sent: the statutory email has not gone, so the
+    // hourly sweep keeps trying (and logging) until email is configured.
     console.error("[billing] trial reminder email not sent: email is not configured", { workspaceId });
+    return "email_not_configured";
   }
 
   // Tenant predicate: workspace_id = the trialing workspace.

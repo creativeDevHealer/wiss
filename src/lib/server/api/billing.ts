@@ -114,6 +114,12 @@ interface Quote {
   renewsAt: Date;
   saving: { percent: number; agorot_per_year: number } | null;
   subscription: { psp_subscription_id: string | null; plan_code: string; interval: string } | null;
+  /**
+   * A change from a running trial to a plan that offers none (Pro trial to
+   * Business): the trial ends and the full price is charged today, rather
+   * than the new plan inheriting free days it never offered.
+   */
+  endsTrial: boolean;
 }
 
 function addInterval(d: Date, interval: Interval): Date {
@@ -145,6 +151,7 @@ async function buildQuote(workspaceId: string, planCode: string, interval: Inter
     const perMonth = interval === "annual" ? plan.annual_price_cents : plan.monthly_price_cents;
     const periodCharge = perMonth === null ? null : perMonth * (interval === "annual" ? 12 : 1);
     const trialEnd = !live && eligible && plan.trial_days ? new Date(now.getTime() + plan.trial_days * 86_400_000) : null;
+    const endsTrial = live && sub!.status === "trialing" && !plan.trial_days;
     const firstChargeAt = trialEnd ?? now;
     const saving =
       plan.monthly_price_cents && plan.annual_price_cents !== null && plan.annual_price_cents < plan.monthly_price_cents
@@ -177,6 +184,7 @@ async function buildQuote(workspaceId: string, planCode: string, interval: Inter
       renewsAt: addInterval(firstChargeAt, interval),
       saving,
       subscription: live ? { psp_subscription_id: sub!.psp_subscription_id, plan_code: sub!.plan_code, interval: sub!.interval } : null,
+      endsTrial,
     };
   });
 }
@@ -192,10 +200,12 @@ function quoteJson(q: Quote) {
     per_month_agorot: q.perMonth,
     period_charge_agorot: q.periodCharge,
     // A change to a running subscription is prorated by the provider; its
-    // exact figure is not known here, and is not guessed.
-    charge_today_agorot: q.mode === "change" ? null : q.trialEnd ? 0 : q.periodCharge,
+    // exact figure is not known here, and is not guessed. Ending a trial is
+    // not prorated: the whole period is charged today.
+    charge_today_agorot: q.endsTrial ? q.periodCharge : q.mode === "change" ? null : q.trialEnd ? 0 : q.periodCharge,
     first_charge_at: q.firstChargeAt.toISOString(),
-    first_charge_agorot: q.mode === "change" ? null : q.periodCharge,
+    first_charge_agorot: q.endsTrial ? q.periodCharge : q.mode === "change" ? null : q.periodCharge,
+    ends_trial: q.endsTrial,
     renews_at: q.renewsAt.toISOString(),
     trial_days: q.trialEnd ? q.plan.trial_days : null,
     trial_end: q.trialEnd?.toISOString() ?? null,
@@ -346,9 +356,31 @@ export const POST_checkout = route(
       return changePlan(principal.workspaceId, principal.userId, q, priceId, metadata);
     }
 
+    // One customer per workspace, created before the first checkout, so that a
+    // second tab's checkout is the same customer's and can be seen and stopped:
+    // two paid checkouts would be two live subscriptions, and two trials.
+    const provider = psp();
     // Tenant predicate: the caller's own workspace.
-    const customerId = await withService((db) => customerIdFor(db, principal.workspaceId));
-    const checkout = await psp().createSubscriptionCheckout({
+    let customerId = await withService((db) => customerIdFor(db, principal.workspaceId));
+    if (!customerId) {
+      customerId = await provider.createCustomer({
+        email: principal.email,
+        metadata: { workspace_id: principal.workspaceId },
+        idempotencyKey: `customer:${principal.workspaceId}`,
+      });
+      const created = customerId;
+      // Tenant predicate: the caller's own workspace.
+      await withService((db) => rememberCustomer(db, principal.workspaceId, created));
+    }
+    // The local mirror lags the processor until its webhook lands; the
+    // processor is asked directly.
+    if ((await provider.liveSubscriptionIds(customerId)).length > 0) {
+      throw problem.conflict("This workspace already has a subscription; it will appear here in a moment.", {
+        code: "subscription_exists",
+      });
+    }
+    await provider.expireOpenCheckouts(customerId);
+    const checkout = await provider.createSubscriptionCheckout({
       ...checkoutPage(hosted, "/settings?tab=billing&checkout=success"),
       priceId,
       customerId,
@@ -420,7 +452,7 @@ async function changePlan(
 
   const updated = await provider.updateSubscription(
     remote.id,
-    { items, metadata, proration: "always_invoice" },
+    { items, metadata, proration: "always_invoice", endTrialNow: q.endsTrial },
     // The acceptance time is in the metadata sent, so it keys the request too.
     `plan:${remote.id}:${q.plan.code}:${q.interval}:${metadata.terms_accepted_at}`,
   );
@@ -856,6 +888,12 @@ export async function applyPspEvent(externalEventId: string, providerName: strin
     if (row.applied_at) return "already_applied";
 
     const event = psp().normalizeEvent(row.event_type, row.payload);
+    // The live endpoint sends a newer API version, whose invoices omit the
+    // payment; read it back rather than recording a paid invoice as zero. A
+    // failure throws, and the job retries.
+    if (event.type === "invoice.paid" && event.amountPaid > 0 && !event.paymentRef && event.invoiceId) {
+      event.paymentRef = await psp().invoicePaymentRef(event.invoiceId);
+    }
     const workspaceId = event.type === "ignored" ? null : await resolveWorkspace(db, idsOf(event));
     let result = "ignored";
     if (workspaceId) result = await applyEvent(db, workspaceId, event, row.occurred_at, after);

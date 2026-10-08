@@ -121,6 +121,8 @@ export interface AssistantContext extends GenerationContext {
     language: string;
     title: string;
     assistant_enabled: boolean;
+    /** Still 'capturing', but the bot has left: the recording is being saved. */
+    saving_recording: boolean;
   };
   canWrite: boolean;
   /** C2: sessions.assistant_override, validated. */
@@ -204,12 +206,15 @@ export async function loadContext(principal: Principal, sessionId: string): Prom
       language: string;
       title: string;
       assistant_enabled: boolean;
+      saving_recording: boolean;
       override: unknown;
       can_write: boolean;
       features: Record<string, boolean> | null;
     }>(
       `select s.id, s.workspace_id, s.owner_user_id, s.status::text as status, s.source::text as source,
               s.language::text as language, s.title, s.assistant_enabled,
+              (s.status = 'capturing' and (s.provider_completed_at is not null or s.leave_requested_at is not null))
+                as saving_recording,
               to_jsonb(s)->'assistant_override' as override,
               s.id in (select app.writable_session_ids()) as can_write,
               (select pl.features from app.workspaces w
@@ -237,6 +242,7 @@ export async function loadContext(principal: Principal, sessionId: string): Prom
         language: s.language,
         title: s.title,
         assistant_enabled: s.assistant_enabled,
+        saving_recording: s.saving_recording === true,
       },
       canWrite: s.can_write,
       override,
@@ -272,6 +278,7 @@ export function describeContext(ctx: AssistantContext, muted: boolean) {
     status: ctx.session.status,
     source: ctx.session.source,
     live: isLive(ctx.session.status),
+    saving_recording: ctx.session.saving_recording,
     assistant_enabled: ctx.session.assistant_enabled,
     can_write: ctx.canWrite,
     entitled: ctx.entitled,

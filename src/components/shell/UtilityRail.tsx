@@ -176,6 +176,8 @@ interface RailEvent extends DayEvent {
   missed_at: string | null;
   dispatched_session_id: string | null;
   session_status: string | null;
+  /** Still capturing, but the bot has left and the recording is being saved. */
+  session_saving?: boolean;
 }
 
 type Upcoming = ReturnType<typeof useUpcomingEvents>;
@@ -231,6 +233,7 @@ function describe(e: RailEvent): { label: TKey; tone: string; action: "toggle" |
     case "waiting_room":
       return { label: "cap.rail.chip.waiting", tone: tones.warn, action: "cancel" };
     case "capturing":
+      if (e.session_saving) return { label: "cap.rail.chip.processing", tone: tones.brand, action: "open" };
       return { label: "cap.rail.chip.recording", tone: tones.danger, action: "open" };
     case "captured":
     case "transcribing":

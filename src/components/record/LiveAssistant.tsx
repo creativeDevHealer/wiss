@@ -67,6 +67,8 @@ export interface AssistantInfo {
   status: string;
   source: string;
   live: boolean;
+  /** 'capturing', but the bot has left and the recording is being saved. */
+  saving_recording?: boolean;
   assistant_enabled: boolean;
   can_write: boolean;
   entitled: { assistant: boolean; live_interim: boolean; kb: boolean };

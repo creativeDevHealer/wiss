@@ -121,10 +121,13 @@ export default function LivePage() {
   }
   if (!info) return <LiveRouteLoading />;
 
+  // The bot has left and the recording is being saved: not "recording" any more.
+  const saving = info.status === "capturing" && !!info.saving_recording;
+  const statusKey = saving ? "saving" : info.status;
   const status = live
     ? {
-        label: t(`cap.live.status.${info.status}.label` as TKey),
-        detail: t(`cap.live.status.${info.status}.detail` as TKey),
+        label: t(`cap.live.status.${statusKey}.label` as TKey),
+        detail: t(`cap.live.status.${statusKey}.detail` as TKey),
       }
     : null;
   const assistantPlans = (plans ?? []).filter((p) => hasFeature(p, "assistant")).map((p) => p.display_name);
@@ -140,11 +143,11 @@ export default function LivePage() {
             <div className="flex flex-wrap items-center gap-2 text-[0.875rem] text-[var(--ink-2)]">
               <span
                 aria-hidden
-                className={`size-2 rounded-full ${info.status === "capturing" ? "animate-pulse bg-[var(--color-danger)]" : "bg-[var(--color-warn)]"}`}
+                className={`size-2 rounded-full ${info.status === "capturing" && !saving ? "animate-pulse bg-[var(--color-danger)]" : "bg-[var(--color-warn)]"}`}
               />
               <span className="font-bold text-[var(--ink)]">{status.label}</span>
               <span className="min-w-0 flex-1">· {status.detail}</span>
-              {info.source === "bot" && info.can_write ? (
+              {info.source === "bot" && info.can_write && !saving ? (
                 <StopBotButton sessionId={id} status={info.status} onStopped={() => void loadInfo()} />
               ) : null}
             </div>

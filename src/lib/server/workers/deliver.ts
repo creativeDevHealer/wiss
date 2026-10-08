@@ -90,8 +90,10 @@ const deliverEmail: Handler = async (payload) => {
       status: string;
       paused: boolean;
       suppressed: boolean;
+      stale: boolean;
     }>(
       `select d.id, d.recipient, d.session_id, d.workspace_id, d.status::text as status,
+              d.created_at < now() - interval '48 hours' as stale,
               w.deliveries_paused_at is not null as paused,
               exists (select 1 from app.suppressions x
                        where x.workspace_id = d.workspace_id and x.email = d.recipient::citext) as suppressed
@@ -103,6 +105,12 @@ const deliverEmail: Handler = async (payload) => {
   );
   if (!delivery) return { skipped: "delivery_gone" };
   if (delivery.status !== "queued") return { skipped: delivery.status };
+  // A summary that could not go out for two days is not sent late: a replayed
+  // job would otherwise mail today's version of an old meeting, unasked.
+  if (delivery.stale) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "stale" });
+    return { suppressed: "stale" };
+  }
   // Both re-checked at send time: a pause or a suppression added between
   // scheduling and sending still wins. §24, FR-DLV-004
   if (delivery.paused) {
@@ -311,9 +319,11 @@ const deliverWhatsapp: Handler = async (payload) => {
       status: string;
       owner_user_id: string;
       paused: boolean;
+      stale: boolean;
     }>(
       `select d.recipient, d.recipient_enc, d.session_id, d.workspace_id, d.status::text as status,
-              s.owner_user_id, w.deliveries_paused_at is not null as paused
+              s.owner_user_id, w.deliveries_paused_at is not null as paused,
+              d.created_at < now() - interval '48 hours' as stale
          from app.deliveries d
          join app.sessions s on s.id = d.session_id
          join app.workspaces w on w.id = d.workspace_id
@@ -322,6 +332,12 @@ const deliverWhatsapp: Handler = async (payload) => {
     ),
   );
   if (!delivery || delivery.status !== "queued") return { skipped: delivery?.status ?? "gone" };
+  // A summary that could not go out for two days is not sent late: a replayed
+  // job would otherwise mail today's version of an old meeting, unasked.
+  if (delivery.stale) {
+    await settleDelivery(deliveryId, "suppressed", { errorCode: "stale" });
+    return { suppressed: "stale" };
+  }
   if (delivery.paused) {
     await settleDelivery(deliveryId, "suppressed", { errorCode: "deliveries_paused" });
     return { suppressed: "deliveries_paused" };
@@ -474,8 +490,25 @@ function formatDuration(seconds: number, locale: Locale): string {
   return h > 0 ? mail(locale, "duration.hoursMinutes", { h, m }) : mail(locale, "duration.minutes", { m });
 }
 
+/**
+ * Every retry spent: the row says so, rather than staying 'queued' for ever.
+ * Only a row still queued — one already settled keeps its outcome.
+ */
+async function deliveryDeadLettered(payload: Payload): Promise<void> {
+  const deliveryId = payload.delivery_id;
+  if (typeof deliveryId !== "string") return;
+  await withService((db) =>
+    // Tenant predicate: the delivery id from a server-enqueued job.
+    db.query(
+      `update app.deliveries set status = 'failed', error_code = 'retries_exhausted', settled_at = now()
+        where id = $1 and status = 'queued'`,
+      [deliveryId],
+    ),
+  );
+}
+
 export const deliverHandlers: HandlerMap = {
-  [QUEUES.deliverEmail]: { run: deliverEmail },
-  [QUEUES.deliverWhatsapp]: { run: deliverWhatsapp },
+  [QUEUES.deliverEmail]: { run: deliverEmail, onDeadLetter: deliveryDeadLettered },
+  [QUEUES.deliverWhatsapp]: { run: deliverWhatsapp, onDeadLetter: deliveryDeadLettered },
   [QUEUES.notifyEmail]: { run: deliverNotification },
 };

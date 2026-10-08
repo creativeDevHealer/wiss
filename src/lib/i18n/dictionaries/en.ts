@@ -338,7 +338,7 @@ export const en: Mirror<typeof he> = {
     },
     trial: {
       title: "Start a 7-day Pro trial",
-      sub: "Your card is for verification only. Cancel in one click at any time.",
+      sub: "A card is required, and nothing is charged today. After 7 days the subscription continues as paid unless you cancel — cancel in one click at any time.",
       features: {
         assistant: "The AI Whisperer during the meeting",
         video: "Audio recording, up to two hours",
@@ -359,7 +359,7 @@ export const en: Mirror<typeof he> = {
         tryBody: "Use the Whisperer in real meetings, record audio up to two hours, bring in your team.",
         endTitle: "Day 7: the trial ends",
         endBody: "Didn't cancel? The subscription continues at {price} a month. Cancel in one click at any time.",
-        fallbackPrice: "₪99",
+        endBodyNoPrice: "Didn't cancel? The subscription continues at the monthly Pro price. Cancel in one click at any time.",
       },
     },
   },

@@ -317,7 +317,9 @@ function TrialArt() {
   const t = useT();
   const { byCode } = usePlans();
   const pro = byCode("pro");
-  const price = (pro ? formatAgorot(planPrice(pro, "monthly"), t.locale) : null) ?? t("onboarding.trial.how.fallbackPrice");
+  // No made-up figure while the plans load or if they fail: the card says the
+  // subscription continues at Pro's price without naming one.
+  const price = pro ? formatAgorot(planPrice(pro, "monthly"), t.locale) : null;
   return <HowItWorksCard price={price} />;
 }
 

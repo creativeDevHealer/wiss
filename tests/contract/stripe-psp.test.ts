@@ -190,6 +190,37 @@ test("getSubscription GETs the subscription and maps the 2024-06-20 shape", asyn
   });
 });
 
+test("invoicePaymentRef reads the payment off the invoice at the pinned version", async () => {
+  const INV = "in_1Q2w3E4r5T6y7U8i";
+  await withFetch(
+    [{ method: "GET", url: `${API}/invoices/${INV}`, response: { json: { id: INV, object: "invoice", payment_intent: "pi_3Q2w3E4r5T6y7U8i", charge: "ch_3Q2w3E4r5T6y7U8i" } } }],
+    async (mock) => {
+      assert.equal(await psp().invoicePaymentRef(INV), "pi_3Q2w3E4r5T6y7U8i");
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].headers["stripe-version"], "2024-06-20");
+    },
+  );
+});
+
+test("invoicePaymentRef falls back to the expanded payments list of newer API versions", async () => {
+  const INV = "in_1Q2w3E4r5T6y7U8j";
+  await withFetch(
+    [
+      {
+        method: "GET",
+        url: /\/invoices\/in_1Q2w3E4r5T6y7U8j\?expand/,
+        response: { json: { id: INV, payments: { data: [{ payment: { type: "payment_intent", payment_intent: "pi_3Q2w3E4r5T6y7U8j" } }] } } },
+      },
+      { method: "GET", url: `${API}/invoices/${INV}`, response: { json: { id: INV, object: "invoice" } } },
+    ],
+    async (mock) => {
+      assert.equal(await psp().invoicePaymentRef(INV), "pi_3Q2w3E4r5T6y7U8j");
+      assert.equal(mock.calls.length, 2);
+      assert.match(mock.calls[1].url, /expand(\[\]|%5B%5D)=payments/);
+    },
+  );
+});
+
 test("getSubscription maps Stripe's 404 resource_missing to null", async () => {
   await withFetch([{ method: "GET", url: `${API}/subscriptions/sub_missing`, response: { status: 404, json: fixture("stripe", "error-404") } }], async () => {
     assert.equal(await psp().getSubscription("sub_missing"), null);

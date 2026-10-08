@@ -256,6 +256,19 @@ export async function applyBotState(session: SessionWithPlan, state: BotState): 
     }
 
     case "capturing": {
+      // The provider has the bot leaving or processing: the meeting is no
+      // longer being recorded, though the recording is not in yet. The same
+      // marker as a leave Wiss asked for, which every screen reads as "saving".
+      if (state.ending && session.status === "capturing" && !session.leave_requested_at) {
+        await withService((db) =>
+          // Tenant predicate: the session id from the row being applied.
+          db.query(
+            "update app.sessions set leave_requested_at = coalesce(leave_requested_at, now()) where id = $1 and status = 'capturing'",
+            [session.id],
+          ),
+        );
+        return "leaving";
+      }
       if (session.status !== "joining" && session.status !== "waiting_room") return session.status;
       // Tenant predicate: the session id from the row being applied.
       const moved = await withServiceTx(async (db) => {

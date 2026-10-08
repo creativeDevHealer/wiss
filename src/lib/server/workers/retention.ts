@@ -358,12 +358,30 @@ const housekeeping: Handler = async () => {
         and (s.status in ('ready','failed','cancelled') or s.deleted_at is not null)
         and l.updated_at < now() - interval '1 day'`,
   ));
+  // A delivery still 'queued' hours later with no job left to send it lost
+  // its job (a run cut off by the platform, buried by the claim cap) without
+  // a word. Whether it reached the provider before that is unknown, so it is
+  // never resent — only marked, so nothing shows it as on its way for ever.
+  // tenancy: exempt — settles delivery rows of every workspace whose send job is gone; touches status columns only.
+  const orphaned = await withService((db) =>
+    db.query(
+      `update app.deliveries d
+          set status = 'failed', error_code = 'outcome_unknown', settled_at = now()
+        where d.status = 'queued'
+          and d.created_at < now() - interval '6 hours'
+          and not exists (
+            select 1 from jobs.queue q
+             where q.queue in ('deliver.email', 'deliver.whatsapp')
+               and q.payload->>'delivery_id' = d.id::text)`,
+    ),
+  );
   return {
     idempotency_keys: keys.rowCount,
     rate_limit_windows: windows.rowCount,
     webhook_events: webhooks.rowCount,
     sli_samples: samples.rowCount,
     live_transcript_segments: live.rowCount,
+    orphaned_deliveries: orphaned.rowCount,
   };
 };
 

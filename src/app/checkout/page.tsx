@@ -38,6 +38,7 @@ interface Quote {
   renews_at: string;
   trial_days: number | null;
   trial_end: string | null;
+  ends_trial?: boolean;
   vat_rate_percent: number;
   net_agorot: number | null;
   vat_agorot: number | null;
@@ -209,7 +210,9 @@ function Checkout() {
                 ? "plat.checkout.errorSeatsInUse"
                 : reason === "current_plan"
                   ? "plat.checkout.errorCurrentPlan"
-                  : "plat.checkout.errorGeneric",
+                  : reason === "subscription_exists"
+                    ? "plat.checkout.errorSubscriptionExists"
+                    : "plat.checkout.errorGeneric",
       );
       setBusy(false);
     }
@@ -248,7 +251,7 @@ function Checkout() {
           {/* FR-BIL-016 / §14: the exact charge and its date, on the screen that
               takes the card. */}
           <div className="mt-5 rounded-xl bg-[var(--sunken)] px-4 py-3" aria-live="polite">
-            {quote.mode === "change" ? (
+            {quote.mode === "change" && !quote.ends_trial ? (
               <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">
                 {t.rich("plat.checkout.changeNotice", {
                   amount: <bdi>{money(quote.period_charge_agorot)}</bdi>,
@@ -263,6 +266,9 @@ function Checkout() {
                     <bdi>{money(quote.charge_today_agorot ?? 0)}</bdi>
                   </span>
                 </div>
+                {quote.ends_trial ? (
+                  <p className="mt-1 text-[0.875rem] font-semibold leading-6 text-[var(--ink)]">{t("plat.checkout.endsTrialNotice")}</p>
+                ) : null}
                 {quote.trial_end ? (
                   <p className="mt-1 text-[0.875rem] font-semibold leading-6 text-[var(--ink)]">
                     {t.rich("plat.checkout.trialLine", {

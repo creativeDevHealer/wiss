@@ -9,5 +9,11 @@ export interface Payload {
 
 export type Handler = (payload: Payload, job: JobRow) => Promise<unknown>;
 
-/** A queue's handler and the session failure code its dead letters map to. §17.4 */
-export type HandlerMap = Record<string, { run: Handler; deadLetterCode?: FailureCode }>;
+/**
+ * A queue's handler, the session failure code its dead letters map to, and
+ * anything else a dead letter must settle (a delivery row, say). §17.4
+ */
+export type HandlerMap = Record<
+  string,
+  { run: Handler; deadLetterCode?: FailureCode; onDeadLetter?: (payload: Payload, err: unknown) => Promise<void> }
+>;

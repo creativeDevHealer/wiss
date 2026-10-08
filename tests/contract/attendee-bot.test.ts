@@ -359,10 +359,11 @@ const OWNER = "01H00000000000000000000005";
 const WORKSPACE = "01H00000000000000000000004";
 
 test("other notetakers are told apart from people by name, word by word", () => {
-  for (const name of ["Ron's Fathom Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Wiss Notetaker (recording)", "tl;dv Recorder", "Read.ai meeting notes bot"]) {
+  for (const name of ["Ron's Fathom Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Fred from Fireflies.ai", "Wiss Notetaker (recording)", "tl;dv Recorder", "Read.ai meeting notes bot"]) {
     assert.equal(looksLikeBot(name), true, name);
   }
-  for (const name of ["Adir Cohen", "רון אשרי", "Botond Nagy", "Abbott", ""]) assert.equal(looksLikeBot(name), false, name);
+  // A person named Fred is a person: the 1:1 with him must not read as an empty room.
+  for (const name of ["Adir Cohen", "רון אשרי", "Botond Nagy", "Abbott", "Fred", "Fred Smith", ""]) assert.equal(looksLikeBot(name), false, name);
 });
 
 test("a Zoom meeting's bot asks Wiss for an on-behalf token as it joins; other platforms do not", async () => {

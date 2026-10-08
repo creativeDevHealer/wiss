@@ -355,7 +355,7 @@ const trialReminders: Handler = async () => {
   const due = await withService((db) =>
     db.query<{ workspace_id: string }>(
       `select workspace_id from app.subscriptions
-        where status = 'trialing' and trial_reminder_sent_at is null
+        where status = 'trialing' and trial_reminder_sent_at is null and not cancel_at_period_end
           and trial_end > now() and trial_end <= now() + interval '72 hours'
         order by trial_end limit 500`,
     ),
