@@ -212,7 +212,9 @@ function Checkout() {
                   ? "plat.checkout.errorCurrentPlan"
                   : reason === "subscription_exists"
                     ? "plat.checkout.errorSubscriptionExists"
-                    : "plat.checkout.errorGeneric",
+                    : reason === "card_declined"
+                      ? "plat.checkout.errorCardDeclined"
+                      : "plat.checkout.errorGeneric",
       );
       setBusy(false);
     }

@@ -452,7 +452,11 @@ async function changePlan(
 
   const updated = await provider.updateSubscription(
     remote.id,
-    { items, metadata, proration: "always_invoice", endTrialNow: q.endsTrial },
+    // Paid or nothing: Stripe's default lets the change through with its invoice
+    // unpaid (past_due), which granted the new plan on a declined card. A
+    // declined card now fails the request (PspError, code card_declined) and
+    // the subscription — trial included — stays as it was.
+    { items, metadata, proration: "always_invoice", endTrialNow: q.endsTrial, paymentBehavior: "error_if_incomplete" },
     // The acceptance time is in the metadata sent, so it keys the request too.
     `plan:${remote.id}:${q.plan.code}:${q.interval}:${metadata.terms_accepted_at}`,
   );

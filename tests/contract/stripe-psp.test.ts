@@ -221,6 +221,20 @@ test("invoicePaymentRef falls back to the expanded payments list of newer API ve
   );
 });
 
+test("a plan change is paid or not made: error_if_incomplete, and a trial ended on request", async () => {
+  await withFetch([{ method: "POST", url: `${API}/subscriptions/${SUB}`, response: { json: fixture("stripe", "subscription") } }], async (mock) => {
+    await psp().updateSubscription(
+      SUB,
+      { items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_business" }], proration: "always_invoice", endTrialNow: true, paymentBehavior: "error_if_incomplete" },
+      "plan:test",
+    );
+    const form = Object.fromEntries(formBody(mock.calls[0]));
+    assert.equal(form.payment_behavior, "error_if_incomplete");
+    assert.equal(form.trial_end, "now");
+    assert.equal(form.proration_behavior, "always_invoice");
+  });
+});
+
 test("getSubscription maps Stripe's 404 resource_missing to null", async () => {
   await withFetch([{ method: "GET", url: `${API}/subscriptions/sub_missing`, response: { status: 404, json: fixture("stripe", "error-404") } }], async () => {
     assert.equal(await psp().getSubscription("sub_missing"), null);

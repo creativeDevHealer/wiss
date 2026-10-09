@@ -210,6 +210,12 @@ export interface PaymentProvider {
       proration?: "create_prorations" | "always_invoice" | "none";
       /** End a running trial now, so the new price bills today. */
       endTrialNow?: boolean;
+      /**
+       * "error_if_incomplete": when the change's invoice cannot be paid, the
+       * request fails and the subscription is left exactly as it was — no new
+       * plan granted against an unpaid invoice.
+       */
+      paymentBehavior?: "error_if_incomplete";
     },
     idempotencyKey?: string,
   ): Promise<PspSubscription>;
@@ -504,6 +510,7 @@ function stripeProvider(): PaymentProvider {
       Object.assign(form, withMetadata("metadata", input.metadata ?? {}));
       if (input.proration) form.proration_behavior = input.proration;
       if (input.endTrialNow) form.trial_end = "now";
+      if (input.paymentBehavior) form.payment_behavior = input.paymentBehavior;
       return toSubscription(
         await stripe<Obj>(`subscriptions/${encodeURIComponent(id)}`, { form, idempotencyKey }),
       );
