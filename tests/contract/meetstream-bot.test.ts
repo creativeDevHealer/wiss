@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
-import { mapMeetstreamBot, meetstreamPresence, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
+import { mapMeetstreamBot, meetstreamBotName, meetstreamPresence, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
 import { meetstreamEvent } from "../../src/lib/server/adapters/meetstream-webhook";
 import { meetstreamEventsToken, meetstreamLiveToken } from "../../src/lib/server/adapters/meetstream-live";
 import { capabilities, env } from "../../src/lib/server/env";
@@ -24,7 +24,8 @@ const details = (data: Record<string, unknown> = {}): Route => ({
  * silence, at most 1800 s; the in-call recording limit outlasts the longest
  * plan cap (2 h + 60 s) and is accepted up to 18 000 s.
  */
-const LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 120, voice_inactivity_timeout: 1800, in_call_recording_timeout: 7260 };
+// INPUT is a Google Meet link: MeetStream caps its lobby wait at 600 s there.
+const LEAVE = { waiting_room_timeout: 600, no_one_joined_timeout: 900, everyone_left_timeout: 120, voice_inactivity_timeout: 1800, in_call_recording_timeout: 7260 };
 
 /** The realtime participant events, switched on for the tests that exercise them. */
 async function withRealtime<T>(fn: () => Promise<T>): Promise<T> {
@@ -921,4 +922,24 @@ test("a signed leave names its session from Wiss's custom attribute for the log,
     assert.equal(event.payload.session_id, null);
     assert.deepEqual(event.exit, { failed: false, session_id: named });
   }
+});
+
+test("each platform gets a lobby wait and a bot name MeetStream accepts", async () => {
+  const teams = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_YWJjZGVm%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%7d";
+  // Google Meet: "waiting_room_timeout for GMeet must not exceed 600 seconds" (2026-10-12).
+  await withFetch([CREATED], async (mock) => {
+    await bot().dispatch(INPUT);
+    const body = jsonBody(mock.calls[0]);
+    assert.equal((body.automatic_leave as { waiting_room_timeout: number }).waiting_room_timeout, 600);
+    assert.equal(body.bot_name, "Wiss Notetaker (recording)", "Meet keeps the configured name");
+  });
+  // Teams: the configured 900 s wait, and no brackets in the name (refused with 400).
+  await withFetch([{ ...CREATED, response: { status: 201, json: { bot_id: UUID, meeting_url: teams } } }], async (mock) => {
+    await bot().dispatch({ ...INPUT, joinUrl: teams });
+    const body = jsonBody(mock.calls[0]);
+    assert.equal((body.automatic_leave as { waiting_room_timeout: number }).waiting_room_timeout, 900);
+    assert.equal(body.bot_name, "Wiss Notetaker - recording");
+  });
+  assert.equal(meetstreamBotName("Wiss (recording) ✓ #1", "teams"), "Wiss - recording 1");
+  assert.equal(meetstreamBotName("Wiss Notetaker (recording)", "zoom"), "Wiss Notetaker (recording)");
 });

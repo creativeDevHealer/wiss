@@ -9,6 +9,7 @@ import { downloadArtifact, readRecording } from "./artifact";
 import { meetstreamAudioBridgeToken, meetstreamEventsToken, meetstreamLiveToken } from "./meetstream-live";
 import { withService } from "../db";
 import { botChatSeen, eventPresence } from "../meetstream-events";
+import { teamsGuestName } from "./skribby";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotPresence, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, providerErrorCode, transportKind } from "./failure";
 
@@ -32,6 +33,23 @@ const ENDED = new Set(["stopped", "mediaprocessing", "done", "mediaexpired"]);
  * setting (env.meetstreamVoiceInactivitySeconds, at most 1800).
  */
 const RECORDING_LIMIT_SECONDS = 7260;
+/**
+ * MeetStream's ceiling on the lobby wait, by platform: a Google Meet bot asked
+ * to wait longer is refused outright ("waiting_room_timeout for GMeet must not
+ * exceed 600 seconds", 2026-10-12), and so is the meeting. Teams took 900.
+ */
+const WAITING_ROOM_MAX_SECONDS: Partial<Record<string, number>> = { meet: 600 };
+
+/**
+ * The bot's name as MeetStream takes it. Teams allows only letters, numbers,
+ * spaces and - ' . _ @ (refused with 400 otherwise), so a bracketed word moves
+ * after a dash, as for Skribby; other platforms keep the name as configured.
+ */
+export function meetstreamBotName(name: string, platform: string): string {
+  if (platform !== "teams") return name;
+  return teamsGuestName(name).replace(/[^\p{L}\p{N} \-'._@]/gu, "").replace(/\s+/g, " ").trim() || "Wiss";
+}
+
 /** The realtime participant events asked for (recording_config.realtime_endpoints). */
 const REALTIME_EVENTS = ["participant_events.join", "participant_events.leave", "participant_events.chat_message"];
 /** A refusal naming one of these is about the realtime events, which are dropped before anything else. */
@@ -370,7 +388,7 @@ export function meetstreamAdapter(): BotAdapter {
         },
         body: JSON.stringify({
           meeting_link: target.meetingUrl,
-          bot_name: input.displayName,
+          bot_name: meetstreamBotName(input.displayName, target.platform),
           bot_message: input.joinMessage || undefined,
           // Shows as the bot's camera tile from the moment it joins.
           bot_image_url: image,
@@ -405,7 +423,7 @@ export function meetstreamAdapter(): BotAdapter {
               : {}),
           },
           automatic_leave: {
-            waiting_room_timeout: env.botWaitingRoomSeconds,
+            waiting_room_timeout: Math.min(env.botWaitingRoomSeconds, WAITING_ROOM_MAX_SECONDS[target.platform] ?? env.botWaitingRoomSeconds),
             no_one_joined_timeout: env.botNoOneJoinedSeconds,
             everyone_left_timeout: env.botEmptyLeaveSeconds,
             // Continuous silence, at most 1800 s (MeetStream refuses more).
