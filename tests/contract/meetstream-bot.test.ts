@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { bot, BotError, decodeBotId } from "../../src/lib/server/adapters/bot";
 import { mapMeetstreamBot, meetstreamPresence, parseMeetstreamTranscript } from "../../src/lib/server/adapters/meetstream";
 import { meetstreamEvent } from "../../src/lib/server/adapters/meetstream-webhook";
-import { meetstreamLiveToken } from "../../src/lib/server/adapters/meetstream-live";
+import { meetstreamEventsToken, meetstreamLiveToken } from "../../src/lib/server/adapters/meetstream-live";
 import { capabilities, env } from "../../src/lib/server/env";
 import { hmacHex } from "../../src/lib/server/crypto";
 import { ObjectTooLargeError } from "../../src/lib/server/storage";
@@ -19,10 +19,19 @@ const CREATED: Route = { method: "POST", url: `${BASE}/bots/create_bot`, respons
 const details = (data: Record<string, unknown> = {}): Route => ({
   method: "GET", url: `${BASE}/bots/${UUID}/detail`, response: { json: { bot_details: { BotID: UUID, Status: "Done", StartTime: "2026-09-23T00:00:00Z", EndTime: "2026-09-23T01:00:00Z", ...data } } },
 });
-/** The defaults: silence and the recording limit outlast the longest plan cap (2 h + 60 s). */
-const LONG_LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 120, voice_inactivity_timeout: 7260, in_call_recording_timeout: 7260 };
-/** What a refused long timer falls back to: MeetStream's documented ceiling, no recording limit. */
-const DOCUMENTED_LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 120, voice_inactivity_timeout: 1800 };
+/**
+ * MeetStream's confirmed timers (support, 2026-10): silence is continuous
+ * silence, at most 1800 s; the in-call recording limit outlasts the longest
+ * plan cap (2 h + 60 s) and is accepted up to 18 000 s.
+ */
+const LEAVE = { waiting_room_timeout: 900, no_one_joined_timeout: 900, everyone_left_timeout: 120, voice_inactivity_timeout: 1800, in_call_recording_timeout: 7260 };
+
+/** The realtime participant events, switched on for the tests that exercise them. */
+async function withRealtime<T>(fn: () => Promise<T>): Promise<T> {
+  const settings = env as { meetstreamRealtimeEvents: boolean };
+  settings.meetstreamRealtimeEvents = true;
+  try { return await fn(); } finally { settings.meetstreamRealtimeEvents = false; }
+}
 
 test("MeetStream is configured with announcements and post-call transcription", () => {
   assert.equal(bot().name, "meetstream");
@@ -77,7 +86,7 @@ test("dispatch sends Token authentication, bot image, language and session-bound
     assert.equal(body.video_required, false);
     assert.equal(body.deduplication_key, "wiss:session-one");
     assert.deepEqual(body.recording_config, { transcript: { provider: { meetstream: { language: "he", translate: false } } } });
-    assert.deepEqual(body.automatic_leave, LONG_LEAVE);
+    assert.deepEqual(body.automatic_leave, LEAVE);
     const callback = new URL(String(body.callback_url));
     assert.equal(callback.origin, "https://wiss.example.com");
     assert.equal(callback.searchParams.get("session_id"), INPUT.sessionId);
@@ -217,119 +226,122 @@ test("a rejected post-call fallback is terminal and keeps only safe validation h
   await withFetch([{ ...CREATED, response: [
     { status: 400, json: { message: "unconfigured provider deepgram_streaming" } },
     refused,
-    refused,
   ] }], async (mock) => {
     const err = await rejection(bot().dispatch({ ...INPUT, language: "en" }));
     assert.ok(err instanceof BotError);
     assert.equal(err.retryable, false);
     assert.equal(err.message, "meetstream dispatch 400 (validation_failed; fields=everyone_left_timeout)");
-    // The refusal names no timer, but the long timers are still dropped once before giving up.
-    assert.equal(mock.calls.length, 3, "no fourth attempt with another configuration");
-    assert.deepEqual(jsonBody(mock.calls[2]).automatic_leave, DOCUMENTED_LEAVE);
+    assert.equal(mock.calls.length, 2, "no third attempt with another configuration");
+    assert.deepEqual(jsonBody(mock.calls[1]).automatic_leave, LEAVE);
   });
 });
 
-test("a refused long leave timer falls back once to the documented 1800 s, changing nothing else", async (t) => {
-  const logs: string[] = [];
-  t.mock.method(console, "error", (line: string) => logs.push(line));
-  for (const message of [
-    "automatic_leave.voice_inactivity_timeout must be at most 1800; api key test-meetstream-key",
-    "in_call_recording_timeout is not a valid field; private meeting content",
-  ]) {
-    await withFetch([{ ...CREATED, response: [
-      { status: 400, json: { message } },
-      { status: 201, json: { bot_id: UUID, meeting_url: INPUT.joinUrl } },
-    ] }], async (mock) => {
-      assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: false });
-      assert.equal(mock.calls.length, 2);
-      const first = jsonBody(mock.calls[0]);
-      assert.deepEqual(first.automatic_leave, LONG_LEAVE);
-      assert.deepEqual(jsonBody(mock.calls[1]), { ...first, automatic_leave: DOCUMENTED_LEAVE });
-    });
-  }
-  assert.equal(logs.length, 2);
-  for (const line of logs) {
-    const entry = JSON.parse(line);
-    assert.equal(entry.level, "warn");
-    assert.equal(entry.session_id, INPUT.sessionId);
-    assert.equal(entry.voice_inactivity_timeout, 1800);
-    assert.match(entry.detail, /fields=.*(voice_inactivity_timeout|in_call_recording_timeout)/);
-    for (const secret of ["test-meetstream-key", "private meeting content"]) assert.equal(line.includes(secret), false);
-  }
-});
-
-test("the leave-timer and live-transcription fallbacks compose: three creates at most, one deduplication key", async () => {
-  const live = (body: Record<string, unknown>) => !!body.live_transcription_required;
-  for (const [first, second, middle] of [
-    ["in_call_recording_timeout exceeds the maximum", "Unsupported or unconfigured provider deepgram_streaming", { live: true, leave: DOCUMENTED_LEAVE }],
-    ["Unsupported or unconfigured provider deepgram_streaming", "voice_inactivity_timeout must be at most 1800", { live: false, leave: LONG_LEAVE }],
-  ] as const) {
-    await withFetch([{ ...CREATED, response: [
-      { status: 400, json: { message: first } },
-      { status: 400, json: { message: second } },
-      { status: 201, json: { bot_id: UUID, meeting_url: INPUT.joinUrl } },
-    ] }], async (mock) => {
-      assert.deepEqual(await bot().dispatch({ ...INPUT, language: "en" }), { externalBotId: ID, adopted: false });
-      const bodies = mock.calls.map(call => jsonBody(call));
-      assert.equal(bodies.length, 3);
-      assert.deepEqual(bodies.map(body => body.deduplication_key), ["wiss:session-one", "wiss:session-one", "wiss:session-one"]);
-      assert.deepEqual([live(bodies[0]), bodies[0].automatic_leave], [true, LONG_LEAVE]);
-      assert.deepEqual([live(bodies[1]), bodies[1].automatic_leave], [middle.live, middle.leave]);
-      assert.deepEqual([live(bodies[2]), bodies[2].automatic_leave], [false, DOCUMENTED_LEAVE]);
-      assert.deepEqual(bodies[2].recording_config, { transcript: { provider: { meetstream: { language: "en", translate: false } } } });
-    });
-  }
-});
-
-test("each fallback is used once: a further refusal is final", async () => {
-  await withFetch([{ ...CREATED, response: [
-    { status: 400, json: { message: "voice_inactivity_timeout must be at most 1800" } },
-    { status: 400, json: { message: "unconfigured provider deepgram_streaming" } },
-    { status: 400, json: { message: "voice_inactivity_timeout must be at most 1800" } },
-  ] }], async (mock) => {
-    const err = await rejection(bot().dispatch({ ...INPUT, language: "en" }));
-    assert.ok(err instanceof BotError);
-    assert.equal(err.retryable, false);
-    assert.equal(err.message, "meetstream dispatch 400 (validation_failed; fields=voice_inactivity_timeout)");
-    assert.equal(mock.calls.length, 3);
+test("the leave timers are MeetStream's confirmed values from the first request: 1800 s silence, 7260 s recording", async () => {
+  await withFetch([CREATED], async (mock) => {
+    await bot().dispatch(INPUT);
+    assert.equal(mock.calls.length, 1, "no refused first attempt");
+    assert.deepEqual(jsonBody(mock.calls[0]).automatic_leave, LEAVE);
   });
-  await withFetch([{ ...CREATED, response: [
-    { status: 400, json: { message: "voice_inactivity_timeout must be at most 1800" } },
-    { status: 400, json: { message: "voice_inactivity_timeout must be at most 900" } },
-  ] }], async (mock) => {
-    const err = await rejection(bot().dispatch(INPUT));
-    assert.ok(err instanceof BotError);
-    assert.equal(err.retryable, false);
-    assert.equal(mock.calls.length, 2, "a post-call bot has only the timer fallback");
-  });
+  assert.ok((env as { meetstreamVoiceInactivitySeconds: number }).meetstreamVoiceInactivitySeconds <= 1800, "never above MeetStream's ceiling");
 });
 
-test("post-call dispatch validation is retried once without the long timers, then is final, including malformed provider errors", async () => {
-  // None of these names a field MeetStream refused; the undocumented timers
-  // are the likeliest cause, so they are dropped once rather than every bot
-  // being refused by a range check worded some other way.
+test("a refused post-call dispatch is final: nothing else is retried, and no provider prose is kept", async () => {
   for (const response of [
     { status: 400, json: { message: "meeting_link is required; private meeting URL" } },
     { status: 400, text: "<html>private provider detail</html>" },
     { status: 400, json: { message: { automatic_leave: { voice_inactivity_timeout: "private-token must be at most 1800" } } } },
   ]) {
-    await withFetch([{ ...CREATED, response: [response, response] }], async (mock) => {
+    await withFetch([{ ...CREATED, response }], async (mock) => {
       const err = await rejection(bot().dispatch(INPUT));
       assert.ok(err instanceof BotError);
       assert.equal(err.retryable, false);
       assert.equal(err.message.includes("private"), false);
-      assert.equal(mock.calls.length, 2);
-      assert.deepEqual(jsonBody(mock.calls[0]).automatic_leave, LONG_LEAVE);
-      assert.deepEqual(jsonBody(mock.calls[1]).automatic_leave, DOCUMENTED_LEAVE);
+      assert.equal(mock.calls.length, 1);
     });
   }
-  // And the fallback that works is kept.
-  await withFetch([{ ...CREATED, response: [
-    { status: 400, json: { message: { automatic_leave: ["Ensure this value is less than or equal to 1800."] } } },
-    CREATED.response as { status: number; json: unknown },
+});
+
+test("realtime participant and chat events go to a session-bound webhook with its own token", async () => {
+  await withRealtime(() => withFetch([CREATED], async (mock) => {
+    await bot().dispatch(INPUT);
+    const config = jsonBody(mock.calls[0]).recording_config as { realtime_endpoints: { type: string; url: string; events: string[] }[] };
+    assert.equal(config.realtime_endpoints.length, 1);
+    const [endpoint] = config.realtime_endpoints;
+    assert.equal(endpoint.type, "webhook");
+    assert.deepEqual(endpoint.events, ["participant_events.join", "participant_events.leave", "participant_events.chat_message"]);
+    const url = new URL(endpoint.url);
+    assert.equal(url.origin, "https://wiss.example.com");
+    assert.equal(url.pathname, "/api/v1/webhooks/meetstream/events");
+    assert.equal(url.searchParams.get("session_id"), INPUT.sessionId);
+    assert.equal(url.searchParams.get("token"), meetstreamEventsToken("test-callback-secret", INPUT.sessionId));
+    assert.notEqual(url.searchParams.get("token"), meetstreamLiveToken("test-callback-secret", INPUT.sessionId));
+  }));
+});
+
+test("a refusal naming the realtime events drops them first, keeping live transcription", async () => {
+  await withRealtime(() => withFetch([{ ...CREATED, response: [
+    { status: 400, json: { message: "recording_config.realtime_endpoints: unknown event participant_events.chat_message" } },
+    { status: 201, json: { bot_id: UUID, meeting_url: INPUT.joinUrl } },
   ] }], async (mock) => {
-    assert.deepEqual(await bot().dispatch(INPUT), { externalBotId: ID, adopted: false });
+    const result = await bot().dispatch({ ...INPUT, language: "en" });
+    assert.equal(result.liveTranscriptEnabled, true);
+    const [first, second] = mock.calls.map((call) => jsonBody(call));
+    assert.ok((first.recording_config as Record<string, unknown>).realtime_endpoints);
+    assert.equal((second.recording_config as Record<string, unknown>).realtime_endpoints, undefined);
+    assert.ok(second.live_transcription_required, "live transcription is not given up for the events");
+    assert.equal(first.deduplication_key, second.deduplication_key);
+  }));
+});
+
+test("with only the events left to drop, a refusal drops them once and the next is final", async () => {
+  await withRealtime(() => withFetch([{ ...CREATED, response: [
+    { status: 400, json: { message: "validation failed" } },
+    { status: 400, json: { message: "validation failed" } },
+  ] }], async (mock) => {
+    const err = await rejection(bot().dispatch(INPUT));
+    assert.ok(err instanceof BotError);
     assert.equal(mock.calls.length, 2);
+    assert.equal((jsonBody(mock.calls[1]).recording_config as Record<string, unknown>).realtime_endpoints, undefined);
+  }));
+});
+
+test("a calendar meeting books its bot with join_at a minute before the start; a hand-sent link joins at once", async () => {
+  const startsAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  await withFetch([{ ...CREATED, response: { status: 201, json: { bot_id: UUID, meeting_url: INPUT.joinUrl, status: "Scheduled" } } }], async (mock) => {
+    assert.deepEqual(await bot().dispatch({ ...INPUT, startsAt }), { externalBotId: ID, adopted: false });
+    const joinAt = String(jsonBody(mock.calls[0]).join_at);
+    assert.equal(Date.parse(startsAt) - Date.parse(joinAt), 60_000);
+    assert.match(joinAt, /Z$/, "UTC, as MeetStream reads a zone-less time");
+  });
+  // No start, or a start too close to book: an ordinary immediate bot.
+  for (const startsAtNow of [undefined, null, new Date(Date.now() + 60_000).toISOString()]) {
+    await withFetch([CREATED], async (mock) => {
+      await bot().dispatch({ ...INPUT, startsAt: startsAtNow });
+      assert.equal(jsonBody(mock.calls[0]).join_at, undefined);
+    });
+  }
+});
+
+test("a scheduled bot is on its way; one cancelled before joining has failed", () => {
+  assert.deepEqual(mapMeetstreamBot({ BotID: UUID, Status: "Scheduled" }), { state: "joining" });
+  assert.equal(mapMeetstreamBot({ BotID: UUID, Status: "Cancelled" }).state, "failed");
+});
+
+test("a bot still waiting for its join_at is cancelled through the scheduler, not remove_bot", async () => {
+  const cancel = (response: Route["response"]): Route => ({ method: "DELETE", url: `${BASE}/calendar/scheduled_bots/${UUID}`, response });
+  await withFetch([details({ Status: "Scheduled" }), cancel({ json: { message: "Scheduled bot deleted successfully", bot_id: UUID } })], async (mock) => {
+    await bot().leave(ID);
+    assert.deepEqual(mock.calls.map((call) => call.method), ["GET", "DELETE"]);
+    assert.equal(mock.calls[0].headers.authorization, "Token test-meetstream-key");
+  });
+  // Dispatched between the lookup and the cancel: stopped as a running bot.
+  await withFetch([
+    details({ Status: "Scheduled" }),
+    cancel({ status: 400, json: { message: "only Scheduled bots can be changed" } }),
+    { method: "GET", url: `${BASE}/bots/${UUID}/remove_bot`, response: { json: { status: "stop_requested" } } },
+  ], async (mock) => {
+    await bot().leave(ID);
+    assert.equal(mock.calls.at(-1)!.url, `${BASE}/bots/${UUID}/remove_bot`);
   });
 });
 
@@ -375,11 +387,11 @@ test("languages outside the configured live set retain post-call transcription",
   });
 });
 
-test("empty meetings leave after two minutes, and silence never ends a meeting inside the longest plan cap", async () => {
+test("empty meetings leave after two minutes, with MeetStream's confirmed silence and recording limits", async () => {
   for (const language of ["en", "he"]) {
     await withFetch([CREATED], async (mock) => {
       await bot().dispatch({ ...INPUT, language });
-      assert.deepEqual(jsonBody(mock.calls[0]).automatic_leave, LONG_LEAVE);
+      assert.deepEqual(jsonBody(mock.calls[0]).automatic_leave, LEAVE);
     });
   }
 });
@@ -734,14 +746,16 @@ test("presence reads get_participants, and a missing list is unknown", async () 
   });
 });
 
-test("stop uses remove_bot, and announcements use send_message", async () => {
+test("stop uses remove_bot for a bot past scheduling, and announcements use send_message", async () => {
   await withFetch([
+    details({ Status: "InMeeting" }),
     { method: "GET", url: `${BASE}/bots/${UUID}/remove_bot`, response: { json: { message: "removed" } } },
     { method: "POST", url: `${BASE}/bots/${UUID}/send_message`, response: { json: { status: "accepted" } } },
   ], async (mock) => {
     await bot().leave(ID);
+    assert.deepEqual(mock.calls.map((call) => call.url.split("/").at(-1)), ["detail", "remove_bot"]);
     assert.deepEqual(await bot().announce(ID, "Recording this meeting"), { sent: true, httpStatus: 200 });
-    assert.deepEqual(jsonBody(mock.calls[1]), { message: "Recording this meeting" });
+    assert.deepEqual(jsonBody(mock.calls[2]), { message: "Recording this meeting" });
   });
 });
 

@@ -5,8 +5,9 @@ import type { Pool } from "pg";
 import type { Db } from "../../src/lib/server/db";
 import type { SessionRow } from "../../src/lib/server/sessions";
 import { hmacHex } from "../../src/lib/server/crypto";
-import { meetstreamLiveToken, parseMeetstreamLive, verifyMeetstreamLive, type MeetstreamLivePhrase } from "../../src/lib/server/adapters/meetstream-live";
-import { POST_meetstreamTranscript } from "../../src/lib/server/api/meetstream-live";
+import { meetstreamEventsToken, meetstreamLiveToken, parseMeetstreamLive, parseMeetstreamRealtimeEvent, verifyMeetstreamLive, type MeetstreamLivePhrase } from "../../src/lib/server/adapters/meetstream-live";
+import { looksLikeBot } from "../../src/lib/server/adapters/attendee";
+import { POST_meetstreamEvents, POST_meetstreamTranscript } from "../../src/lib/server/api/meetstream-live";
 import { readLiveSegments, readLiveSnapshot, storeLivePhrase } from "../../src/lib/server/live-transcripts";
 
 const SESSION = "01H00000000000000000000003";
@@ -127,5 +128,67 @@ test("authenticated webhook stores a phrase and rejects a different bot without 
       assert.equal(res.status, 200); assert.deepEqual(await res.json(), { received: true, stored });
     }
     assert.equal(inserts, 1);
+  } finally { pools.service = before; }
+});
+
+// ---------------------------------------------------------------------------
+// Realtime participant events (recording_config.realtime_endpoints)
+// ---------------------------------------------------------------------------
+const EVENTS_BASE = `https://wiss.example.com/api/v1/webhooks/meetstream/events?session_id=${SESSION}`;
+const EVENTS_SIGNED = `${EVENTS_BASE}&token=${meetstreamEventsToken(SECRET, SESSION)}`;
+const joined = { event: "participant_events.join", bot_id: BOT, participant: { id: "p-7", name: "Dana Levi" }, timestamp: "2026-10-12T09:00:05Z" };
+
+test("participant events are read in their usual spellings, keyed without names, and the bot is told apart", () => {
+  const join = parseMeetstreamRealtimeEvent(joined, looksLikeBot);
+  const leave = parseMeetstreamRealtimeEvent({ bot_event: "participant_events.leave", bot_id: BOT, data: { participantId: "p-7", displayName: "Dana Levi" } }, looksLikeBot);
+  assert.ok(typeof join === "object" && typeof leave === "object");
+  assert.deepEqual([join.kind, join.isBot, join.atMs], ["join", false, Date.parse("2026-10-12T09:00:05Z")]);
+  assert.equal(leave.kind, "leave");
+  assert.equal(join.participant, leave.participant, "a join and a leave by the same person pair up");
+  assert.equal(JSON.stringify(join).includes("Dana"), false, "no name is kept");
+  const chat = parseMeetstreamRealtimeEvent({ event: "participant_events.chat_message", bot_id: BOT, sender_name: "Wiss Notetaker (recording)", message: "private chat text" }, looksLikeBot);
+  assert.ok(typeof chat === "object");
+  assert.deepEqual([chat.kind, chat.isBot], ["chat", true]);
+  assert.equal(JSON.stringify(chat).includes("private chat text"), false, "no chat text is kept");
+  assert.ok(chat.keys.includes("message"), "field names are reported for the log");
+});
+
+test("bot lifecycle events are not participant events; events without a usable bot id are refused", () => {
+  assert.equal(parseMeetstreamRealtimeEvent({ event: "bot.joining", bot_id: BOT }, looksLikeBot), "ignored");
+  assert.equal(parseMeetstreamRealtimeEvent({ event: "participant_events.join" }, looksLikeBot), "invalid");
+  assert.equal(parseMeetstreamRealtimeEvent({ event: "participant_events.join", bot_id: "../x" }, looksLikeBot), "invalid");
+  assert.equal(parseMeetstreamRealtimeEvent([], looksLikeBot), "invalid");
+});
+
+test("the events webhook refuses unauthenticated, cross-purpose and malformed requests without a database", async () => {
+  const send = (url: string, body: string) => POST_meetstreamEvents(new Request(url, { method: "POST", body }));
+  assert.equal((await send(EVENTS_BASE, JSON.stringify(joined))).status, 401);
+  // A live-transcript token does not open the events webhook.
+  assert.equal((await send(`${EVENTS_BASE}&token=${meetstreamLiveToken(SECRET, SESSION)}`, JSON.stringify(joined))).status, 401);
+  assert.equal((await send(EVENTS_SIGNED, "invalid JSON")).status, 400);
+  assert.equal((await send(EVENTS_SIGNED, "x".repeat(64 * 1024 + 1))).status, 413);
+  assert.equal((await send(EVENTS_SIGNED, JSON.stringify({ event: "bot.inmeeting", bot_id: BOT }))).status, 200);
+});
+
+test("an authenticated join is recorded and marks a person seen, only for the bot the session sent", async () => {
+  const pools = (globalThis as typeof globalThis & { __wissPools: { api: Pool | null; service: Pool | null } }).__wissPools;
+  const before = pools.service;
+  let inserts = 0;
+  let seen = 0;
+  const client = { release() {}, async query(sql: string) {
+    if (/^(begin|commit|rollback)/i.test(sql)) return { rows: [], rowCount: 0 };
+    if (sql.startsWith("select external_bot_id from app.sessions")) return { rows: [{ external_bot_id: session.external_bot_id }], rowCount: 1 };
+    if (sql.includes("insert into app.webhook_events")) { inserts++; return { rows: [{ id: String(inserts) }], rowCount: 1 }; }
+    if (sql.includes("update app.sessions set humans_seen_at")) { seen++; return { rows: [], rowCount: 1 }; }
+    throw new Error("Unexpected database query");
+  } };
+  pools.service = { connect: async () => client } as unknown as Pool;
+  try {
+    for (const body of [joined, { ...joined, bot_id: "another-bot" }, { ...joined, participant: { name: "Wiss Notetaker (recording)" } }]) {
+      const res = await POST_meetstreamEvents(new Request(EVENTS_SIGNED, { method: "POST", body: JSON.stringify(body) }));
+      assert.equal(res.status, 200);
+    }
+    assert.equal(inserts, 2, "the other bot's event is not recorded");
+    assert.equal(seen, 1, "only a person, not this bot, counts as someone in the room");
   } finally { pools.service = before; }
 });

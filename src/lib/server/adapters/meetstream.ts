@@ -6,7 +6,9 @@ import { problem } from "../problem";
 import { log } from "../log";
 import { ObjectTooLargeError } from "../storage";
 import { downloadArtifact, readRecording } from "./artifact";
-import { meetstreamAudioBridgeToken, meetstreamLiveToken } from "./meetstream-live";
+import { meetstreamAudioBridgeToken, meetstreamEventsToken, meetstreamLiveToken } from "./meetstream-live";
+import { withService } from "../db";
+import { botChatSeen, eventPresence } from "../meetstream-events";
 import { BotError, decodeBotId, encodeBotId, mapFailure, type BotAdapter, type BotAnnouncementResult, type BotPresence, type BotState, type ProviderTranscript } from "./bot";
 import { parseObject, providerErrorCode, transportKind } from "./failure";
 
@@ -24,15 +26,16 @@ const BOT_ID = /^[\w-]{1,128}$/;
 const EMPTY_TRANSCRIPT: ProviderTranscript = { segments: [], startedAt: null, endedAt: null };
 const ENDED = new Set(["stopped", "mediaprocessing", "done", "mediaexpired"]);
 /**
- * The longest plan cap (2 h) plus a minute. MeetStream's own recording limit
- * is sent as this whatever the silence timer is set to: a shorter one would
- * end every longer meeting regardless of speech, and the plan cap is Wiss's to
- * enforce (capture_scan).
+ * MeetStream's in-call recording limit: the longest plan cap (2 h) plus a
+ * minute, which MeetStream accepts (600–18 000 s). The plan cap itself is
+ * Wiss's to enforce (capture_scan); the silence timer is a separate, shorter
+ * setting (env.meetstreamVoiceInactivitySeconds, at most 1800).
  */
 const RECORDING_LIMIT_SECONDS = 7260;
-/** MeetStream's documented voice_inactivity_timeout ceiling, the fallback when a longer one is refused. */
-const DOCUMENTED_VOICE_INACTIVITY_SECONDS = 1800;
-const LEAVE_TIMEOUT_FIELDS = ["voice_inactivity_timeout", "in_call_recording_timeout"];
+/** The realtime participant events asked for (recording_config.realtime_endpoints). */
+const REALTIME_EVENTS = ["participant_events.join", "participant_events.leave", "participant_events.chat_message"];
+/** A refusal naming one of these is about the realtime events, which are dropped before anything else. */
+const REALTIME_FIELDS = ["realtime_endpoints", "participant_events", "chat_message"];
 
 function validationMessage(body: string): string {
   const value = parseObject(body)?.message;
@@ -51,6 +54,7 @@ function validationFields(body: string): string[] {
     // deepgram_streaming, or the language itself. Names only, never the text.
     "language", "hebrew", "model", "nova", "transcription_mode", "punctuate", "smart_format",
     "endpointing", "vad_events", "utterance_end_ms", "encoding", "channels", "idempotency", "deduplication_key",
+    "realtime_endpoints", "participant_events", "chat_message", "join_at",
   ].filter(field => message.includes(field));
 }
 
@@ -112,6 +116,9 @@ export function mapMeetstreamBot(value: MeetstreamDetails): BotState {
     return { state: "failed", code: "not_admitted", detail: `meeting bot ${status}` };
   }
   if (status === "error") return { state: "failed", code: "internal_error", detail: "meeting bot reported an error" };
+  // A scheduled bot cancelled before it was dispatched never joins.
+  if (status === "cancelled") return { state: "failed", code: "internal_error", detail: "meeting bot was cancelled before joining" };
+  // "Scheduled" (join_at in the future) and every not-yet-admitted state.
   return { state: "joining" };
 }
 
@@ -333,20 +340,42 @@ export function meetstreamAdapter(): BotAdapter {
         liveUrl.searchParams.set("token", meetstreamLiveToken(env.meetstreamCallbackSecret!, input.sessionId));
       }
       const dedupe = input.attempt ? `wiss:${input.sessionId}:${input.attempt}` : `wiss:${input.sessionId}`;
-      const create = (streaming: boolean, extendedLeave: boolean) => request("/bots/create_bot", {
+      // Live participant joins, leaves and chat messages, to a session-bound
+      // webhook (MeetStream does not sign them).
+      let eventsUrl: string | undefined;
+      if (env.meetstreamRealtimeEvents && env.meetstreamCallbackSecret && env.appUrl.startsWith("https://")) {
+        const url = new URL("/api/v1/webhooks/meetstream/events", env.appUrl);
+        url.searchParams.set("session_id", input.sessionId);
+        url.searchParams.set("token", meetstreamEventsToken(env.meetstreamCallbackSecret, input.sessionId));
+        eventsUrl = url.href;
+      }
+      // A calendar meeting is booked with join_at: MeetStream dispatches a
+      // scheduled bot about two minutes before that time, its punctual and
+      // fastest start. Too close to it, or a link sent by hand, joins at once.
+      let joinAt: string | undefined;
+      if (env.meetstreamScheduledJoin && input.startsAt) {
+        const at = Date.parse(input.startsAt) - env.meetstreamJoinEarlySeconds * 1000;
+        if (Number.isFinite(at) && at - Date.now() >= 30_000) joinAt = new Date(at).toISOString();
+      }
+      const create = (streaming: boolean, realtime: boolean) => request("/bots/create_bot", {
         method: "POST",
         // MeetStream's idempotency is this header (its own client sends it; a
         // repeat returns the original bot as 507). One key per request shape:
         // a key is not reused with a different body, so a refused variant's
         // answer can never be replayed to the fallback that follows it.
-        headers: { "idempotency-key": idempotencyUuid(`${dedupe}|${streaming ? "live" : "post"}|${extendedLeave ? "long" : "short"}`) },
+        headers: {
+          "idempotency-key": idempotencyUuid(
+            `${dedupe}|${streaming ? "live" : "post"}|${realtime ? "events" : "quiet"}${joinAt ? `|at:${joinAt}` : ""}`,
+          ),
+        },
         body: JSON.stringify({
           meeting_link: target.meetingUrl,
           bot_name: input.displayName,
           bot_message: input.joinMessage || undefined,
-          // This does not override Google Meet's participant-list avatar for guests.
+          // Shows as the bot's camera tile from the moment it joins.
           bot_image_url: image,
           video_required: input.recordVideo === true,
+          join_at: joinAt,
           // Stable for one dispatch, including worker retries and the
           // fallbacks below, so a repeat adopts the bot the first request
           // created. A user's retry is a new dispatch with its own key; on the
@@ -356,59 +385,59 @@ export function meetstreamAdapter(): BotAdapter {
           callback_url: callback,
           live_audio_required: bridge ? { websocket_url: bridge } : undefined,
           live_transcription_required: streaming ? { webhook_url: liveUrl.href } : undefined,
-          recording_config: { transcript: { provider: streaming
-            ? { deepgram_streaming: {
-                transcription_mode: "sentence",
-                model: env.meetstreamLiveModel,
-                language: input.language,
-                punctuate: true,
-                smart_format: true,
-                endpointing: 300,
-                vad_events: true,
-                utterance_end_ms: 1000,
-                encoding: "linear16",
-                channels: 1,
-              } }
-            : { meetstream: { language: input.language || "auto", translate: false } } } },
+          recording_config: {
+            transcript: { provider: streaming
+              ? { deepgram_streaming: {
+                  transcription_mode: "sentence",
+                  model: env.meetstreamLiveModel,
+                  language: input.language,
+                  punctuate: true,
+                  smart_format: true,
+                  endpointing: 300,
+                  vad_events: true,
+                  utterance_end_ms: 1000,
+                  encoding: "linear16",
+                  channels: 1,
+                } }
+              : { meetstream: { language: input.language || "auto", translate: false } } },
+            ...(realtime && eventsUrl
+              ? { realtime_endpoints: [{ type: "webhook", url: eventsUrl, events: REALTIME_EVENTS }] }
+              : {}),
+          },
           automatic_leave: {
             waiting_room_timeout: env.botWaitingRoomSeconds,
             no_one_joined_timeout: env.botNoOneJoinedSeconds,
             everyone_left_timeout: env.botEmptyLeaveSeconds,
-            voice_inactivity_timeout: extendedLeave
-              ? env.meetstreamVoiceInactivitySeconds
-              : Math.min(DOCUMENTED_VOICE_INACTIVITY_SECONDS, env.meetstreamVoiceInactivitySeconds),
-            in_call_recording_timeout: extendedLeave ? RECORDING_LIMIT_SECONDS : undefined,
+            // Continuous silence, at most 1800 s (MeetStream refuses more).
+            voice_inactivity_timeout: env.meetstreamVoiceInactivitySeconds,
+            in_call_recording_timeout: RECORDING_LIMIT_SECONDS,
           },
         }),
       });
       let streaming = live;
-      // MeetStream's maximum for these timers is undocumented.
-      let extendedLeave = true;
-      let res = await create(streaming, extendedLeave);
-      // MeetStream guarantees 400 creates no bot. Each optional setting it
+      let realtime = !!eventsUrl;
+      let res = await create(streaming, realtime);
+      // MeetStream guarantees 400 creates no bot. Each optional feature it
       // refuses is dropped once and the request repeated with the same
-      // deduplication key, so this makes at most three create calls.
-      while (res.status === 400 && (streaming || extendedLeave)) {
+      // deduplication key — the realtime events when the refusal names them
+      // (or nothing else is left), otherwise live transcription — so this
+      // makes at most three create calls. The meeting itself never waits on
+      // either.
+      while (res.status === 400 && (streaming || realtime)) {
         const text = await res.text().catch(() => "");
         const rejected = await refusal(res, "dispatch", text);
         const fields = { session_id: input.sessionId, provider: "meetstream", status: res.status, detail: rejected.message };
-        // A refusal naming nothing, once streaming is off, is still most likely
-        // the timers, the one undocumented value sent: a range check worded
-        // without the field name would otherwise refuse every bot outright.
-        const timersNamed = validationFields(text).some(field => LEAVE_TIMEOUT_FIELDS.includes(field));
-        if (extendedLeave && (timersNamed || !streaming)) {
-          log.warn("MeetStream refused the extended leave timeouts; retrying with the documented silence timer", {
-            ...fields, timers_named: timersNamed,
-            voice_inactivity_timeout: Math.min(DOCUMENTED_VOICE_INACTIVITY_SECONDS, env.meetstreamVoiceInactivitySeconds),
-          });
-          extendedLeave = false;
+        const realtimeNamed = validationFields(text).some(field => REALTIME_FIELDS.includes(field));
+        if (realtime && (realtimeNamed || !streaming)) {
+          log.warn("MeetStream refused realtime participant events; dispatching without them", fields);
+          realtime = false;
         } else if (streaming) {
           log.warn("MeetStream live dispatch rejected; trying post-call transcription", fields);
           streaming = false;
         } else {
           throw rejected;
         }
-        res = await create(streaming, extendedLeave);
+        res = await create(streaming, realtime);
       }
       if (!res.ok && res.status !== 507) throw await refusal(res, "dispatch");
       const body = await object(res);
@@ -430,6 +459,15 @@ export function meetstreamAdapter(): BotAdapter {
     async status(id) { return mapMeetstreamBot(await details(id)); },
 
     async leave(id) {
+      // A bot still waiting for its join_at is cancelled through the
+      // scheduler, so it never dials in. Only a Scheduled bot can be.
+      const current = await details(id).catch(() => null);
+      if (current?.Status.toLowerCase() === "scheduled") {
+        const cancelled = await request(`/calendar/scheduled_bots/${decodeBotId(id)!.meetingId}`, { method: "DELETE" });
+        if (cancelled.ok || cancelled.status === 404) return;
+        // 400: dispatched in the meantime — stop it as a running bot.
+        if (cancelled.status !== 400) throw await refusal(cancelled, "cancel scheduled");
+      }
       // MeetStream documents GET for this operation; this is not a data deletion.
       const res = await request(`${pathFor(id)}/remove_bot`);
       if (res.ok || res.status === 404 || res.status === 410) return;
@@ -538,7 +576,20 @@ export function meetstreamAdapter(): BotAdapter {
       return [...names].map((name) => ({ name, email: null, source: null, response: null }));
     },
 
-    presence: env.meetstreamPresenceCheck ? presence : undefined,
+    // get_participants is written after the meeting (MeetStream support), so
+    // mid-meeting presence comes from the realtime join and leave events;
+    // the list is asked only when none has arrived.
+    presence: env.meetstreamPresenceCheck
+      ? async (id: string) => {
+          if (env.meetstreamRealtimeEvents) {
+            const meetingId = decodeBotId(id)?.meetingId;
+            // Tenant predicate: events keyed to this bot's own provider id.
+            const seen = meetingId ? await withService((db) => eventPresence(db, meetingId)) : null;
+            if (seen) return seen;
+          }
+          return presence(id);
+        }
+      : undefined,
 
     // No showImage: the cover already goes out as bot_image_url in create_bot
     // and shows as the bot's camera tile from the moment it joins. A second
@@ -547,6 +598,15 @@ export function meetstreamAdapter(): BotAdapter {
 
     async hasChatMessage(id, text) {
       try {
+        // The bot's own chat message, seen live: its join message is posted.
+        // Only ever a yes — MeetStream does not document whether a bot's own
+        // messages are reported, so their absence proves nothing, and posting
+        // the invitation twice is the failure this check exists to prevent.
+        if (env.meetstreamRealtimeEvents) {
+          const meetingId = decodeBotId(id)?.meetingId;
+          // Tenant predicate: events keyed to this bot's own provider id.
+          if (meetingId && (await withService((db) => botChatSeen(db, meetingId)))) return true;
+        }
         const res = await request(`${pathFor(id)}/get_chats`);
         if (!res.ok || res.status === 202) return null;
         const body = await object(res);

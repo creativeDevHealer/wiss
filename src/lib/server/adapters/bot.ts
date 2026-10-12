@@ -63,6 +63,11 @@ export interface BotDispatchInput {
   /** Enabled only when the workspace plan includes video retention. */
   recordVideo?: boolean;
   /**
+   * When the meeting starts (ISO), for a calendar meeting: a provider that
+   * schedules bots books this one to be in the room just before it.
+   */
+  startsAt?: string | null;
+  /**
    * A short-lived token from the session owner's own Zoom connection, for a
    * provider that signs its bot in when a Zoom meeting refuses guests. Null
    * without a usable connection. Never logged.

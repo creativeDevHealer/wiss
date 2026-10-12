@@ -86,6 +86,8 @@ const dispatchBot: Handler = async (payload) => {
       language: session.language,
       joinMessage: await joinMessageForSession(session),
       recordVideo: !!session.features?.video,
+      // A calendar meeting's start; a link sent by hand joins at once.
+      startsAt: session.calendar_event_id && session.scheduled_at ? new Date(session.scheduled_at).toISOString() : null,
       attempt,
       // Asked for only by a provider that signs a bot in to a Zoom meeting refusing guests.
       ownerZoomToken: (type) => ownerZoomToken(session.owner_user_id, type, sessionId),

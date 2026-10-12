@@ -162,6 +162,7 @@ const ROUTES = {
   // §8.2, §15.4: authenticated MeetStream callbacks and legacy Vexa webhooks.
   "webhooks/bots":                     ["api/webhooks", { POST: "POST_botEvents" }],
   "webhooks/meetstream/transcript":     ["api/meetstream-live", { POST: "POST_meetstreamTranscript" }],
+  "webhooks/meetstream/events":         ["api/meetstream-live", { POST: "POST_meetstreamEvents" }],
   // Attendee bot-level webhooks: state changes, live transcript, participants.
   "webhooks/attendee":                 ["api/attendee-webhook", { POST: "POST_attendeeWebhook" }],
   "webhooks/attendee/zoom-tokens":     ["api/attendee-webhook", { POST: "POST_attendeeZoomTokens" }],

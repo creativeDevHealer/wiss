@@ -89,6 +89,8 @@ const detail = (Status: string, response?: RecordedResponse): Route => ({
   response: response ?? { json: { bot_details: { BotID: BOT_ID, Status, RequestPayload: { recording_config: { transcript: { provider: { meetstream: {} } } } } } } },
 });
 const removed: Route = { method: "GET", url: `${BOT_URL}/remove_bot`, response: { json: { success: true } } };
+/** What leave() checks first: a bot past scheduling is stopped with remove_bot, not the scheduler. */
+const inLobbyDetail: Route = { method: "GET", url: `${BOT_URL}/detail`, response: { json: { bot_details: { BotID: BOT_ID, Status: "InWaitingRoom" } } } };
 
 test("a provider error during capture waits out the recording grace window, then collects the recording instead of failing the meeting", async (t) => {
   const logs = captureLogs(t);
@@ -164,9 +166,9 @@ test("a bot refused during capture that recorded nothing fails with the provider
 test("a refusal before admission still fails the session, and the removal is logged", async (t) => {
   const logs = captureLogs(t);
   await withDatabase((sql) => sql.startsWith("with prior as") ? [{ ...row, status: "failed", prior_status: "waiting_room" }] : undefined, async (statements) => {
-    await withFetch([removed], async (mock) => {
+    await withFetch([inLobbyDetail, removed], async (mock) => {
       assert.equal(await applyBotState({ ...row, status: "waiting_room" }, { state: "failed", code: "not_admitted" }), "failed:not_admitted");
-      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls.filter(call => call.url.endsWith("/remove_bot")).length, 1);
     });
     assert.equal(failed(statements), true);
   });
@@ -286,6 +288,7 @@ test("a bot created for a session cancelled during dispatch is removed, and that
   }, async () => {
     await withFetch([
       { method: "POST", url: "https://api.meetstream.ai/api/v1/bots/create_bot", response: { status: 201, json: { bot_id: BOT_ID, meeting_url: row.join_url } } },
+      inLobbyDetail,
       removed,
     ], async (mock) => {
       assert.deepEqual(await captureHandlers[QUEUES.captureDispatch].run(job.payload, job), { skipped: "cancelled_during_dispatch" });

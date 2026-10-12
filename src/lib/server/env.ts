@@ -139,14 +139,25 @@ export const env = {
   meetstreamAudioBridgeUrl: read("MEETSTREAM_AUDIO_BRIDGE_URL"),
   meetstreamAudioBridgeSecret: read("MEETSTREAM_AUDIO_BRIDGE_SECRET"),
   /**
-   * MeetStream's silence timer, also sent as its in-call recording limit. Its
-   * voice detection misses active calls: at 1800 every bot that reached 30
-   * minutes was ended 1806 s after recording began (2026-09-26). The default is
-   * the longest plan cap (2 h) plus a minute, so the plan cap and an empty room
-   * end a meeting, not silence. create_bot falls back to 1800 if MeetStream
-   * refuses a longer value.
+   * MeetStream's silence timer: continuous silence, not meeting length, and at
+   * most 1800 s — a longer value is refused with 400 (MeetStream support,
+   * 2026-10). The 30-minute drop-offs of 2026-09-26 were on MeetStream's side,
+   * not this timer (speech was detected, per support).
    */
-  meetstreamVoiceInactivitySeconds: Math.min(7260, Math.max(60, int("MEETSTREAM_VOICE_INACTIVITY_SECONDS", 7260))),
+  meetstreamVoiceInactivitySeconds: Math.min(1800, Math.max(60, int("MEETSTREAM_VOICE_INACTIVITY_SECONDS", 1800))),
+  /**
+   * Live participant join/leave and chat events (recording_config
+   * realtime_endpoints) to a session-bound webhook: who came in, and whether
+   * the bot's own join message reached the chat.
+   */
+  meetstreamRealtimeEvents: bool("MEETSTREAM_REALTIME_EVENTS", true),
+  /**
+   * Calendar meetings book the bot with join_at — MeetStream's punctual and
+   * fastest start — instead of an immediate create_bot.
+   */
+  meetstreamScheduledJoin: bool("MEETSTREAM_SCHEDULED_JOIN", true),
+  /** How long before the meeting's start a scheduled bot is booked to be in it. */
+  meetstreamJoinEarlySeconds: Math.min(170, Math.max(0, int("MEETSTREAM_JOIN_EARLY_SECONDS", 60))),
   /** Signs session-bound tokens in per-bot callback URLs (those callbacks have no provider signature). */
   meetstreamCallbackSecret: read("MEETSTREAM_CALLBACK_SECRET"),
   /** Optional signing secret from a workspace webhook in the MeetStream dashboard. */

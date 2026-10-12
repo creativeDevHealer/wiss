@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { env } from "../../src/lib/server/env";
 import { DWELL, LOBBY_SECONDS } from "../../src/lib/server/sessions";
 
-test("MeetStream's silence timer is clamped to the longest plan cap plus a minute", () => {
-  assert.equal(env.meetstreamVoiceInactivitySeconds, 7260);
+test("MeetStream's silence timer defaults to its documented ceiling of 1800 s of continuous silence", () => {
+  assert.equal(env.meetstreamVoiceInactivitySeconds, 1800);
 });
 
 test("a bot waits two minutes in an emptied meeting by default", () => {

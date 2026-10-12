@@ -14,6 +14,11 @@ setEnv({
   MEETSTREAM_VOICE_INACTIVITY_SECONDS: undefined,
   // Off in production; on here so the empty-room check itself is exercised.
   MEETSTREAM_PRESENCE_CHECK: "true",
+  // Off so every create_bot body below is compared whole; the realtime
+  // events are switched on by the tests that exercise them.
+  MEETSTREAM_REALTIME_EVENTS: "false",
+  MEETSTREAM_SCHEDULED_JOIN: undefined,
+  MEETSTREAM_JOIN_EARLY_SECONDS: undefined,
   BOT_EMPTY_LEAVE_SECONDS: undefined,
   BOT_WAITING_ROOM_SECONDS: undefined,
   BOT_NO_ONE_JOINED_SECONDS: undefined,
