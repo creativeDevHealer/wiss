@@ -832,3 +832,12 @@ test("a missing session and somebody else's session give the same not-found resu
     await assert.rejects(withUser(OWNER, db => readOwnedSession(db, SESSION, OWNER)), notFound);
   });
 });
+
+test("the invitation stays readable where the chat drops line breaks: sentences and the link stay apart", () => {
+  for (const language of ["en", "he"] as const) {
+    // What Teams (through MeetStream) showed: the breaks removed, nothing put in their place.
+    const flattened = message({ language })!.replace(/\n/g, "");
+    assert.equal(/[.:][^\s]/.test(flattened.replace(/https:\/\/\S+/g, "")), false, `${language}: a sentence runs into the next`);
+    assert.equal(flattened.match(/https:\/\/\S+/)![0], INVITE, `${language}: the link ends where it should`);
+  }
+});

@@ -149,11 +149,14 @@ export function botJoinMessage(input: {
     // Local development URLs are not reachable by meeting participants.
     if (url.protocol === "https:" && !url.username && !url.password) {
       parts.push(input.language === "en"
-        ? `Open the live assistant: ${url.href}\nOnly the person who added this notetaker can access it. Sign in with the same Wiss account.`
-        : `פתיחת העוזר בזמן אמת: ${url.href}\nהגישה זמינה רק למי שהוסיף את הבוט לפגישה. יש להתחבר עם אותו חשבון Wiss.`);
+        ? `Open the live assistant: ${url.href} \nOnly the person who added this notetaker can access it. Sign in with the same Wiss account.`
+        : `פתיחת העוזר בזמן אמת: ${url.href} \nהגישה זמינה רק למי שהוסיף את הבוט לפגישה. יש להתחבר עם אותו חשבון Wiss.`);
     }
   } catch { /* A bad APP_URL must not interrupt the recording. */ }
-  return parts.join("\n\n") || null;
+  // A space before every line break: Teams (through MeetStream) drops the
+  // breaks, which left "stopped.Open" and the link running into
+  // "…/floatOnly" — a broken link. Where breaks are kept, nothing shows.
+  return parts.join(" \n\n") || null;
 }
 
 async function joinMessageForSession(session: SessionRow): Promise<string | null> {
