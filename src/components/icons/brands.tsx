@@ -48,54 +48,28 @@ export function ZoomMark({ size = 20 }: { size?: number }) {
 }
 
 /**
- * Google Calendar: white body inside a blue top-and-left band, a yellow right
- * band, a green base and the small corner where they meet, with "31" centred.
+ * Google Calendar: the app's calendar artwork (public/calendar.png, 96 px), so
+ * every place the calendar connection appears — onboarding, the dashboard and
+ * the rail — shows the same picture, sharp up to 60 px on a 1.5× screen.
  */
 export function GCalMark({ size = 20 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <defs>
-        <clipPath id="gcal-clip">
-          <rect x="2" y="2" width="20" height="19.4" rx="3" />
-        </clipPath>
-      </defs>
-      <g clipPath="url(#gcal-clip)">
-        <rect x="2" y="2" width="20" height="19.4" fill="#fff" />
-        <rect x="2" y="2" width="20" height="4.2" fill="#4285F4" />
-        <rect x="2" y="2" width="5.1" height="14.6" fill="#4285F4" />
-        <rect x="16.9" y="6.2" width="5.1" height="10.4" fill="#FBBC04" />
-        <rect x="2" y="16.6" width="14.9" height="4.8" fill="#34A853" />
-        <path d="M16.9 16.6H22l-5.1 4.8Z" fill="#EA4335" />
-      </g>
-      <text
-        x="12"
-        y="14.4"
-        textAnchor="middle"
-        fontSize="7.2"
-        fontWeight="700"
-        fill="#4285F4"
-        fontFamily="Arial, Helvetica, sans-serif"
-      >
-        31
-      </text>
-    </svg>
-  );
+  return <img src="/calendar.png" width={size} height={size} alt="" aria-hidden="true" className="shrink-0" />;
 }
 
-/** WhatsApp: the mark outlined in brand green on a pale green rounded square. */
+/**
+ * WhatsApp: the official mark (public/whatsapp.png, 512 px). The artwork is a
+ * square, so its corners are rounded here like the other marks in a row.
+ */
 export function WhatsAppMark({ size = 20 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <rect width="24" height="24" rx="5.5" fill="#E7F8EF" />
-      <path
-        fill="#25D366"
-        d="M12.02 4.5a7.4 7.4 0 0 0-6.3 11.3l-1.1 4.02 4.12-1.08A7.4 7.4 0 1 0 12.02 4.5Zm0 1.5a5.9 5.9 0 0 1 4.97 9.06l-.2.32.63 2.3-2.36-.62-.31.18a5.9 5.9 0 0 1-8.83-5.13A5.9 5.9 0 0 1 12.02 6Z"
-      />
-      <path
-        fill="#25D366"
-        d="M9.62 8.62c-.14-.32-.29-.33-.42-.33h-.36a.7.7 0 0 0-.5.23c-.18.19-.66.64-.66 1.56s.68 1.81.77 1.94c.1.12 1.31 2.1 3.24 2.86 1.6.63 1.93.5 2.28.47.35-.03 1.12-.46 1.28-.9.16-.44.16-.82.11-.9-.05-.08-.18-.12-.38-.22-.2-.1-1.17-.58-1.35-.64-.18-.07-.31-.1-.44.1-.13.19-.5.63-.61.76-.11.13-.23.14-.42.05a5.4 5.4 0 0 1-1.59-.98 6 6 0 0 1-1.1-1.37c-.11-.2-.01-.3.09-.4.09-.09.2-.23.3-.35.1-.12.13-.2.2-.34.06-.13.03-.25-.02-.35-.05-.1-.44-1.06-.6-1.45Z"
-      />
-    </svg>
+    <img
+      src="/whatsapp.png"
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      className="shrink-0 rounded-[23%]"
+    />
   );
 }
 
@@ -128,16 +102,9 @@ export function TeamsMark({ size = 18 }: { size?: number }) {
   );
 }
 
-/** Outlook: the light-blue mail page behind a dark-blue tile with a white "O". */
+/** Outlook: the official mark (public/outlook.png, 100 px, transparent background). */
 export function OutlookMark({ size = 18 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="8" y="4" width="14" height="16" rx="1.8" fill="#28A8EA" />
-      <path d="M8 11.4 15 15.5l7-4.1v6.8a1.8 1.8 0 0 1-1.8 1.8H9.8A1.8 1.8 0 0 1 8 18.2v-6.8Z" fill="#0078D4" />
-      <rect x="2" y="7" width="11" height="11" rx="1.6" fill="#0364B8" />
-      <ellipse cx="7.5" cy="12.5" rx="2.5" ry="3" fill="none" stroke="#fff" strokeWidth="1.5" />
-    </svg>
-  );
+  return <img src="/outlook.png" width={size} height={size} alt="" aria-hidden="true" className="shrink-0" />;
 }
 
 export function GmailMark({ size = 18 }: { size?: number }) {

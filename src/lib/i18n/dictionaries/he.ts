@@ -274,7 +274,7 @@ export const he = {
     connect: {
       title: "חבר את הפלטפורמות שלך",
       sub: "{brand} יצטרף אוטומטית לפגישות שלך",
-      meet: "Google Meet",
+      googleCalendar: "Google Calendar",
       zoom: "Zoom",
       outlook: "Outlook",
       connectLabel: "חיבור {name}",

@@ -8,7 +8,7 @@ import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/compo
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
 import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
-import { GCalMark, GoogleG, MeetMark, OutlookMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, GoogleG, OutlookMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { toE164 } from "@/lib/phone";
@@ -615,10 +615,10 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
         <div className="space-y-5">
           <Heading focus={moved} title={t("onboarding.connect.title")} sub={t("onboarding.connect.sub")} />
           <div className="mx-auto max-w-[20rem] space-y-3">
-            {/* Meet rides on the Google Calendar connection: that is where its links come from. */}
+            {/* The calendar connection is what finds Meet (and other) links, so it is named for the calendar. */}
             <PlatformButton
-              icon={<MeetMark size={26} />}
-              label={t("onboarding.connect.meet")}
+              icon={<GCalMark size={26} />}
+              label={t("onboarding.connect.googleCalendar")}
               connected={connected("google_calendar")}
               busy={connecting === "google_calendar"}
               disabled={connected("google_calendar") || connecting !== null}

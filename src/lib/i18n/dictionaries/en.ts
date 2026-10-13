@@ -279,7 +279,7 @@ export const en: Mirror<typeof he> = {
     connect: {
       title: "Connect your platforms",
       sub: "{brand} will join your meetings automatically",
-      meet: "Google Meet",
+      googleCalendar: "Google Calendar",
       zoom: "Zoom",
       outlook: "Outlook",
       connectLabel: "Connect {name}",
