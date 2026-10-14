@@ -67,6 +67,14 @@ export function runEngines(filter?: string[]): EngineSpec[] {
   return [...batch, ...storedEngines()];
 }
 
+/**
+ * Past transcription, whatever happened after: the bake-off needs the audio and
+ * the stored transcript, not a summary. "ready" alone matched nothing on
+ * 15 October — every recent meeting's summary had failed (the LLM account was
+ * out of credit), leaving them transcribed, summarising or failed.
+ */
+const TRANSCRIBED = "status in ('transcribed','summarising','ready','failed')";
+
 export async function startBakeoff(input: StartInput): Promise<{
   run_id: string;
   expires_at: string;
@@ -74,11 +82,12 @@ export async function startBakeoff(input: StartInput): Promise<{
   engines: EngineSpec[];
 }> {
   let sessions: SessionPick[];
+  let ownerId: string | null = null;
   if (input.sessionIds?.length) {
     // Tenant predicate: the sessions named by the operator, by primary key.
     sessions = await withService(async (db) => (await db.query<SessionPick>(
       `select id, workspace_id, duration_seconds, source, started_at from app.sessions
-        where id = any($1::char(26)[]) and deleted_at is null and status = 'ready'
+        where id = any($1::char(26)[]) and deleted_at is null and ${TRANSCRIBED}
           and canonical_key is not null and media_expired_at is null
         order by coalesce(ended_at, created_at) desc`,
       [input.sessionIds],
@@ -89,10 +98,11 @@ export async function startBakeoff(input: StartInput): Promise<{
       db.maybe<{ id: string }>("select id from app.users where email = $1 and deleted_at is null", [input.ownerEmail]),
     );
     if (!owner) throw problem.notFound("account with that email");
+    ownerId = owner.id;
     // Tenant predicate: owner_user_id = the account just looked up.
     sessions = await withService(async (db) => (await db.query<SessionPick>(
       `select id, workspace_id, duration_seconds, source, started_at from app.sessions
-        where owner_user_id = $1 and deleted_at is null and status = 'ready' and language = 'he'
+        where owner_user_id = $1 and deleted_at is null and ${TRANSCRIBED} and language = 'he'
           and canonical_key is not null and media_expired_at is null
           and coalesce(duration_seconds, 0) >= $2
         order by (source = 'bot') desc, coalesce(ended_at, created_at) desc
@@ -101,7 +111,24 @@ export async function startBakeoff(input: StartInput): Promise<{
     )).rows);
   }
   if (!sessions.length) {
-    throw problem.conflict("No finished Hebrew meeting with a stored recording matched.", { hint: "status ready, canonical audio kept" });
+    // Why nothing matched, so the operator is not left guessing: the owner's
+    // meetings counted by status, and how many fell to each other condition.
+    const why = ownerId
+      ? // Tenant predicate: owner_user_id = the account looked up above.
+        await withService(async (db) => (await db.query<{ status: string; total: number; no_audio: number; not_hebrew: number; too_short: number }>(
+          `select status::text as status, count(*)::int as total,
+                  count(*) filter (where canonical_key is null or media_expired_at is not null)::int as no_audio,
+                  count(*) filter (where language <> 'he')::int as not_hebrew,
+                  count(*) filter (where coalesce(duration_seconds, 0) < $2)::int as too_short
+             from app.sessions where owner_user_id = $1 and deleted_at is null
+            group by status order by total desc`,
+          [ownerId, input.windowSeconds],
+        )).rows)
+      : [];
+    throw problem.conflict("No transcribed Hebrew meeting with a stored recording matched.", {
+      hint: "status transcribed/summarising/ready/failed, language he, canonical audio kept, long enough for one window",
+      owner_meetings: why,
+    });
   }
 
   const engines = runEngines(input.engines);
