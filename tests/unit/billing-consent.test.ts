@@ -46,7 +46,9 @@ test("the consent row names the session, plan, button, the exact text shown, the
   assert.equal(entry.workspaceId, WHO.workspaceId);
   assert.equal(entry.actorUserId, WHO.userId);
   assert.equal(entry.targetType, "checkout_session");
-  assert.equal(entry.targetId, BODY.session_id);
+  // audit_log.target_id is char(26): a Stripe session id never fits, and putting
+  // one there failed every payment in production (22001). It goes in metadata.
+  assert.equal(entry.targetId, null);
   assert.equal(entry.ip, WHO.ip);
   assert.deepEqual(entry.metadata, {
     session_id: BODY.session_id,

@@ -77,8 +77,11 @@ export function consentEntry(
     workspaceId: who.workspaceId,
     actorUserId: who.userId,
     action: "billing.terms_accepted",
+    // target_id is char(26), sized for the app's own ULIDs; a Stripe session id
+    // ("cs_live_…", ~66 chars) is refused there (22001) and failed every
+    // payment. The id lives in the metadata instead.
     targetType: "checkout_session",
-    targetId: sessionId,
+    targetId: null,
     ip: who.ip,
     userAgent: who.userAgent,
     metadata: {
