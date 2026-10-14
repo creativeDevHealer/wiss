@@ -2,7 +2,7 @@
 
 import type { StripeCheckoutSession } from "@stripe/stripe-js";
 import Link from "next/link";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Crown } from "@/components/icons";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -36,10 +36,14 @@ import { PaymentForm, TabsButton, TabsShell, type PaymentSession } from "./Payme
  * form, a short summary, and one button that charges the card the provider
  * already holds, with the outcome said there.
  *
- * Consent. The server creates a checkout, and records the acceptance time,
- * only once the terms are accepted (§14, api/billing.ts) — so acceptance is a
- * tick, made before the form loads, not a line implied by pressing pay. It is
- * one compact line; ticking it loads the payment form in place.
+ * Consent (§14, server/billing-consent.ts): no box to tick. Right above each
+ * button that commits sits one line naming it ("בלחיצה על „לתשלום” אני
+ * מאשר/ת…"), and the press is the consent. The payment form loads as soon as
+ * the dialog opens — its checkout is opened with nothing accepted on it — and
+ * its pay press records the consent (POST /billing/checkout/consent) before
+ * the payment is confirmed; if that record cannot be written, nothing is
+ * charged. The plan switch and the hosted page send the acceptance with the
+ * press's own request.
  */
 
 export interface Quote {
@@ -205,8 +209,8 @@ export function PlanCheckout({
   );
 }
 
-/** The one line of consent the server waits for (§14). */
-function Consent({ accepted, disabled, onChange }: { accepted: boolean; disabled: boolean; onChange: (accepted: boolean) => void }) {
+/** The consent line above a committing button, naming it (§14). */
+function ConsentLine({ textKey, plan }: { textKey: TKey; plan?: string }) {
   const t = useT();
   const link = (href: string, key: TKey) => (
     <Link href={href} target="_blank" className="font-medium text-[var(--accent-brand)] underline underline-offset-2">
@@ -214,21 +218,13 @@ function Consent({ accepted, disabled, onChange }: { accepted: boolean; disabled
     </Link>
   );
   return (
-    <label className="mt-3 flex items-start gap-2 text-[0.8125rem] leading-5 text-[var(--muted)]">
-      <input
-        type="checkbox"
-        checked={accepted}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand-600)]"
-      />
-      <span>
-        {t.rich("plat.checkout.accept", {
-          terms: link("/terms", "plat.checkout.termsLink"),
-          privacy: link("/privacy", "plat.checkout.privacyLink"),
-        })}
-      </span>
-    </label>
+    <p className="text-center text-[0.78rem] leading-5 text-[var(--muted)]" data-consent={textKey}>
+      {t.rich(textKey, {
+        terms: link("/terms", "plat.checkout.termsLink"),
+        privacy: link("/privacy", "plat.checkout.privacyLink"),
+        ...(plan ? { plan: <bdi>{plan}</bdi> } : {}),
+      })}
+    </p>
   );
 }
 
@@ -252,12 +248,27 @@ function checkoutError(err: unknown): TKey {
                 : "plat.checkout.errorGeneric";
 }
 
-type CheckoutResponse = { url?: string | null; client_secret?: string | null; publishable_key?: string | null; updated?: boolean };
+type CheckoutResponse = {
+  checkout_id?: string;
+  url?: string | null;
+  client_secret?: string | null;
+  publishable_key?: string | null;
+  updated?: boolean;
+};
 
-function postCheckout(code: string, interval: Cycle, hosted = false) {
+/**
+ * POST /billing/checkout. `accepted` only from a press the consent line names
+ * (the switch, the hosted page): opening the payment form accepts nothing.
+ */
+function postCheckout(code: string, interval: Cycle, opts: { hosted?: boolean; accepted?: boolean } = {}) {
   return api<CheckoutResponse>("/billing/checkout", {
     method: "POST",
-    json: { plan_code: code, interval, accepted_terms: true, ...(hosted ? { hosted: true } : {}) },
+    json: {
+      plan_code: code,
+      interval,
+      ...(opts.accepted ? { accepted_terms: true } : {}),
+      ...(opts.hosted ? { hosted: true } : {}),
+    },
   });
 }
 
@@ -277,18 +288,18 @@ function SwitchPlan({
 }) {
   const t = useT();
   const setFrameBusy = useFrameBusy();
-  const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<TKey | null>(null);
   const money = (agorot: number | null | undefined) => formatAgorot(agorot, t.locale);
   const cadence = t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly");
 
+  // The press is the consent: its request carries the acceptance (§14).
   async function confirm() {
     setBusy(true);
     setFrameBusy(true);
     setError(null);
     try {
-      const res = await postCheckout(code, interval);
+      const res = await postCheckout(code, interval, { accepted: true });
       if (!res.updated) throw new Error("the plan was not switched");
       onDone({ kind: "changed", planName: name });
     } catch (err) {
@@ -323,13 +334,15 @@ function SwitchPlan({
           </p>
         ) : null}
       </div>
-      <Consent accepted={accepted} disabled={busy} onChange={setAccepted} />
       {error ? (
         <p role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] text-[var(--color-danger)]">
           {t(error)}
         </p>
       ) : null}
-      <PillButton className="mt-4" busy={busy} disabled={!accepted || busy} onClick={() => void confirm()}>
+      <div className="mt-4">
+        <ConsentLine textKey="plat.checkout.consent.switch" plan={name} />
+      </div>
+      <PillButton className="mt-2.5" busy={busy} disabled={busy} onClick={() => void confirm()}>
         {busy ? t("plat.common.updating") : t("plat.checkout.switchTo", { plan: name })}
       </PillButton>
       <p className="mt-3 text-center text-[0.75rem] leading-5 text-[var(--muted)]">{t("plat.checkout.savedCardNote")}</p>
@@ -354,37 +367,81 @@ function NewSubscription({
   onDone: (done: PlanCheckoutDone) => void;
 }) {
   const t = useT();
-  const [accepted, setAccepted] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(true);
   const [error, setError] = useState<TKey | null>(null);
-  const [session, setSession] = useState<PaymentSession | null>(null);
+  /** The server would not open the form here (no publishable key): the hosted page is the way. */
+  const [hostedOnly, setHostedOnly] = useState(false);
+  const [session, setSession] = useState<(PaymentSession & { id: string }) | null>(null);
   const [live, setLive] = useState<StripeCheckoutSession | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // One checkout per opening: React's development double effect reuses the
+  // request in flight rather than opening (and expiring) a second.
+  const pending = useRef<{ attempt: number; request: Promise<CheckoutResponse> } | null>(null);
 
   const trialDays = live?.recurring?.trial?.trialPeriodDays ?? (q.trial_end ? q.trial_days : null);
   const trial = !!q.trial_end;
   const dueToday = q.charge_today_agorot ?? q.period_charge_agorot;
 
-  async function open(hosted = false) {
-    setBusy(true);
+  // The form loads as the dialog opens; nothing is accepted by opening it.
+  useEffect(() => {
+    let current = true;
+    if (pending.current?.attempt !== attempt) pending.current = { attempt, request: postCheckout(code, interval) };
+    setOpening(true);
+    setError(null);
+    pending.current.request
+      .then((res) => {
+        if (!current) return;
+        if (res.client_secret && res.publishable_key && res.checkout_id) {
+          setSession({ id: res.checkout_id, clientSecret: res.client_secret, publishableKey: res.publishable_key });
+        } else if (res.url) {
+          window.location.href = res.url;
+        } else {
+          throw new Error("no checkout form or page in the response");
+        }
+      })
+      .catch((err) => {
+        if (!current) return;
+        // Without a publishable key the server offers only its hosted page,
+        // whose press is the consent and must carry it.
+        if (err instanceof ApiError && err.meta?.field === "accepted_terms") setHostedOnly(true);
+        else setError(checkoutError(err));
+      })
+      .finally(() => {
+        if (current) setOpening(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [code, interval, attempt]);
+
+  // The hosted page: its press is the consent, sent with the request.
+  async function hostedPage() {
+    setSession(null);
+    setOpening(true);
     setError(null);
     try {
-      const res = await postCheckout(code, interval, hosted);
-      // This site's payment form; the provider's own page only as a fallback.
-      if (res.client_secret && res.publishable_key) {
-        setSession({ clientSecret: res.client_secret, publishableKey: res.publishable_key });
-      } else if (res.url) {
-        window.location.href = res.url;
-        return;
-      } else {
-        throw new Error("no checkout form or page in the response");
-      }
+      const res = await postCheckout(code, interval, { hosted: true, accepted: true });
+      if (!res.url) throw new Error("no checkout page");
+      window.location.href = res.url;
     } catch (err) {
       setError(checkoutError(err));
+      setOpening(false);
     }
-    setBusy(false);
   }
 
+  const button = trial ? "start_trial" : "pay";
+  const consentKey: TKey = trial ? "plat.checkout.consent.startFree" : "plat.checkout.consent.pay";
   const payLabel = (amount: string) => (trial ? t("plat.checkout.startFree") : t("plat.checkout.payNow", { amount }));
+  const hostedConsent = <ConsentLine textKey="plat.checkout.consent.hosted" />;
+
+  // The pay press, recorded as consent before the payment is confirmed.
+  async function recordConsent() {
+    if (!session) throw new Error("no checkout");
+    await api("/billing/checkout/consent", {
+      method: "POST",
+      json: { session_id: session.id, plan_code: code, interval, button, locale: t.locale },
+    });
+  }
 
   return (
     <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-x-8">
@@ -397,16 +454,6 @@ function NewSubscription({
         <p className="mt-2 text-[0.9rem] leading-relaxed text-[var(--ink-2)]">
           {trial ? t("plat.checkout.verifyLead") : t("plat.checkout.purchaseLead", { plan: name })}
         </p>
-        <Consent
-          accepted={accepted}
-          disabled={busy}
-          onChange={(next) => {
-            setAccepted(next);
-            // Accepting is what opens the form; withdrawing it takes it away.
-            if (next) void open();
-            else setSession(null);
-          }}
-        />
 
         <div className="mt-6">
           <p className="text-[0.9375rem] font-bold text-[var(--ink)]">{t("plat.checkout.paymentDetails")}</p>
@@ -422,21 +469,26 @@ function NewSubscription({
               amountAgorot={dueToday}
               payLabel={payLabel}
               returnUrl={returnUrl}
+              consent={<ConsentLine textKey={consentKey} />}
+              fallbackConsent={hostedConsent}
+              beforeConfirm={recordConsent}
               onSession={(s) => setLive(s)}
               onPaid={() => onDone({ kind: "paid", planName: name })}
-              onFallback={() => {
-                setSession(null);
-                void open(true);
-              }}
+              onFallback={() => void hostedPage()}
             />
           ) : (
             <TabsShell
-              loading={busy ? t("plat.checkout.formLoading") : null}
-              message={busy ? null : accepted && error ? null : t("plat.checkout.acceptFirst")}
+              loading={opening ? t("plat.checkout.formLoading") : null}
+              message={hostedOnly && !opening ? t("plat.checkout.formFailed") : null}
               error={error ? t(error) : null}
+              consent={hostedOnly ? hostedConsent : <ConsentLine textKey={consentKey} />}
               action={
-                accepted && error ? (
-                  <TabsButton onClick={() => void open()}>{t("plat.common.tryAgain")}</TabsButton>
+                hostedOnly ? (
+                  <TabsButton disabled={opening} onClick={() => void hostedPage()}>
+                    {t("plat.checkout.openPaymentPage")}
+                  </TabsButton>
+                ) : error ? (
+                  <TabsButton onClick={() => setAttempt((n) => n + 1)}>{t("plat.common.tryAgain")}</TabsButton>
                 ) : (
                   <TabsButton disabled>{payLabel(formatAgorot(dueToday, t.locale) ?? "")}</TabsButton>
                 )

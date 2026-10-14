@@ -23,6 +23,19 @@ export type CheckoutRequest =
       interval: Cycle;
       /** The workspace already pays: the dialog opens on the compact switch, not the wide order. */
       switching?: boolean;
+      /**
+       * Where a payment method that leaves the page comes back to, when the
+       * page that opened the dialog finishes the purchase itself (onboarding:
+       * /onboarding?trial=paid). Otherwise the page it was opened on, marked
+       * with ?paid=.
+       */
+      returnTo?: string;
+      /**
+       * Paid in the dialog: the opener takes over (onboarding completes and
+       * moves on) instead of the dialog's own paid state. The notice is said
+       * either way.
+       */
+      onPaid?: () => void;
     }
   | {
       kind: "topup";
@@ -94,6 +107,22 @@ export function useBillingChanged(onChange: () => void) {
     window.addEventListener(BILLING_CHANGED, onChange);
     return () => window.removeEventListener(BILLING_CHANGED, onChange);
   }, [onChange]);
+}
+
+/**
+ * Says "payment received" from a page that finished a purchase itself after
+ * a redirect (onboarding), through the dialog host's notice.
+ */
+const PAID_NOTICE = "wiss:paid-notice";
+
+export function showPaidNotice(kind: CheckoutRequest["kind"]) {
+  window.dispatchEvent(new CustomEvent(PAID_NOTICE, { detail: kind }));
+}
+
+export function onPaidNotice(listener: (kind: CheckoutRequest["kind"]) => void): () => void {
+  const handler = (e: Event) => listener((e as CustomEvent<CheckoutRequest["kind"]>).detail);
+  window.addEventListener(PAID_NOTICE, handler);
+  return () => window.removeEventListener(PAID_NOTICE, handler);
 }
 
 /**

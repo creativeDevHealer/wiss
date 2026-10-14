@@ -7,6 +7,7 @@ import {
   PAID_PARAM,
   announceBillingChanged,
   closeCheckout,
+  onPaidNotice,
   useCheckoutRequest,
   type CheckoutRequest,
 } from "@/lib/checkout";
@@ -90,6 +91,21 @@ export function CheckoutDialogHost() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A page that finished a purchase after a redirect says so here.
+  useEffect(
+    () =>
+      onPaidNotice((kind) => {
+        setNotice({
+          for: null,
+          frame: "",
+          title: t("plat.checkout.paidTitle"),
+          body: t(kind === "plan" ? "plat.billing.flashCheckout" : "plat.billing.flashTopup"),
+        });
+        settle();
+      }),
+    [t, settle],
+  );
+
   const close = useCallback(() => {
     if (paid && paid.for === request) setNotice(paid);
     setPaid(null);
@@ -110,8 +126,16 @@ export function CheckoutDialogHost() {
   }, [notice]);
 
   function succeed(frame: string, title: string, body: string) {
-    setPaid({ for: request, frame, title, body });
     settle();
+    // The opener finishes the purchase itself (onboarding moves on to the
+    // dashboard): the dialog closes, and the notice carries the news.
+    if (request?.kind === "plan" && request.onPaid) {
+      setNotice({ for: null, frame, title, body });
+      closeCheckout();
+      request.onPaid();
+      return;
+    }
+    setPaid({ for: request, frame, title, body });
   }
 
   return (
@@ -128,7 +152,7 @@ export function CheckoutDialogHost() {
           interval={request.interval}
           hint={request.switching ? "change" : "new"}
           variant="dialog"
-          returnUrl={returnHere("plan")}
+          returnUrl={request.returnTo ?? returnHere("plan")}
           onClose={close}
           onDone={(done) =>
             done.kind === "changed"

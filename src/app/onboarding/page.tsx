@@ -11,7 +11,7 @@ import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
 import { GCalMark, GoogleG, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
-import { checkoutTarget, openCheckout } from "@/lib/checkout";
+import { checkoutTarget, openCheckout, showPaidNotice } from "@/lib/checkout";
 import { toE164 } from "@/lib/phone";
 import { WA_NUMBER } from "@/components/modals/shared";
 import { formatAgorot, planPrice, usePlans } from "@/lib/usePlans";
@@ -39,8 +39,10 @@ import type { TKey } from "@/lib/i18n/translate";
  *   - WhatsApp needs an explicit consent tick and accepts the number as people
  *     type it (FR-ONB-009, FR-DLV-021).
  *   - The last step records the plan choice as well as completing, so the
- *     dashboard's PlanChoicePrompt does not ask again. The trial is card-gated
- *     at checkout; Basic is a full button beside it, not a link (FR-ONB-013).
+ *     dashboard's PlanChoicePrompt does not ask again. The trial is card-gated:
+ *     its button opens the payment dialog over this step, and onboarding
+ *     completes (and the dashboard, with its tour, follows) only once it is
+ *     paid. Basic is a full button beside it, not a link (FR-ONB-013).
  */
 
 const STEPS = ["name", "defaults", "role", "connect", "delivery", "source", "calendar", "about", "trial"] as const;
@@ -324,7 +326,18 @@ function TrialArt() {
   return <HowItWorksCard price={price} />;
 }
 
-function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | null; onHandOff: () => void }) {
+function OnboardingFlow({
+  me,
+  next,
+  trialPaid,
+  onHandOff,
+}: {
+  me: MeLite;
+  next: string | null;
+  /** Back from a payment that left the page (?trial=paid): finish onboarding now. */
+  trialPaid: boolean;
+  onHandOff: () => void;
+}) {
   const t = useT();
   const router = useRouter();
   const store = useStore();
@@ -446,9 +459,11 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
     }
   }
 
-  async function finish(choice: "trial" | "free") {
-    setFinishing(choice);
-    setFinishError(null);
+  /**
+   * Completes onboarding with the plan choice: the answers, the choice (so
+   * PlanChoicePrompt does not ask again), and the hand-off to the next page.
+   */
+  async function complete(choice: "trial" | "free") {
     const roleTag =
       a.role_key === "other"
         ? a.role_other.trim() || t("onboarding.role.options.other")
@@ -460,45 +475,89 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
       a.attribution === "other"
         ? `other:${a.attribution_other.trim()}`.slice(0, 120)
         : a.attribution || undefined;
-    let dest = choice === "trial" ? "/checkout?plan=pro" : (next ?? "/dashboard");
+    await api("/onboarding", {
+      method: "POST",
+      json: {
+        display_name: a.display_name.trim(),
+        ...(a.role_key ? { role_key: a.role_key } : {}),
+        ...(roleTag ? { role_tag: roleTag } : {}),
+        recipients: a.recipients,
+        join_mode: a.join_mode,
+        ...(attribution ? { attribution } : {}),
+        ...(a.company_description.trim() ? { company_description: a.company_description.trim() } : {}),
+      },
+    });
+    // Onboarding is already complete here, so a failure must not strand the
+    // person on this screen: the prompt will simply ask later.
+    await api("/onboarding/plan-choice", { method: "POST", json: { choice } }).catch(() => {});
+    // The refresh below marks onboarding done, and the gate would then send a
+    // finished account to its default page; this flow says where to go.
+    onHandOff();
+    await store.refresh();
+  }
+
+  /** The free plan: complete, and on to the dashboard (or `next`). */
+  async function finishFree() {
+    setFinishing("free");
+    setFinishError(null);
     try {
-      await api("/onboarding", {
-        method: "POST",
-        json: {
-          display_name: a.display_name.trim(),
-          ...(a.role_key ? { role_key: a.role_key } : {}),
-          ...(roleTag ? { role_tag: roleTag } : {}),
-          recipients: a.recipients,
-          join_mode: a.join_mode,
-          ...(attribution ? { attribution } : {}),
-          ...(a.company_description.trim() ? { company_description: a.company_description.trim() } : {}),
-        },
-      });
-      // Recorded so PlanChoicePrompt does not ask again after the first
-      // summary. Onboarding is already complete here, so a failure must not
-      // strand the person on this screen: the prompt will simply ask later.
-      try {
-        const r = await api<{ next: string | null }>("/onboarding/plan-choice", { method: "POST", json: { choice } });
-        if (choice === "trial" && r.next) dest = r.next;
-      } catch {
-        /* see above */
-      }
-      // The refresh below marks onboarding done, and the gate then sends a
-      // finished account to the dashboard — which used to win over this push
-      // and drop the trial on the floor before checkout. This flow says where
-      // to go now; the gate stands down.
-      onHandOff();
-      await store.refresh();
-      // The trial's checkout opens as the payment dialog over the dashboard
-      // (it is mounted by the root layout, so it survives this navigation).
-      const target = checkoutTarget(dest);
-      router.push(target ? (next ?? "/dashboard") : dest);
-      if (target) openCheckout({ kind: "plan", ...target });
+      await complete("free");
+      router.push(next ?? "/dashboard");
     } catch {
       setFinishError(t("onboarding.trial.finishFailed"));
       setFinishing(null);
     }
   }
+
+  /**
+   * The Pro trial is paid for here, in the payment dialog over this step.
+   * Nothing is completed and nothing moves until it is paid: closed unpaid,
+   * the step stays as it was, with both choices still open. A payment that
+   * leaves the page (a bank redirect) comes back to /onboarding?trial=paid and
+   * finishes the same way (`trialPaid`).
+   */
+  function startTrial() {
+    setFinishError(null);
+    const target = checkoutTarget("/checkout?plan=pro");
+    if (!target) return;
+    openCheckout({
+      kind: "plan",
+      ...target,
+      returnTo: "/onboarding?trial=paid",
+      onPaid: () => void finishPaidTrial(),
+    });
+  }
+
+  /** Paid: onboarding completes, and the dashboard (where the tour starts) follows. */
+  async function finishPaidTrial() {
+    setFinishing("trial");
+    setFinishError(null);
+    try {
+      await complete("trial");
+      router.push(next ?? "/dashboard");
+    } catch {
+      setFinishError(t("onboarding.trial.finishFailed"));
+      setFinishing(null);
+    }
+  }
+
+  // Back from a redirected payment: say so, clean the address, and finish.
+  const returned = useRef(false);
+  useEffect(() => {
+    if (!trialPaid || returned.current) return;
+    returned.current = true;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("trial");
+      window.history.replaceState(window.history.state, "", url.toString());
+    } catch {
+      /* the address keeps its marker; finishing does not depend on it */
+    }
+    showPaidNotice("plan");
+    void finishPaidTrial();
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trialPaid]);
 
   const back = index > 0 ? () => go(index - 1) : undefined;
   const forward = () => go(index + 1);
@@ -882,7 +941,7 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
               ))}
             </ul>
             <div className="space-y-2">
-              <Button block className="min-h-11" disabled={finishing !== null} onClick={() => void finish("trial")}>
+              <Button block className="min-h-11" disabled={finishing !== null} onClick={startTrial}>
                 {finishing === "trial" ? t("onboarding.trial.finishing") : t("onboarding.trial.start")}
               </Button>
               {/* FR-ONB-013: the free path is a full button, not a de-emphasised link. */}
@@ -891,7 +950,7 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
                 variant="secondary"
                 className="min-h-11"
                 disabled={finishing !== null}
-                onClick={() => void finish("free")}
+                onClick={() => void finishFree()}
               >
                 {finishing === "free" ? t("onboarding.trial.finishing") : t("onboarding.trial.basic")}
               </Button>
@@ -928,8 +987,8 @@ function OnboardingGate() {
   const next = safeNext(params.get("next"));
   const [me, setMe] = useState<MeLite | null>(null);
   const [loadError, setLoadError] = useState(false);
-  // Set by the flow as it finishes: it is navigating to its own destination
-  // (checkout for the trial), which this gate must not overrule.
+  // Set by the flow as it finishes: it is navigating to its own destination,
+  // which this gate must not overrule.
   const [handingOff, setHandingOff] = useState(false);
 
   // An account that has finished onboarding does not do it again, however it
@@ -962,7 +1021,14 @@ function OnboardingGate() {
     );
   }
   if (!ready || onboardingDone || !signedIn || !me) return <OnboardingRouteLoading />;
-  return <OnboardingFlow me={me} next={next} onHandOff={() => setHandingOff(true)} />;
+  return (
+    <OnboardingFlow
+      me={me}
+      next={next}
+      trialPaid={params.get("trial") === "paid"}
+      onHandOff={() => setHandingOff(true)}
+    />
+  );
 }
 
 export default function OnboardingPage() {

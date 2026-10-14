@@ -44,6 +44,12 @@ export const AUDIT_ACTIONS = [
   "billing.seats_changed",
   "billing.profile_changed",
   "billing.invoice_issued",
+  /**
+   * The terms and privacy policy accepted by pressing pay in the payment form
+   * (POST /billing/checkout/consent). The consent record itself, so it is
+   * written by auditStrict: a failed write fails the payment.
+   */
+  "billing.terms_accepted",
   "account.deleted",
   "data.exported",
   "consent.changed",
@@ -108,6 +114,30 @@ export interface AuditEntry {
   metadata?: Record<string, unknown>;
 }
 
+/** The insert itself, shared by both writers. */
+async function insertAudit(entry: AuditEntry): Promise<void> {
+  // Service pool: insert-only; tenant columns come from the resolved principal or session.
+  await withService((db) =>
+    // The API role holds insert-only rights on this table (0007), so a
+    // compromised request path can add to the trail but never rewrite it.
+    db.query(
+      `insert into app.audit_log
+         (workspace_id, actor_user_id, action, target_type, target_id, ip, user_agent, metadata)
+       values ($1,$2,$3,$4,$5,$6::inet,$7,$8)`,
+      [
+        entry.workspaceId ?? null,
+        entry.actorUserId ?? null,
+        entry.action,
+        entry.targetType ?? null,
+        entry.targetId ?? null,
+        entry.ip || null,
+        entry.userAgent ?? null,
+        JSON.stringify(entry.metadata ?? {}),
+      ],
+    ),
+  );
+}
+
 /**
  * Writes an audit row.
  *
@@ -117,26 +147,7 @@ export interface AuditEntry {
  */
 export async function audit(entry: AuditEntry): Promise<void> {
   try {
-    // Service pool: insert-only; tenant columns come from the resolved principal or session.
-    await withService((db) =>
-      // The API role holds insert-only rights on this table (0007), so a
-      // compromised request path can add to the trail but never rewrite it.
-      db.query(
-        `insert into app.audit_log
-           (workspace_id, actor_user_id, action, target_type, target_id, ip, user_agent, metadata)
-         values ($1,$2,$3,$4,$5,$6::inet,$7,$8)`,
-        [
-          entry.workspaceId ?? null,
-          entry.actorUserId ?? null,
-          entry.action,
-          entry.targetType ?? null,
-          entry.targetId ?? null,
-          entry.ip || null,
-          entry.userAgent ?? null,
-          JSON.stringify(entry.metadata ?? {}),
-        ],
-      ),
-    );
+    await insertAudit(entry);
   } catch (err) {
     // Redacted: a failed insert's error can echo the row's metadata.
     log.error("audit write failed", {
@@ -145,6 +156,26 @@ export async function audit(entry: AuditEntry): Promise<void> {
       target_id: entry.targetId ?? null,
       err: errorFields(err),
     });
+  }
+}
+
+/**
+ * Writes an audit row that IS the record of something — a consent — and so
+ * throws when it cannot be written. The action it records must not go ahead
+ * without it (the payment form does not confirm when this fails).
+ */
+export async function auditStrict(entry: AuditEntry): Promise<void> {
+  try {
+    await insertAudit(entry);
+  } catch (err) {
+    log.error("audit write failed", {
+      action: entry.action,
+      workspace_id: entry.workspaceId ?? null,
+      target_id: entry.targetId ?? null,
+      err: errorFields(err),
+      strict: true,
+    });
+    throw err;
   }
 }
 

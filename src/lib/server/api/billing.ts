@@ -1,10 +1,11 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { withUser, withService, withServiceTx, type Db } from "../db";
-import { route, publicRoute, readJson, field } from "../http";
+import { route, publicRoute, readJson, field, clientIp } from "../http";
 import { problem } from "../problem";
 import { requireAdmin } from "../auth";
 import { audit } from "../audit";
+import { consentEntry, recordTermsConsent, termsRequiredAtCheckout } from "../billing-consent";
 import { ensureGrant, listPublicPlans, readQuota, topUp, type Plan } from "../quota";
 import { env } from "../env";
 import { enqueueNow, QUEUES } from "../jobs";
@@ -307,6 +308,12 @@ function checkoutHandoff(checkout: { id: string; url: string | null; clientSecre
  *
  * Subscription state is owned by the provider and mirrored locally [ADR-07], so
  * a new checkout deliberately does not change the plan here: the webhook does.
+ *
+ * Spec §14, the terms (billing-consent.ts): a plan switch and the hosted page
+ * are the committing press, so the request must carry `accepted_terms` and the
+ * acceptance is stamped on it. A checkout for this site's payment form is only
+ * opened — it carries no acceptance, and its pay press records the consent
+ * through POST /billing/checkout/consent before the form confirms.
  */
 export const POST_checkout = route(
   async ({ principal, request }) => {
@@ -315,13 +322,13 @@ export const POST_checkout = route(
     const planCode = field.string(body, "plan_code", { max: 40 });
     const interval = field.enum(body, "interval", ["monthly", "annual"] as const, "monthly");
     const hosted = field.bool(body, "hosted", false);
-    // Spec §14: checkout shows the terms and requires them accepted. Enforced
-    // here, not only by a checkbox, so no client can skip it.
-    if (body.accepted_terms !== true) {
-      throw problem.validation("The terms must be accepted before checkout.", { field: "accepted_terms" });
-    }
 
     const q = await buildQuote(principal.workspaceId, planCode, interval);
+    // Enforced here, not only by the screen, so no client can skip it.
+    const termsRequired = termsRequiredAtCheckout({ hosted, publishableKey: !!env.pspPublishableKey, change: q.mode === "change" });
+    if (termsRequired && body.accepted_terms !== true) {
+      throw problem.validation("The terms must be accepted before checkout.", { field: "accepted_terms" });
+    }
     if (q.blocked === "price_unavailable") {
       // Checkout is blocked, loudly. Never a zero, never a hidden card.
       throw problem.conflict("The price for this plan could not be resolved; checkout is blocked.", {
@@ -347,12 +354,14 @@ export const POST_checkout = route(
       });
     }
 
-    const termsAcceptedAt = new Date().toISOString();
-    const metadata = {
+    const requestedAt = new Date().toISOString();
+    // An acceptance only where this request is the accepting press: a checkout
+    // opened for the payment form has had nothing accepted yet.
+    const metadata: Record<string, string> = {
       workspace_id: principal.workspaceId,
       plan_code: planCode,
       interval,
-      terms_accepted_at: termsAcceptedAt,
+      ...(termsRequired ? { terms_accepted_at: requestedAt } : {}),
     };
 
     if (q.mode === "change" && q.subscription?.psp_subscription_id) {
@@ -394,15 +403,41 @@ export const POST_checkout = route(
       clientReferenceId: principal.workspaceId,
       metadata,
       submitMessage: submitMessage(q),
-      // Keyed to this request's own parameters (the trial end and acceptance
+      // Keyed to this request's own parameters (the trial end and request
       // time differ on every request): Stripe refuses a reused key whose
       // parameters changed. A checkout session is only a page; no subscription
       // exists until it is paid, and the route's idempotency covers retries.
-      idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${termsAcceptedAt}`,
+      idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${requestedAt}`,
     });
     return { ...checkoutHandoff(checkout), ...quoteJson(q) };
   },
   { idempotent: true },
+);
+
+/**
+ * POST /billing/checkout/consent {session_id, plan_code, interval, button,
+ * locale} — the pay press in this site's payment form, recorded as consent to
+ * the terms (§14) before the form confirms the payment. The row is the record,
+ * so a failed write is an error: the form then does not confirm.
+ */
+export const POST_checkoutConsent = route(
+  async ({ principal, request }) => {
+    requireAdmin(principal);
+    const body = await readJson(request);
+    const entry = consentEntry(
+      {
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+        ip: clientIp(request),
+        userAgent: request.headers.get("user-agent"),
+      },
+      body,
+      new Date(),
+    );
+    return recordTermsConsent(entry);
+  },
+  // Every press is its own consent; a replayed answer would be a record not written.
+  { idempotent: false },
 );
 
 /** Swaps the plan (and resizes or drops the seat item) on the running subscription. */

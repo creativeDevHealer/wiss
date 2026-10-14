@@ -49,6 +49,12 @@ import { PillButton, useFrameBusy } from "./CheckoutSheet";
  * total the page never read, so the form reads it and hands the live session
  * up (`onSession`) for the dialog to show its figures.
  *
+ * Consent (§14, billing-consent.ts): where the press commits to the terms, the
+ * dialog passes the line naming the button (`consent`, shown right above it)
+ * and `beforeConfirm`, which records the press. It runs before every
+ * confirmation — the button and a wallet's own sheet alike — and when it
+ * fails nothing is confirmed: the form says so, and a wallet sheet is closed.
+ *
  * A refusal is shown in Stripe's own words, already in the interface language.
  * Paid, the form says so through `onPaid`. When the provider's script cannot
  * load (an ad blocker), its place offers the hosted page through `onFallback`.
@@ -231,12 +237,15 @@ export function TabsShell({
   loading,
   message,
   error,
+  consent,
   action,
 }: {
   children?: React.ReactNode;
   loading?: string | null;
   message?: string | null;
   error?: string | null;
+  /** The consent line, right above the button it names. */
+  consent?: React.ReactNode;
   action: React.ReactNode;
 }) {
   const t = useT();
@@ -260,6 +269,7 @@ export function TabsShell({
       ) : null}
       {/* On a phone the button rides the bottom edge while the form is on screen. */}
       <div className="sticky bottom-0 -mx-4 mt-5 bg-[var(--surface)] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:mx-0 sm:px-0 lg:static lg:p-0">
+        {consent ? <div className="mb-2.5">{consent}</div> : null}
         {action}
         <p className="mt-3 flex items-center justify-center gap-1.5 text-[0.78rem] text-[var(--muted)]">
           <Lock size={13} />
@@ -298,6 +308,9 @@ export function PaymentForm({
   onPaid,
   onFallback,
   onSession,
+  consent,
+  fallbackConsent,
+  beforeConfirm,
 }: {
   session: PaymentSession;
   layout: "compact" | "tabs";
@@ -311,6 +324,12 @@ export function PaymentForm({
   onFallback: () => void;
   /** The live session, each time it changes, with its total already read. */
   onSession?: (session: StripeCheckoutSession, total: ReturnType<typeof sessionTotal>) => void;
+  /** The consent line naming the confirm button, shown right above it. */
+  consent?: React.ReactNode;
+  /** The consent line naming the hosted-page button, when the form cannot load. */
+  fallbackConsent?: React.ReactNode;
+  /** Records the press as consent; rejects when it could not. Nothing is confirmed then. */
+  beforeConfirm?: () => Promise<void>;
 }) {
   const t = useT();
   const setFrameBusy = useFrameBusy();
@@ -332,11 +351,13 @@ export function PaymentForm({
   const onPaidRef = useRef(onPaid);
   const onSessionRef = useRef(onSession);
   const returnUrlRef = useRef(returnUrl);
+  const beforeConfirmRef = useRef(beforeConfirm);
   useEffect(() => {
     onPaidRef.current = onPaid;
     onSessionRef.current = onSession;
     returnUrlRef.current = returnUrl;
-  }, [onPaid, onSession, returnUrl]);
+    beforeConfirmRef.current = beforeConfirm;
+  }, [onPaid, onSession, returnUrl, beforeConfirm]);
   const { clientSecret, publishableKey } = session;
   const locale = t.locale === "en" ? "en" : "he";
 
@@ -353,6 +374,19 @@ export function PaymentForm({
     setPaying(true);
     setFrameBusy(true);
     setError(null);
+    // The press is the consent: recorded first, or nothing is confirmed.
+    if (beforeConfirmRef.current) {
+      try {
+        await beforeConfirmRef.current();
+      } catch {
+        expressEvent?.paymentFailed({ reason: "fail" });
+        payingRef.current = false;
+        setFrameBusy(false);
+        setPaying(false);
+        setError(t("plat.checkout.consentFailed"));
+        return;
+      }
+    }
     let result: StripeCheckoutConfirmResult | null = null;
     try {
       result = await actions.confirm({
@@ -485,6 +519,7 @@ export function PaymentForm({
   const failed = (
     <div role="alert" className="space-y-3 rounded-2xl bg-[var(--sunken)] px-4 py-4 text-[0.875rem] leading-6 text-[var(--ink-2)]">
       <p>{t("plat.checkout.formFailed")}</p>
+      {fallbackConsent}
       <Button size="sm" variant="secondary" onClick={onFallback}>
         {t("plat.checkout.openPaymentPage")}
       </Button>
@@ -499,6 +534,7 @@ export function PaymentForm({
       <TabsShell
         loading={cardReady ? null : t("plat.checkout.formLoading")}
         error={error}
+        consent={consent}
         action={
           <TabsButton busy={paying} disabled={!cardReady || paying} onClick={() => void pay()}>
             {paying ? t("plat.checkout.paying") : payLabel(amount)}
@@ -562,8 +598,9 @@ export function PaymentForm({
           </p>
         ) : null}
 
+        {cardOpen && consent ? <div className="mt-4">{consent}</div> : null}
         {cardOpen ? (
-          <PillButton className="mt-4" busy={paying} disabled={!cardReady || paying} onClick={() => void pay()}>
+          <PillButton className={consent ? "mt-2.5" : "mt-4"} busy={paying} disabled={!cardReady || paying} onClick={() => void pay()}>
             <bdi>{paying ? t("plat.checkout.paying") : payLabel(amount)}</bdi>
           </PillButton>
         ) : null}

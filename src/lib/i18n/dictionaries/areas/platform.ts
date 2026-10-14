@@ -194,7 +194,17 @@ export const platformHe = {
     cancelTerms:
       "אפשר לבטל את המנוי בכל עת מהגדרות החיוב: החיובים הבאים ייפסקו והגישה תישאר עד סוף התקופה ששולמה{trialNote}. ביטול עסקה בתוך 14 ימים מהתשלום מזכה בהחזר, בניכוי דמי ביטול כדין.",
     trialNote: " (ובתקופת הניסיון — בלי שום חיוב)",
-    accept: "קראתי ואני מסכים/ה ל{terms} ול{privacy}.",
+    /**
+     * The consent line above each committing button, naming it — one key per
+     * button, so the consent record (billing-consent.ts) names the exact text.
+     */
+    consent: {
+      pay: "בלחיצה על „לתשלום” אני מאשר/ת את {terms} ואת {privacy}.",
+      startFree: "בלחיצה על „התחילו עכשיו בחינם” אני מאשר/ת את {terms} ואת {privacy}.",
+      switch: "בלחיצה על „מעבר ל{plan}” אני מאשר/ת את {terms} ואת {privacy}.",
+      hosted: "בלחיצה על „פתיחת דף התשלום במקום זאת” אני מאשר/ת את {terms} ואת {privacy}.",
+    },
+    consentFailed: "לא הצלחנו לרשום את ההסכמה לתנאים, ולכן התשלום לא בוצע ולא חויבתם. נסו שוב.",
     termsLink: "תנאי השימוש",
     privacyLink: "מדיניות הפרטיות",
     switchTo: "מעבר ל{plan}",
@@ -225,7 +235,6 @@ export const platformHe = {
     paymentDetails: "פרטי אמצעי תשלום",
     noChargeTrial: "לא ייגבה תשלום במהלך {days} ימי הניסיון.",
     chargedTodayLine: "יחויב היום: {amount}, כולל מע״מ.",
-    acceptFirst: "סמנו את ההסכמה לתנאים, וטופס התשלום ייטען כאן.",
     startFree: "התחילו עכשיו בחינם",
     trialHeadline: "נסו עכשיו בחינם",
     trialFree: "ניסיון חינם ל־{days} ימים, ללא עלות וללא התחייבות.",
@@ -1138,7 +1147,13 @@ export const platformEn: Mirror<typeof platformHe> = {
     cancelTerms:
       "You can cancel the subscription any time from billing settings: future charges stop and access continues until the end of the paid period{trialNote}. Cancelling within 14 days of payment entitles you to a refund, less the cancellation fee allowed by law.",
     trialNote: " (and during the trial, with no charge at all)",
-    accept: "I have read and agree to the {terms} and the {privacy}.",
+    consent: {
+      pay: "By pressing “Pay” I accept the {terms} and the {privacy}.",
+      startFree: "By pressing “Start now for free” I accept the {terms} and the {privacy}.",
+      switch: "By pressing “Switch to {plan}” I accept the {terms} and the {privacy}.",
+      hosted: "By pressing “Open the payment page instead” I accept the {terms} and the {privacy}.",
+    },
+    consentFailed: "We couldn't record your acceptance of the terms, so nothing was paid or charged. Try again.",
     termsLink: "terms of use",
     privacyLink: "privacy policy",
     switchTo: "Switch to {plan}",
@@ -1169,7 +1184,6 @@ export const platformEn: Mirror<typeof platformHe> = {
     paymentDetails: "Payment details",
     noChargeTrial: "Nothing is charged during the {days}-day trial.",
     chargedTodayLine: "Charged today: {amount}, VAT included.",
-    acceptFirst: "Tick the terms above and the payment form loads here.",
     startFree: "Start now for free",
     trialHeadline: "Try it free now",
     trialFree: "{days} days free, no cost and no commitment.",
