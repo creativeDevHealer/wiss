@@ -71,3 +71,15 @@ test("every reason has its wording in Hebrew and English", () => {
   }
   assert.match(translate("en", PAY_ERROR_KEYS.blocked), /security checks blocked/);
 });
+
+test("a switch ends the trial from the provider's own status, whatever the mirror says", async () => {
+  const { endsTrialNow } = await import("../../src/lib/server/api/billing");
+  // Pro trial to Business (no trial): ends, so the full price is charged today.
+  assert.equal(endsTrialNow({ status: "trialing" }, { trial_days: null }), true);
+  assert.equal(endsTrialNow({ status: "trialing" }, { trial_days: 0 }), true);
+  // To a plan that offers a trial of its own: the running trial carries on.
+  assert.equal(endsTrialNow({ status: "trialing" }, { trial_days: 7 }), false);
+  // Already paying: nothing to end.
+  assert.equal(endsTrialNow({ status: "active" }, { trial_days: null }), false);
+  assert.equal(endsTrialNow({ status: "past_due" }, { trial_days: null }), false);
+});

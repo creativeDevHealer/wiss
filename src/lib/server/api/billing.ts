@@ -517,7 +517,7 @@ async function planSwitch(
   workspaceId: string,
   q: Quote,
   priceId: string,
-): Promise<{ remote: PspSubscription; items: SwitchItem[]; dropsItems: boolean }> {
+): Promise<{ remote: PspSubscription; items: SwitchItem[]; dropsItems: boolean; endsTrial: boolean }> {
   const provider = psp();
   const remote = await provider.getSubscription(q.subscription!.psp_subscription_id!);
   if (!remote || !isLive(remote.status)) {
@@ -557,7 +557,19 @@ async function planSwitch(
         : { id: classified.seat.id, deleted: true },
     );
   }
-  return { remote, items, dropsItems: items.some((i) => i.deleted) };
+  return { remote, items, dropsItems: items.some((i) => i.deleted), endsTrial: endsTrialNow(remote, q.plan) };
+}
+
+/**
+ * Whether this switch ends a running trial (and so charges the full price
+ * today): the provider's subscription is trialing and the new plan offers no
+ * trial. Read from the provider's own status, never from the mirror — on
+ * 14 October a failed switch payment had marked the mirror past_due, the next
+ * switch skipped `trial_end=now`, and Business was applied inside the Pro
+ * trial with nothing charged, on a card with no funds.
+ */
+export function endsTrialNow(remote: { status: string }, plan: { trial_days: number | null }): boolean {
+  return remote.status === "trialing" && !plan.trial_days;
 }
 
 /**
@@ -583,12 +595,12 @@ export const POST_switchPreview = route(
       });
     }
     const provider = psp();
-    const { remote, items } = await planSwitch(principal.workspaceId, q, priceId);
+    const { remote, items, endsTrial } = await planSwitch(principal.workspaceId, q, priceId);
     const [preview, card] = await Promise.all([
       provider.previewSubscriptionChange({
         subscriptionId: remote.id,
         items,
-        endTrialNow: q.endsTrial,
+        endTrialNow: endsTrial,
         prorationDate: Math.floor(Date.now() / 1000),
       }),
       provider.subscriptionCard(remote.id),
@@ -634,7 +646,7 @@ async function changePlan(
 ) {
   const { workspaceId, userId } = who;
   const provider = psp();
-  const { remote, items, dropsItems } = await planSwitch(workspaceId, q, priceId);
+  const { remote, items, dropsItems, endsTrial } = await planSwitch(workspaceId, q, priceId);
 
   // The press is the consent: no record, no switch.
   const acceptedAt = new Date();
@@ -655,7 +667,7 @@ async function changePlan(
   const prorationDate = Math.floor(acceptedAt.getTime() / 1000);
   let due: number | null = null;
   try {
-    due = (await provider.previewSubscriptionChange({ subscriptionId: remote.id, items, endTrialNow: q.endsTrial, prorationDate }))
+    due = (await provider.previewSubscriptionChange({ subscriptionId: remote.id, items, endTrialNow: endsTrial, prorationDate }))
       .amountDue;
   } catch (err) {
     // Unknown is treated as a charge: the pending path never grants unpaid.
@@ -675,12 +687,14 @@ async function changePlan(
     return { updated: true, plan_code: q.plan.code, interval: q.interval };
   };
 
-  if (due === 0) {
+  // Ending a trial always charges the full price; a preview of nothing then is
+  // not trusted, and the switch goes the paid-or-nothing way below.
+  if (due === 0 && !endsTrial) {
     // Nothing to collect today. error_if_incomplete still guards it: should
     // the invoice need paying after all, the request fails and nothing changes.
     const updated = await provider.updateSubscription(
       remote.id,
-      { items, metadata, proration: "always_invoice", endTrialNow: q.endsTrial, paymentBehavior: "error_if_incomplete" },
+      { items, metadata, proration: "always_invoice", endTrialNow: endsTrial, paymentBehavior: "error_if_incomplete" },
       `plan:${remote.id}:${q.plan.code}:${q.interval}:${acceptedAt.toISOString()}`,
     );
     return applied(updated);
@@ -694,7 +708,7 @@ async function changePlan(
     remote.id,
     {
       items: items.map((i) => ({ id: i.id!, priceId: i.priceId, quantity: i.quantity })),
-      endTrialNow: q.endsTrial,
+      endTrialNow: endsTrial,
       prorationDate,
     },
     `plan:${remote.id}:${q.plan.code}:${q.interval}:${acceptedAt.toISOString()}`,
