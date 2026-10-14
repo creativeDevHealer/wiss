@@ -31,7 +31,7 @@ interface LiveSegment {
 export function useLiveMeeting(id: string, returnTo: string) {
   const router = useRouter();
   const [info, setInfo] = useState<AssistantInfo | null>(null);
-  const [loadError, setLoadError] = useState<null | "not_found" | "error">(null);
+  const [loadError, setLoadError] = useState<null | "not_found" | "not_owner" | "error">(null);
   const [lines, setLines] = useState<LiveTranscriptLine[]>([]);
   const [liveState, setLiveState] = useState<LiveState>("off");
   const afterMs = useRef(0);
@@ -51,7 +51,10 @@ export function useLiveMeeting(id: string, returnTo: string) {
         router.replace(`/login?next=${encodeURIComponent(returnTo)}`);
         return;
       }
-      setLoadError(err instanceof ApiError && [403, 404].includes(err.status) ? "not_found" : "error");
+      // 403 not_owner: the meeting is readable but another account's — the
+      // assistant is its owner's alone (realtime/pipeline.ts loadContext).
+      const notOwner = err instanceof ApiError && err.status === 403 && err.meta?.code === "not_owner";
+      setLoadError(notOwner ? "not_owner" : err instanceof ApiError && [403, 404].includes(err.status) ? "not_found" : "error");
     }
   }, [id, router, returnTo]);
 

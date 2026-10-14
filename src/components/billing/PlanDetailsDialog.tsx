@@ -177,6 +177,30 @@ export function PlanDetailsDialog({
 
           {plan ? (
             <ul className="mt-3 grid gap-x-6 gap-y-4 sm:grid-cols-2">
+              {/* Team members are seats, not a feature flag: Pro has three. Left
+                  out, Pro read as having no team at all next to the (Business)
+                  company workspace below. */}
+              <li className="flex items-start gap-2.5">
+                {plan.seats_included > 1 ? (
+                  <Check size={18} variant="Bold" className="mt-0.5 shrink-0 text-[var(--color-brand-400)]" />
+                ) : (
+                  <CircleX size={18} variant="Bold" className="mt-0.5 shrink-0 text-[var(--faint)]" />
+                )}
+                <div className="min-w-0">
+                  <p className={`text-[0.8125rem] font-bold ${plan.seats_included > 1 ? "text-[var(--ink)]" : "text-[var(--muted)]"}`}>
+                    {t("cap.nav.plan.seats.title")}
+                    <span className="sr-only">
+                      {" "}
+                      ({plan.seats_included > 1 ? t("cap.nav.plan.yes") : t("cap.nav.plan.no")})
+                    </span>
+                  </p>
+                  <p className="text-[0.75rem] leading-5 text-[var(--muted)]">
+                    {plan.seats_included > 1
+                      ? t("cap.nav.plan.seats.body", { n: plan.seats_included })
+                      : t("cap.nav.plan.seats.solo")}
+                  </p>
+                </div>
+              </li>
               {FEATURES.map((feature) => {
                 const on = hasFeature(plan, feature);
                 return (

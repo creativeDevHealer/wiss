@@ -11,6 +11,7 @@ import { ASSISTANT_WINDOW_READY, ASSISTANT_WINDOW_SIZE, assistantWindowPath, ope
 import { BrandLockup, brand } from "@/lib/brand";
 import { useT } from "@/lib/i18n/client";
 import { useLiveMeeting } from "@/lib/useLiveMeeting";
+import { useStore } from "@/lib/store";
 import { useFloatingWindow } from "@/lib/useFloatingWindow";
 
 /**
@@ -198,6 +199,7 @@ function AssistantWindow({ id, hostWindow, standalone = false, onPopOut }: {
   const router = useRouter();
   const returnTo = standalone ? assistantWindowPath(id) : `/live/${encodeURIComponent(id)}/float`;
   const { info, loadError, lines, liveState, live, usable } = useLiveMeeting(id, returnTo);
+  const { user } = useStore();
 
   useEffect(() => {
     // PiP is hosted by the launcher and closes with it; only standalone popups
@@ -212,7 +214,9 @@ function AssistantWindow({ id, hostWindow, standalone = false, onPopOut }: {
 
   // The meeting ended, or the assistant cannot run here: say why, once.
   const message =
-    loadError === "not_found"
+    loadError === "not_owner"
+      ? t("cap.common.notOwner", { email: user.email })
+      : loadError === "not_found"
       ? t("cap.common.notFound")
       : loadError === "error" && !info
         ? t("cap.live.loadFailed")

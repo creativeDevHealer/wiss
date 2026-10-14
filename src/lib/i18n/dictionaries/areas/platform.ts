@@ -402,7 +402,7 @@ export const platformHe = {
         assistant: "לוחש AI בזמן הפגישה",
         live_interim: "אימון מכירות חי",
         video: "הקלטת וידאו",
-        workspace: "סביבת עבודה לצוות",
+        workspace: "סביבת עבודה ארגונית",
       },
     },
     topup: {
@@ -1373,7 +1373,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         assistant: "AI whisperer during the meeting",
         live_interim: "Live sales coaching",
         video: "Video recording",
-        workspace: "Team workspace",
+        workspace: "Company workspace",
       },
     },
     topup: {

@@ -1,6 +1,6 @@
 import "server-only";
 import { withUser } from "../db";
-import { problem } from "../problem";
+import { problem, ProblemError } from "../problem";
 import { assertSessionOwner } from "../sessions";
 import { nameKey } from "../participants";
 import { readPlan } from "../quota";
@@ -224,7 +224,12 @@ export async function loadContext(principal: Principal, sessionId: string): Prom
       [sessionId],
     );
     if (!s) throw problem.notFound("session");
-    assertSessionOwner(s, principal.userId);
+    // Readable (the row came back under this user's RLS) but not theirs: the
+    // assistant is the owner's, and it says so. A 404 here read as "couldn't
+    // find this meeting" to a teammate signed in on another account.
+    if (s.owner_user_id !== principal.userId) {
+      throw new ProblemError("forbidden", "The live assistant opens only for the meeting's owner.", { code: "not_owner" });
+    }
     const features = s.features ?? (await readPlan(db, principal.planCode)).features;
     const { profile, userName, company } = await readProfileAndUser(db, principal.userId);
     const override = sanitizeOverride(s.override);

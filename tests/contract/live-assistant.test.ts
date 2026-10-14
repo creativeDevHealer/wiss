@@ -84,6 +84,12 @@ function captureLogs(t: TestContext): Record<string, unknown>[] {
 const announcementLogs = (lines: Record<string, unknown>[]) => lines.filter(line => String(line.msg).startsWith("bot join announcement"));
 
 const notFound = (err: unknown) => err instanceof ProblemError && err.status === 404;
+/**
+ * Refused: not found, or — for someone who can read the meeting anyway — told
+ * it is the owner's (403 not_owner). Either way nothing of the assistant loads.
+ */
+const refused = (err: unknown) =>
+  notFound(err) || (err instanceof ProblemError && err.status === 403 && err.meta?.code === "not_owner");
 const message = (overrides: Partial<Parameters<typeof botJoinMessage>[0]> = {}) => botJoinMessage({
   sessionId: SESSION, language: "en", displayName: "Wiss Notetaker (recording)",
   appUrl: "https://wiss.example.com", announceRecording: true, ...overrides,
@@ -805,7 +811,7 @@ test("the owner can load the assistant and its live session", async () => {
 test("shared users and workspace admins cannot load somebody else's assistant or live transcript", async () => {
   await withDatabase(assistantRows, async () => {
     for (const role of ["viewer", "member", "admin"] as const) {
-      await assert.rejects(loadContext(principal(OTHER, role), SESSION), notFound);
+      await assert.rejects(loadContext(principal(OTHER, role), SESSION), refused);
       await assert.rejects(withUser(OTHER, db => readOwnedSession(db, SESSION, OTHER)), notFound);
     }
   });
@@ -815,13 +821,13 @@ test("an admin cannot bypass owner checks through SSE, feedback, mute, speech or
   await withDatabase(assistantRows, async () => {
     await withFetch([], async () => {
       const admin = principal(OTHER, "admin");
-      await assert.rejects(openAssistantStream(admin, SESSION, new Request(`https://wiss.example.com/api/v1/sessions/${SESSION}/assistant/stream`)), notFound);
-      await assert.rejects(handleFeedback(admin, SESSION, "suggestion", 1), notFound);
-      await assert.rejects(handleMute(admin, SESSION, true), notFound);
-      await assert.rejects(handleSpeaking(admin, SESSION, 1000), notFound);
-      await assert.rejects(handleWindow(admin, SESSION, { segments: [] }), notFound);
-      await assert.rejects(handleHelpNow(admin, SESSION, { segments: [] }), notFound);
-      await assert.rejects(handleInterim(admin, SESSION, { segments: [] }), notFound);
+      await assert.rejects(openAssistantStream(admin, SESSION, new Request(`https://wiss.example.com/api/v1/sessions/${SESSION}/assistant/stream`)), refused);
+      await assert.rejects(handleFeedback(admin, SESSION, "suggestion", 1), refused);
+      await assert.rejects(handleMute(admin, SESSION, true), refused);
+      await assert.rejects(handleSpeaking(admin, SESSION, 1000), refused);
+      await assert.rejects(handleWindow(admin, SESSION, { segments: [] }), refused);
+      await assert.rejects(handleHelpNow(admin, SESSION, { segments: [] }), refused);
+      await assert.rejects(handleInterim(admin, SESSION, { segments: [] }), refused);
     });
   });
 });

@@ -17,6 +17,8 @@ export const captureHe = {
     comparePlans: "השוואת חבילות",
     toMeeting: "מעבר לפגישה",
     notFound: "הפגישה לא נמצאה, או שאין לכם גישה אליה.",
+    notOwner:
+      "העוזר החי אישי: הוא נפתח רק בחשבון ששלח את הבוט לפגישה הזו. אתם מחוברים כ־{email}. התחברו בחשבון ששלח את הבוט כדי להשתמש בו.",
     ownersOnly: "העוזר זמין רק לבעלי הפגישה.",
     assistantTitle: "העוזר בזמן אמת",
     liveTranscript: "תמלול חי",
@@ -929,6 +931,11 @@ export const captureHe = {
       yes: "כלול",
       no: "לא כלול",
       upgrade: "שדרגו וקבלו גישה לכל היכולות",
+      seats: {
+        title: "חברי צוות",
+        body: "עד {n} אנשים בסביבת העבודה, עם תיקיות ותפקידים",
+        solo: "משתמש אחד. הזמנת חברי צוות זמינה בחבילות Pro ו־Business",
+      },
       features: {
         summary: { title: "סיכום AI לפגישה", body: "נקודות מפתח, החלטות ומשימות בסיום כל פגישה" },
         chat: { title: "צ'אט AI על הפגישה", body: "שאלות ותשובות על מה שנאמר בפגישה אחת" },
@@ -936,7 +943,7 @@ export const captureHe = {
         assistant: { title: "עוזר בזמן אמת", body: "הצעות קצרות תוך כדי השיחה" },
         live_interim: { title: "סיכום ביניים חי", body: "הסיכום מתעדכן על המסך במהלך הפגישה" },
         video: { title: "הקלטת וידאו", body: "שמירת הווידאו של הפגישה לצד התמלול" },
-        workspace: { title: "סביבת עבודה לצוות", body: "תיקיות משותפות ותפקידים לחברי הצוות" },
+        workspace: { title: "סביבת עבודה ארגונית", body: "עמיתים עם מייל החברה מצטרפים לבד, וכל הצוות חולק מכסת שעות אחת" },
         knowledge_base: { title: "מאגר ידע לעוזר", body: "מסמכים שהעוזר נשען עליהם בתשובות" },
         delivery: { title: "שליחת סיכומים", body: "הסיכום נשלח במייל ובוואטסאפ אחרי הפגישה" },
         auto_join: { title: "הצטרפות אוטומטית", body: "הבוט מצטרף לבד לפגישות מהיומן" },
@@ -1245,6 +1252,8 @@ export const captureEn: Mirror<typeof captureHe> = {
     comparePlans: "Compare plans",
     toMeeting: "Go to the meeting",
     notFound: "We couldn't find this meeting, or you don't have access to it.",
+    notOwner:
+      "The live assistant is personal: it opens only for the account that sent the notetaker to this meeting. You're signed in as {email}. Sign in with that account to use it.",
     ownersOnly: "The assistant is available only to the meeting's owner.",
     assistantTitle: "Live assistant",
     liveTranscript: "Live transcript",
@@ -2156,6 +2165,11 @@ export const captureEn: Mirror<typeof captureHe> = {
       yes: "included",
       no: "not included",
       upgrade: "Upgrade to unlock every feature",
+      seats: {
+        title: "Team members",
+        body: "Up to {n} people in your workspace, with folders and roles",
+        solo: "Just you. Inviting teammates comes with Pro and Business",
+      },
       features: {
         summary: { title: "AI meeting summary", body: "Key points, decisions and action items after every meeting" },
         chat: { title: "AI chat about the meeting", body: "Ask about what was said in a single meeting" },
@@ -2163,7 +2177,7 @@ export const captureEn: Mirror<typeof captureHe> = {
         assistant: { title: "Real-time assistant", body: "Short suggestions while the conversation is happening" },
         live_interim: { title: "Live running summary", body: "The summary updates on screen during the meeting" },
         video: { title: "Video recording", body: "The meeting's video kept alongside the transcript" },
-        workspace: { title: "Team workspace", body: "Shared folders and roles for your teammates" },
+        workspace: { title: "Company workspace", body: "Colleagues with your company email join on their own, and the whole team shares one pool of hours" },
         knowledge_base: { title: "Knowledge base for the assistant", body: "Documents the assistant draws on in its answers" },
         delivery: { title: "Summary delivery", body: "The summary arrives by email and WhatsApp after the meeting" },
         auto_join: { title: "Automatic joining", body: "The notetaker joins your calendar meetings on its own" },

@@ -13,6 +13,7 @@ import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { useFloatingWindow } from "@/lib/useFloatingWindow";
 import { useLiveMeeting } from "@/lib/useLiveMeeting";
+import { useStore } from "@/lib/store";
 import { hasFeature, usePlans } from "@/lib/usePlans";
 import { LiveRouteLoading } from "./LiveRouteLoading";
 
@@ -36,6 +37,7 @@ export default function LivePage() {
   const id = params?.id ?? "";
   const { plans } = usePlans();
   const { info, loadError, loadInfo, lines, liveState, live, usable } = useLiveMeeting(id, `/live/${id}`);
+  const { user } = useStore();
   const [panelOpen, setPanelOpen] = useState(true);
   const floating = useFloatingWindow();
   const [popup, setPopup] = useState<Window | null>(null);
@@ -89,13 +91,13 @@ export default function LivePage() {
     if (!live && (floating.win || popup)) bringBack();
   }, [live, floating.win, popup, bringBack]);
 
-  if (loadError === "not_found") {
+  if (loadError === "not_found" || loadError === "not_owner") {
     return (
       <>
         <PageHeader title={t("cap.live.title")} />
         <main id="main" className="mx-auto max-w-3xl px-6 py-10">
           <div className="surface p-6 text-[0.9rem] leading-6 text-[var(--ink-2)]">
-            <p>{t("cap.common.notFound")}</p>
+            <p>{loadError === "not_owner" ? t("cap.common.notOwner", { email: user.email }) : t("cap.common.notFound")}</p>
             <ButtonLink href="/dashboard" variant="secondary" size="sm" className="mt-4">
               {t("cap.common.backToDashboard")}
             </ButtonLink>
