@@ -82,7 +82,7 @@ export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => 
           onChoose={(href) => {
             onClose();
             const target = checkoutTarget(href);
-            if (target) openCheckout({ kind: "plan", ...target });
+            if (target) openCheckout({ kind: "plan", ...target, switching: hasLiveSubscription });
             else router.push(href);
           }}
         />

@@ -1,10 +1,8 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useState } from "react";
 import { Close, TickCircle } from "@/components/icons";
-import { Button } from "@/components/ui/Button";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Spinner } from "@/components/ui/Spinner";
 import {
   PAID_PARAM,
   announceBillingChanged,
@@ -12,13 +10,12 @@ import {
   useCheckoutRequest,
   type CheckoutRequest,
 } from "@/lib/checkout";
-import { planName } from "@/lib/plans";
-import { formatAgorot, lastValidDay, refreshQuotaStatus } from "@/lib/usePlans";
+import { lastValidDay, refreshQuotaStatus } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { ApiError, api, useStore } from "@/lib/store";
-import { CheckoutSheet, SheetFooterContext } from "./CheckoutSheet";
-import { PaymentForm, type PaymentSession } from "./PaymentForm";
+import { CheckoutFrame, PillButton } from "./CheckoutSheet";
+import { PaymentForm, formatTotal, type PaymentSession, type sessionTotal } from "./PaymentForm";
 import { PlanCheckout } from "./PlanCheckout";
 
 /**
@@ -26,17 +23,18 @@ import { PlanCheckout } from "./PlanCheckout";
  * Mounted once by the root layout, so it outlives a navigation started with
  * it (onboarding hands over to the dashboard and opens it in the same step).
  *
- * A plan: PlanCheckout — the summary, the terms, then the payment form for a
- * new subscription or the switch button for a workspace already paying. Hours:
- * the order, then the payment form. Either way, success is said in the dialog,
- * the plan and quota are re-read while the provider's webhook lands, and a
- * notice stays on screen after the dialog closes.
+ * A plan: PlanCheckout — the wide order summary for a new subscription, the
+ * compact switch for a workspace already paying. Hours: the compact payment
+ * dialog, quick options first. Each draws its own frame (CheckoutFrame).
+ * Either way, success is said in a compact dialog, the plan and quota are
+ * re-read while the provider's webhook lands, and a notice stays on screen
+ * after the dialog closes.
  *
  * A payment method that has to leave the page (a bank redirect) comes back to
  * the page it left, marked with ?paid=; the same notice is said there.
  */
 
-type Paid = { for: CheckoutRequest | null; title: string; body: string };
+type Paid = { for: CheckoutRequest | null; frame: string; title: string; body: string };
 
 /** Re-reads the plan, the quota and the billing screens now and while the webhook lands. */
 function useSettle() {
@@ -83,6 +81,7 @@ export function CheckoutDialogHost() {
     window.history.replaceState(window.history.state, "", url.toString());
     setNotice({
       for: null,
+      frame: "",
       title: t("plat.checkout.paidTitle"),
       body: t(kind === "plan" ? "plat.billing.flashCheckout" : "plat.billing.flashTopup"),
     });
@@ -110,43 +109,48 @@ export function CheckoutDialogHost() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  function succeed(title: string, body: string) {
-    setPaid({ for: request, title, body });
+  function succeed(frame: string, title: string, body: string) {
+    setPaid({ for: request, frame, title, body });
     settle();
   }
 
-  const title = !request
-    ? ""
-    : request.kind === "topup"
-      ? t("plat.billing.topup.title")
-      : t("plat.checkout.planTitle", { plan: planName(request.plan, null, t.locale) ?? request.plan });
-
   return (
     <>
-      <CheckoutSheet open={!!request} onClose={close} title={title}>
-        {!request ? null : shownPaid ? (
+      {!request ? null : shownPaid ? (
+        <CheckoutFrame layout="compact" title={shownPaid.frame} onClose={close}>
           <PaidState paid={shownPaid} onClose={close} />
-        ) : request.kind === "plan" ? (
-          <PlanCheckout
-            // A different plan or cycle is a different checkout.
-            key={`${request.plan}:${request.interval}`}
-            plan={request.plan}
-            interval={request.interval}
-            variant="dialog"
-            returnUrl={returnHere("plan")}
-            onDone={(done) =>
-              done.kind === "changed"
-                ? succeed(t("plat.checkout.changedTitle", { plan: done.planName }), t("plat.checkout.changedBody"))
-                : succeed(t("plat.checkout.paidTitle"), t("plat.checkout.paidPlanBody", { plan: done.planName }))
-            }
-          />
-        ) : (
-          <TopUpCheckout
-            request={request}
-            onPaid={() => succeed(t("plat.checkout.paidTitle"), t("plat.billing.flashTopup"))}
-          />
-        )}
-      </CheckoutSheet>
+        </CheckoutFrame>
+      ) : request.kind === "plan" ? (
+        <PlanCheckout
+          // A different plan or cycle is a different checkout.
+          key={`${request.plan}:${request.interval}`}
+          plan={request.plan}
+          interval={request.interval}
+          hint={request.switching ? "change" : "new"}
+          variant="dialog"
+          returnUrl={returnHere("plan")}
+          onClose={close}
+          onDone={(done) =>
+            done.kind === "changed"
+              ? succeed(
+                  t("plat.checkout.switchTitle"),
+                  t("plat.checkout.changedTitle", { plan: done.planName }),
+                  t("plat.checkout.changedBody"),
+                )
+              : succeed(
+                  t("plat.checkout.secureTitle"),
+                  t("plat.checkout.paidTitle"),
+                  t("plat.checkout.paidPlanBody", { plan: done.planName }),
+                )
+          }
+        />
+      ) : (
+        <TopUpCheckout
+          request={request}
+          onClose={close}
+          onPaid={() => succeed(t("plat.checkout.secureTitle"), t("plat.checkout.paidTitle"), t("plat.billing.flashTopup"))}
+        />
+      )}
       {notice ? <PaidNotice notice={notice} onDismiss={() => setNotice(null)} /> : null}
     </>
   );
@@ -154,20 +158,16 @@ export function CheckoutDialogHost() {
 
 function PaidState({ paid, onClose }: { paid: Paid; onClose: () => void }) {
   const t = useT();
-  const footer = useContext(SheetFooterContext);
-  const done = (
-    <Button block size="lg" variant="secondary" onClick={onClose}>
-      {t("plat.checkout.done")}
-    </Button>
-  );
   return (
-    <div role="status" className="flex flex-col items-center px-2 py-8 text-center animate-pop-in">
+    <div role="status" className="flex flex-col items-center px-2 pt-4 pb-2 text-center animate-pop-in">
       <span className="grid size-14 place-items-center rounded-full bg-[var(--color-ok-soft)] text-[var(--color-ok)]">
         <TickCircle size={30} variant="Bold" />
       </span>
       <p className="mt-4 text-[1.125rem] font-extrabold text-[var(--ink)]">{paid.title}</p>
       <p className="mt-1.5 max-w-sm text-[0.875rem] leading-6 text-[var(--muted)]">{paid.body}</p>
-      {footer ? createPortal(done, footer) : <div className="mt-6 w-full">{done}</div>}
+      <PillButton tone="outline" className="mt-6" onClick={onClose}>
+        {t("plat.checkout.done")}
+      </PillButton>
     </div>
   );
 }
@@ -222,14 +222,20 @@ const TOPUP_ERRORS: Record<string, TKey> = {
   psp_refused: "plat.billing.errors.psp_refused",
 };
 
-/** Hours for this calendar month: the order, then the payment form. FR-BIL-003. */
-function TopUpCheckout({ request, onPaid }: { request: TopUpRequest; onPaid: () => void }) {
+/**
+ * Hours for this calendar month, in the compact dialog: the total in the
+ * header, one line for what is bought and how long it counts (FR-BIL-003,
+ * stated before purchase), then the quick options.
+ */
+function TopUpCheckout({ request, onPaid, onClose }: { request: TopUpRequest; onPaid: () => void; onClose: () => void }) {
   const t = useT();
   const [session, setSession] = useState<PaymentSession | null>(null);
   const [amount, setAmount] = useState(request.amountAgorot);
   const [expiresAt, setExpiresAt] = useState(request.expiresAt);
+  const [total, setTotal] = useState<ReturnType<typeof sessionTotal> | null>(null);
   const [error, setError] = useState<TKey | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const locale = t.locale === "en" ? "en" : "he";
 
   useEffect(() => {
     let live = true;
@@ -273,67 +279,51 @@ function TopUpCheckout({ request, onPaid }: { request: TopUpRequest; onPaid: () 
     }
   }
 
-  const money = formatAgorot(amount, t.locale) ?? "";
+  const shown = formatTotal(total, amount, locale);
+  const until = expiresAt ? lastValidDay(expiresAt, t.locale) : "";
 
   return (
-    <section aria-labelledby="topup-title">
-      <h3 id="topup-title" className="text-[1.0625rem] font-extrabold text-[var(--ink)]">
+    <CheckoutFrame
+      layout="compact"
+      title={t("plat.checkout.secureTitle")}
+      subtitle={<bdi>{t("plat.checkout.totalLine", { amount: shown })}</bdi>}
+      onClose={onClose}
+    >
+      <p className="mb-4 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
         {request.hours === 1
-          ? t("plat.checkout.topupItemOne")
-          : t.rich("plat.checkout.topupItem", { hours: <bdi>{request.hours}</bdi> })}
-      </h3>
-      <div className="mt-4 rounded-xl bg-[var(--sunken)] px-4 py-3">
-        <div className="flex items-baseline justify-between">
-          <span className="text-[0.875rem] text-[var(--muted)]">{t("plat.checkout.chargedToday")}</span>
-          <span className="text-[1.5rem] font-extrabold text-[var(--ink)]">
-            <bdi>{money}</bdi>
-          </span>
+          ? t("plat.checkout.topupLineOne", { date: until })
+          : t.rich("plat.checkout.topupLine", { hours: <bdi>{request.hours}</bdi>, date: <bdi>{until}</bdi> })}
+      </p>
+      {error ? (
+        <div role="alert" className="space-y-3 rounded-xl bg-[var(--color-danger-soft)] px-4 py-3 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
+          <p>{t(error)}</p>
+          <PillButton
+            tone="outline"
+            onClick={() => {
+              setError(null);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {t("plat.common.tryAgain")}
+          </PillButton>
         </div>
-        {/* FR-BIL-003: stated before purchase, not after. */}
-        <p className="mt-1 text-[0.8125rem] font-semibold leading-6 text-[var(--ink)]">
-          {expiresAt
-            ? t.rich("plat.billing.topup.validUntil", { date: <bdi>{lastValidDay(expiresAt, t.locale)}</bdi> })
-            : null}{" "}
-          {t("plat.plans.topupExpiry")}
-        </p>
-        <p className="mt-2 border-t border-[var(--line)] pt-2 text-[0.75rem] text-[var(--muted)]">
-          {t("plat.checkout.topupVat")}
-        </p>
-      </div>
-      <p className="mt-3 text-[0.75rem] leading-5 text-[var(--muted)]">{t("plat.billing.topup.cardSaved")}</p>
-
-      <div className="mt-5">
-        {error ? (
-          <div role="alert" className="space-y-3 rounded-xl bg-[var(--color-danger-soft)] px-4 py-3 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
-            <p>{t(error)}</p>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setError(null);
-                setAttempt((n) => n + 1);
-              }}
-            >
-              {t("plat.common.tryAgain")}
-            </Button>
-          </div>
-        ) : session ? (
-          <PaymentForm
-            session={session}
-            amountAgorot={amount}
-            payLabel={(total) => t("plat.checkout.payNow", { amount: total })}
-            returnUrl={returnHere("topup")}
-            onPaid={onPaid}
-            onFallback={() => void hostedPage()}
-          />
-        ) : (
-          <div className="space-y-4" role="status" aria-label={t("plat.checkout.formLoading")}>
-            <Skeleton w="100%" h={48} r={12} />
-            <Skeleton w="35%" h={12} />
-            <Skeleton w="100%" h={44} r={6} />
-          </div>
-        )}
-      </div>
-    </section>
+      ) : session ? (
+        <PaymentForm
+          layout="compact"
+          session={session}
+          amountAgorot={amount}
+          payLabel={(value) => t("plat.checkout.payNow", { amount: value })}
+          returnUrl={returnHere("topup")}
+          onSession={(_, read) => setTotal(read)}
+          onPaid={onPaid}
+          onFallback={() => void hostedPage()}
+        />
+      ) : (
+        <div role="status" className="flex items-center justify-center gap-2 py-8 text-[0.875rem] text-[var(--muted)]">
+          <Spinner size={16} />
+          <span>{t("plat.checkout.quickLoading")}</span>
+        </div>
+      )}
+    </CheckoutFrame>
   );
 }

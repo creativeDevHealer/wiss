@@ -8,47 +8,50 @@ import {
   type Stripe,
   type StripeCheckoutConfirmResult,
   type StripeCheckoutElementsSdk,
+  type StripeCheckoutExpressCheckoutElementOptions,
   type StripeCheckoutLoadActionsSuccess,
+  type StripeCheckoutPaymentElementOptions,
   type StripeCheckoutSession,
   type StripeExpressCheckoutElementConfirmEvent,
 } from "@stripe/stripe-js";
-import { useContext, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { ShieldTick } from "@/components/icons";
+import { useEffect, useRef, useState } from "react";
+import { CreditCard, Lock } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatAgorot } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
-import type { TKey } from "@/lib/i18n/translate";
-import { SheetFooterContext } from "./CheckoutSheet";
+import { PillButton, useFrameBusy } from "./CheckoutSheet";
 
 /**
  * This site's payment form, on a checkout the server opened. FR-BIL-014.
  *
- * Wiss's own form around the provider's fields: Apple Pay and Google Pay first,
- * where the device offers them (the provider's Express Checkout Element), then
- * the card fields (its Payment Element) and Wiss's own pay button. Both are
  * Stripe Elements on the Checkout Session (`ui_mode: "elements"`, see
- * adapters/psp.ts), so the session still owns the price, the trial and the
- * subscription, and the webhook still applies what was bought. Card data is
- * typed into the provider's frames and never reaches this application.
+ * adapters/psp.ts): the session owns the price, the trial and what the webhook
+ * applies; this file is layout. Card data is typed into the provider's frames
+ * and never reaches this application. Two layouts, after the reference the
+ * owner chose (LabelCRM):
  *
- * The frames are styled from the site's own tokens — read from the live CSS
- * when the form mounts, since the provider takes values rather than variables,
- * and read again when the theme changes — in the interface language, with the
- * site's typeface. Only what a card needs is asked: no country or postal code
- * where the card does not require one, no Link.
+ * - "compact" — quick options first. Apple Pay and Google Pay where the device
+ *   really offers them (the Express Checkout Element), and our own "תשלום
+ *   בכרטיס אשראי" button; the card form is built only when that is pressed. A
+ *   device with no wallet (no wallet in `ready`, a load error, or nothing
+ *   after six seconds) opens straight onto the card form, so nobody is shown a
+ *   lone button that reveals the only option there is.
+ * - "tabs" — one Payment Element, tabs in the order Apple Pay, Google Pay,
+ *   card; Stripe draws a wallet tab only where the device has it and selects
+ *   the first, so a wallet is preselected where there is one. One button
+ *   confirms whichever tab is selected. It is live as soon as the form is, so
+ *   pressing it with a field empty makes Stripe mark that field.
  *
- * The amount on the pay button is the session's own total, read from the
- * provider — the provider refuses to confirm a session whose total the page
- * never showed, and it keeps the button and the charge in agreement. Until it
- * arrives, the server's figure stands in.
+ * The frames take the site's tokens — read from the live CSS when the form
+ * mounts, and again when the theme changes — its typeface, and the interface
+ * language; Link is off throughout. Stripe refuses to confirm a session whose
+ * total the page never read, so the form reads it and hands the live session
+ * up (`onSession`) for the dialog to show its figures.
  *
- * Paid, the form says so through `onPaid`; a declined card or a failed check
- * stays here with a sentence of ours. When the provider's script cannot load
- * (an ad blocker stops it), its place offers the hosted page through
- * `onFallback`.
+ * A refusal is shown in Stripe's own words, already in the interface language.
+ * Paid, the form says so through `onPaid`. When the provider's script cannot
+ * load (an ad blocker), its place offers the hosted page through `onFallback`.
  */
 
 export interface PaymentSession {
@@ -62,7 +65,8 @@ function stripeFor(key: string, locale: "he" | "en"): Promise<Stripe | null> {
   const id = `${key}:${locale}`;
   let loader = loaders.get(id);
   if (!loader) {
-    loader = loadStripe(key, { locale });
+    // No test-mode developer pill floating over the dialog.
+    loader = loadStripe(key, { locale, developerTools: { assistant: { enabled: false } } });
     // A failed load (blocked, offline) may succeed later; do not cache it.
     loader.catch(() => loaders.delete(id));
     loaders.set(id, loader);
@@ -72,8 +76,8 @@ function stripeFor(key: string, locale: "he" | "en"): Promise<Stripe | null> {
 
 /**
  * One Checkout instance per session. Mounting again with the same session —
- * React's development double effect, a sheet reopened — reuses it and only
- * builds the elements again, rather than initialising the session twice.
+ * React's development double effect — reuses it and only builds the elements
+ * again, rather than initialising the session twice.
  */
 interface Sdk {
   checkout: StripeCheckoutElementsSdk;
@@ -94,7 +98,8 @@ const fonts = () => [
 /**
  * The Appearance API object from the site's tokens. Colours are resolved by
  * the browser (a token may be a color-mix) and read back as sRGB through a
- * one-pixel canvas, which every frame accepts.
+ * one-pixel canvas, which every frame accepts. Floating labels, and tabs and
+ * fields that select in the brand colour, as in the reference.
  */
 function wissAppearance(): Appearance {
   const probe = document.createElement("span");
@@ -113,19 +118,17 @@ function wissAppearance(): Appearance {
     const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
     return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(2)})`;
   };
-  const root = getComputedStyle(document.documentElement);
-  const fieldRadius = root.getPropertyValue("--radius-field").trim() || "6px";
 
   const surface = color("--surface");
   const field = color("--field-bg");
   const ink = color("--ink");
-  const ink2 = color("--ink-2");
   const muted = color("--muted");
   const faint = color("--faint");
   const edge = color("--line-strong");
   const line = color("--line");
   const brand = color("--accent-brand");
-  const focus = color("--color-brand-400");
+  const brandSoft = color("--color-brand-300");
+  const tint = color("--tint-brand");
   const ring = color("--tint-brand-strong");
   const danger = color("--color-danger");
   const ok = color("--color-ok");
@@ -133,10 +136,10 @@ function wissAppearance(): Appearance {
 
   return {
     theme: "stripe",
-    labels: "above",
+    labels: "floating",
     variables: {
       fontFamily: `"${FONT_FAMILY}", "Segoe UI", "Arial Hebrew", "Noto Sans Hebrew", system-ui, sans-serif`,
-      fontSizeBase: "15px",
+      fontSizeBase: "14px",
       fontWeightNormal: "400",
       fontWeightMedium: "400",
       fontWeightBold: "700",
@@ -148,39 +151,67 @@ function wissAppearance(): Appearance {
       colorDanger: danger,
       colorSuccess: ok,
       iconColor: muted,
-      // The wallet buttons take the radius of Wiss's buttons; fields their own, below.
       borderRadius: "12px",
       spacingUnit: "4px",
-      gridRowSpacing: "14px",
-      gridColumnSpacing: "12px",
+      gridRowSpacing: "12px",
     },
     rules: {
+      ".Tab": { border: `1px solid ${line}`, boxShadow: "none", padding: "12px 14px", backgroundColor: surface },
+      ".Tab:hover": { borderColor: brandSoft },
+      ".Tab--selected": { borderColor: brand, backgroundColor: tint, boxShadow: `0 0 0 1px ${brand}` },
+      ".Tab--selected:hover": { borderColor: brand },
+      ".Tab--selected:focus": { borderColor: brand, boxShadow: `0 0 0 1px ${brand}, 0 0 0 4px ${ring}` },
+      ".TabLabel--selected": { color: brand },
+      ".TabIcon--selected": { fill: brand, color: brand },
       // The `.field` of globals.css: tinted, a 3:1 edge, a brand ring on focus.
-      ".Input": {
-        backgroundColor: field,
-        border: `1px solid ${edge}`,
-        borderRadius: fieldRadius,
-        boxShadow: "none",
-        padding: "10px 14px",
-        fontSize: "14px",
-      },
-      ".Input:focus": { backgroundColor: surface, borderColor: focus, boxShadow: `0 0 0 3px ${ring}` },
+      ".Input": { backgroundColor: field, border: `1px solid ${edge}`, boxShadow: "none" },
+      ".Input:focus": { backgroundColor: surface, borderColor: brand, boxShadow: `0 0 0 3px ${ring}` },
       ".Input--invalid": { borderColor: danger, boxShadow: "none" },
-      ".Label": { color: ink2, fontSize: "13px", fontWeight: "400", marginBottom: "6px" },
       ".Error": { fontSize: "12px" },
-      ".Tab": { border: `1px solid ${line}`, boxShadow: "none", backgroundColor: surface },
-      ".Tab--selected": { borderColor: brand, boxShadow: `0 0 0 1px ${brand}` },
-      ".Block": { backgroundColor: field, borderColor: line, boxShadow: "none" },
     },
   };
 }
 
 /**
- * The session's total due now, in agorot — read from the fields the provider
- * requires a page to show before it confirms — or its own formatted amount for
- * a currency other than the shekel.
+ * The quick row: Apple Pay and Google Pay, nothing else, each only where the
+ * device can pay with it. `plain` buttons carry only the logo — the worded
+ * variants are in the browser's language, not ours.
  */
-function sessionTotal(session: StripeCheckoutSession): { agorot: number } | { text: string } {
+const EXPRESS_OPTIONS: StripeCheckoutExpressCheckoutElementOptions = {
+  buttonHeight: 48,
+  buttonTheme: { applePay: "black", googlePay: "black" },
+  buttonType: { applePay: "plain", googlePay: "plain" },
+  layout: { maxColumns: 2, maxRows: 1, overflow: "never" },
+  paymentMethodOrder: ["apple_pay", "google_pay"],
+  paymentMethods: { applePay: "auto", googlePay: "auto", link: "never", paypal: "never", amazonPay: "never", klarna: "never" },
+};
+
+/** Compact: the card form is the card only — the wallets have their buttons above it. */
+const CARD_OPTIONS: StripeCheckoutPaymentElementOptions = {
+  layout: "tabs",
+  wallets: { applePay: "never", googlePay: "never", link: "never" },
+  paymentMethodOrder: ["card"],
+  // Country and postal code only where the card requires them.
+  fields: { billingDetails: { address: "if_required" } },
+};
+
+/** Tabs: wallets first where the device has them, then the card. */
+const TABS_OPTIONS: StripeCheckoutPaymentElementOptions = {
+  layout: { type: "tabs" },
+  paymentMethodOrder: ["apple_pay", "google_pay", "card"],
+  wallets: { applePay: "auto", googlePay: "auto", link: "never" },
+  fields: { billingDetails: { address: "if_required" } },
+};
+
+/** How long to wait for the wallet row before assuming none is coming. */
+const WALLET_READY_TIMEOUT_MS = 6000;
+
+/**
+ * The session's total due now, in agorot — read from the fields Stripe
+ * requires a page to show before it confirms — or its own formatted amount
+ * for a currency other than the shekel.
+ */
+export function sessionTotal(session: StripeCheckoutSession): { agorot: number } | { text: string } {
   const total = session.total.total;
   if (session.currency.toLowerCase() === "ils" && session.minorUnitsAmountDivisor > 0) {
     return { agorot: Math.round((total.minorUnitsAmount * 100) / session.minorUnitsAmountDivisor) };
@@ -188,71 +219,141 @@ function sessionTotal(session: StripeCheckoutSession): { agorot: number } | { te
   return { text: total.amount };
 }
 
-/** The confirmation's refusal, in a sentence of ours. */
-function confirmErrorKey(error: Extract<StripeCheckoutConfirmResult, { type: "error" }>["error"]): TKey {
-  if (error.code !== "paymentFailed") return "plat.checkout.payError.generic";
-  switch (error.paymentFailed.declineCode) {
-    case "insufficient_funds":
-      return "plat.checkout.payError.insufficientFunds";
-    case "expired_card":
-      return "plat.checkout.payError.expiredCard";
-    case "incorrect_cvc":
-    case "invalid_cvc":
-      return "plat.checkout.payError.incorrectCvc";
-    case "authentication_required":
-      return "plat.checkout.payError.authentication";
-    case "processing_error":
-      return "plat.checkout.payError.processing";
-    default:
-      return "plat.checkout.payError.declined";
-  }
+/** A total for display: the provider's when it has arrived, the server's until then. */
+export function formatTotal(total: ReturnType<typeof sessionTotal> | null, fallbackAgorot: number | null, locale: "he" | "en") {
+  if (total && "text" in total) return total.text;
+  return formatAgorot(total ? total.agorot : fallbackAgorot, locale) ?? "";
 }
+
+/** The tabs layout's box, button and note, also drawn before there is a session. */
+export function TabsShell({
+  children,
+  loading,
+  message,
+  error,
+  action,
+}: {
+  children?: React.ReactNode;
+  loading?: string | null;
+  message?: string | null;
+  error?: string | null;
+  action: React.ReactNode;
+}) {
+  const t = useT();
+  return (
+    <>
+      <div className="relative mt-3 min-h-[188px] rounded-2xl border border-[var(--line)] bg-[var(--sunken)] p-3 sm:p-4">
+        {loading ? (
+          <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-[0.84rem] text-[var(--muted)]">
+            <Spinner size={16} />
+            <span>{loading}</span>
+          </div>
+        ) : message ? (
+          <p className="absolute inset-0 grid place-items-center px-6 text-center text-[0.84rem] leading-6 text-[var(--muted)]">{message}</p>
+        ) : null}
+        {children}
+      </div>
+      {error ? (
+        <p role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] text-[var(--color-danger)]">
+          {error}
+        </p>
+      ) : null}
+      {/* On a phone the button rides the bottom edge while the form is on screen. */}
+      <div className="sticky bottom-0 -mx-4 mt-5 bg-[var(--surface)] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:mx-0 sm:px-0 lg:static lg:p-0">
+        {action}
+        <p className="mt-3 flex items-center justify-center gap-1.5 text-[0.78rem] text-[var(--muted)]">
+          <Lock size={13} />
+          <span>{t("plat.checkout.pciNote")}</span>
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** The tabs layout's one button: brand-filled, a lock at its end. */
+export function TabsButton({ busy, disabled, onClick, children }: { busy?: boolean; disabled?: boolean; onClick?: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-busy={busy || undefined}
+      className="inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[var(--color-brand-600)] text-[1rem] font-bold text-white shadow-[var(--shadow-lift)] transition hover:bg-[var(--color-brand-700)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {busy ? <Spinner size={16} /> : null}
+      <bdi>{children}</bdi>
+      {busy ? null : <Lock size={16} />}
+    </button>
+  );
+}
+
+type WalletState = "pending" | "available" | "none";
 
 export function PaymentForm({
   session,
+  layout,
   amountAgorot,
   payLabel,
   returnUrl,
   onPaid,
   onFallback,
+  onSession,
 }: {
   session: PaymentSession;
+  layout: "compact" | "tabs";
   /** The server's figure for what is charged now, shown until the provider's total arrives. */
   amountAgorot: number | null;
-  /** The pay button's words around the amount: "לתשלום ₪25", or the trial's own. */
+  /** The confirm button's words around the amount due now. */
   payLabel: (amount: string) => string;
   /** Where a payment method that leaves the page comes back to; a path is on this site. */
   returnUrl: string;
   onPaid: () => void;
   onFallback: () => void;
+  /** The live session, each time it changes, with its total already read. */
+  onSession?: (session: StripeCheckoutSession, total: ReturnType<typeof sessionTotal>) => void;
 }) {
   const t = useT();
-  const footer = useContext(SheetFooterContext);
+  const setFrameBusy = useFrameBusy();
   const [walletHost, setWalletHost] = useState<HTMLDivElement | null>(null);
   const [cardHost, setCardHost] = useState<HTMLDivElement | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
-  const [wallets, setWallets] = useState(false);
+  const [wallets, setWallets] = useState<WalletState>(layout === "tabs" ? "none" : "pending");
+  const [cardRequested, setCardRequested] = useState(false);
+  const [cardReady, setCardReady] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [error, setError] = useState<TKey | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [total, setTotal] = useState<ReturnType<typeof sessionTotal> | null>(null);
   const actionsRef = useRef<StripeCheckoutLoadActionsSuccess | null>(null);
   const sdkRef = useRef<StripeCheckoutElementsSdk | null>(null);
-  // Read when the payment completes, not when the form is built.
+  const payingRef = useRef(false);
+  /** Set when the customer pressed the card button, so focus follows into the card number. */
+  const focusCardRef = useRef(false);
+  // Read when they are needed, not when the form is built.
   const onPaidRef = useRef(onPaid);
+  const onSessionRef = useRef(onSession);
   const returnUrlRef = useRef(returnUrl);
   useEffect(() => {
     onPaidRef.current = onPaid;
+    onSessionRef.current = onSession;
     returnUrlRef.current = returnUrl;
-  }, [onPaid, returnUrl]);
+  }, [onPaid, onSession, returnUrl]);
   const { clientSecret, publishableKey } = session;
   const locale = t.locale === "en" ? "en" : "he";
 
+  // Compact: no wallet on this device, and the card form is the checkout.
+  const cardOpen = layout === "tabs" || cardRequested || wallets === "none";
+  // Compact: the spinner holds until the wallet row has decided, so Apple Pay
+  // never pops in above a card button already on screen.
+  const settled = state === "ready" && wallets !== "pending";
+
   async function pay(expressEvent?: StripeExpressCheckoutElementConfirmEvent) {
     const actions = actionsRef.current;
-    if (!actions) return;
+    if (!actions || payingRef.current) return;
+    payingRef.current = true;
     setPaying(true);
+    setFrameBusy(true);
     setError(null);
-    let result: StripeCheckoutConfirmResult;
+    let result: StripeCheckoutConfirmResult | null = null;
     try {
       result = await actions.confirm({
         // Cards and wallets finish here; a bank redirect comes back marked.
@@ -261,30 +362,32 @@ export function PaymentForm({
         ...(expressEvent ? { expressCheckoutConfirmEvent: expressEvent } : {}),
       });
     } catch {
-      setError("plat.checkout.payError.generic");
-      setPaying(false);
-      return;
+      result = null;
     }
-    if (result.type === "success") {
+    payingRef.current = false;
+    setFrameBusy(false);
+    if (result?.type === "success") {
       // The button stays busy: the dialog moves on to its paid state.
       onPaidRef.current();
       return;
     }
-    setError(confirmErrorKey(result.error));
+    // Stripe's own sentence, already in the interface language.
+    setError(result?.error.message || t("plat.checkout.payError.generic"));
     setPaying(false);
   }
-  // The wallet sheet confirms through the element's own event, built once.
+  // The wallet confirms through the element's own event, wired once.
   const payRef = useRef(pay);
   useEffect(() => {
     payRef.current = pay;
   });
 
+  // The session, and in the compact layout the wallet row.
   useEffect(() => {
-    if (!walletHost || !cardHost) return;
+    if (layout === "compact" && !walletHost) return;
     let cancelled = false;
     let teardown: (() => void) | null = null;
+    let walletTimer: number | undefined;
     setState("loading");
-    setWallets(false);
     stripeFor(publishableKey, locale)
       .then((stripe) => {
         // Closed while the script loaded: build nothing nobody will see.
@@ -297,7 +400,7 @@ export function PaymentForm({
         } else {
           const checkout = stripe.initCheckoutElementsSdk({
             clientSecret,
-            // Our skeleton stands in while the frames load.
+            // Our spinner stands in while the frames load.
             elementsOptions: { appearance, fonts: fonts(), loader: "never" },
           });
           const actions = checkout.loadActions().then((r) => {
@@ -309,51 +412,32 @@ export function PaymentForm({
           actions.catch(() => sdks.delete(clientSecret));
         }
         const { checkout } = sdk;
-        sdkRef.current = checkout;
-        checkout.on("change", (s) => {
-          if (!cancelled) setTotal(sessionTotal(s));
-        });
-
-        const express = checkout.createExpressCheckoutElement({
-          buttonHeight: 48,
-          buttonTheme: { applePay: "black", googlePay: "black" },
-          buttonType: { applePay: "plain", googlePay: "plain" },
-          layout: { maxColumns: 2, maxRows: 1, overflow: "never" },
-          paymentMethodOrder: ["apple_pay", "google_pay"],
-          paymentMethods: {
-            applePay: "auto",
-            googlePay: "auto",
-            link: "never",
-            paypal: "never",
-            amazonPay: "never",
-            klarna: "never",
-          },
-        });
-        const card = checkout.createPaymentElement({
-          layout: "tabs",
-          // The wallets are the express buttons above; the card form is only the card.
-          wallets: { applePay: "never", googlePay: "never", link: "never" },
-          // Country and postal code only where the card requires them.
-          fields: { billingDetails: { address: "if_required" } },
-        });
-        express.on("ready", (e) => {
-          const m = e.availablePaymentMethods;
-          if (!cancelled) setWallets(!!m && (m.applePay || m.googlePay));
-        });
-        express.on("loaderror", () => !cancelled && setWallets(false));
-        express.on("confirm", (e) => void payRef.current(e));
-        card.on("ready", () => !cancelled && setState("ready"));
-        card.on("loaderror", () => !cancelled && setState("failed"));
-        express.mount(walletHost);
-        card.mount(cardHost);
-        teardown = () => {
-          express.destroy();
-          card.destroy();
+        const report = (s: StripeCheckoutSession) => {
+          if (cancelled) return;
+          const read = sessionTotal(s);
+          setTotal(read);
+          onSessionRef.current?.(s, read);
         };
+        checkout.on("change", report);
+
+        if (layout === "compact" && walletHost) {
+          const express = checkout.createExpressCheckoutElement(EXPRESS_OPTIONS);
+          express.on("ready", (e) => {
+            const m = e.availablePaymentMethods;
+            if (!cancelled) setWallets(m?.applePay || m?.googlePay ? "available" : "none");
+          });
+          express.on("loaderror", () => !cancelled && setWallets("none"));
+          express.on("confirm", (e) => void payRef.current(e));
+          express.mount(walletHost);
+          walletTimer = window.setTimeout(() => setWallets((w) => (w === "pending" ? "none" : w)), WALLET_READY_TIMEOUT_MS);
+          teardown = () => express.destroy();
+        }
         return sdk.actions.then((actions) => {
           if (cancelled) return;
           actionsRef.current = actions;
-          setTotal(sessionTotal(actions.getSession()));
+          sdkRef.current = checkout;
+          report(actions.getSession());
+          setState("ready");
         });
       })
       .catch(() => {
@@ -361,11 +445,29 @@ export function PaymentForm({
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(walletTimer);
       actionsRef.current = null;
       sdkRef.current = null;
       teardown?.();
     };
-  }, [clientSecret, publishableKey, locale, walletHost, cardHost]);
+  }, [clientSecret, publishableKey, locale, layout, walletHost]);
+
+  // The card form, built only once the card path opens (always, in tabs).
+  useEffect(() => {
+    const sdk = sdkRef.current;
+    if (state !== "ready" || !cardOpen || !sdk || !cardHost) return;
+    const card = sdk.createPaymentElement(layout === "tabs" ? TABS_OPTIONS : CARD_OPTIONS);
+    card.on("ready", () => {
+      setCardReady(true);
+      if (focusCardRef.current) card.focus();
+    });
+    card.on("loaderror", () => setState("failed"));
+    card.mount(cardHost);
+    return () => {
+      card.destroy();
+      setCardReady(false);
+    };
+  }, [state, cardOpen, cardHost, layout]);
 
   // The frames follow the theme when it changes under them.
   useEffect(() => {
@@ -380,72 +482,94 @@ export function PaymentForm({
     };
   }, []);
 
-  if (state === "failed") {
+  const failed = (
+    <div role="alert" className="space-y-3 rounded-2xl bg-[var(--sunken)] px-4 py-4 text-[0.875rem] leading-6 text-[var(--ink-2)]">
+      <p>{t("plat.checkout.formFailed")}</p>
+      <Button size="sm" variant="secondary" onClick={onFallback}>
+        {t("plat.checkout.openPaymentPage")}
+      </Button>
+    </div>
+  );
+  if (state === "failed") return failed;
+
+  const amount = formatTotal(total, amountAgorot, locale);
+
+  if (layout === "tabs") {
     return (
-      <div role="alert" className="space-y-3 rounded-xl bg-[var(--sunken)] px-4 py-4 text-[0.875rem] leading-6 text-[var(--ink-2)]">
-        <p>{t("plat.checkout.formFailed")}</p>
-        <Button size="sm" variant="secondary" onClick={onFallback}>
-          {t("plat.checkout.openPaymentPage")}
-        </Button>
-      </div>
+      <TabsShell
+        loading={cardReady ? null : t("plat.checkout.formLoading")}
+        error={error}
+        action={
+          <TabsButton busy={paying} disabled={!cardReady || paying} onClick={() => void pay()}>
+            {paying ? t("plat.checkout.paying") : payLabel(amount)}
+          </TabsButton>
+        }
+      >
+        {/* Stripe mounts here; hidden, not unmounted, until its frame is ready. */}
+        <div ref={setCardHost} className={cardReady ? "" : "invisible"} />
+      </TabsShell>
     );
   }
 
-  const ready = state === "ready";
-  const amount =
-    total && "text" in total ? total.text : (formatAgorot(total ? total.agorot : amountAgorot, t.locale) ?? "");
-  const action = (
-    <div className="space-y-2">
-      {error ? (
-        <p role="alert" className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
-          {t(error)}
-        </p>
-      ) : null}
-      <Button
-        block
-        size="lg"
-        disabled={!ready || paying}
-        aria-busy={paying}
-        onClick={() => void pay()}
-        icon={paying ? <Spinner size={16} /> : null}
-      >
-        {paying ? t("plat.checkout.paying") : <bdi>{payLabel(amount)}</bdi>}
-      </Button>
-      <p className="flex items-center justify-center gap-1.5 text-[0.75rem] leading-5 text-[var(--muted)]">
-        <ShieldTick size={14} className="shrink-0" />
-        {t("plat.checkout.secureNote")}
-      </p>
-    </div>
-  );
-
   return (
-    <div className="space-y-4" aria-busy={!ready}>
-      {!ready ? (
-        <div role="status" aria-label={t("plat.checkout.formLoading")} className="space-y-4">
-          <Skeleton w="100%" h={48} r={12} />
-          <Skeleton w="35%" h={12} />
-          <Skeleton w="100%" h={44} r={6} />
-          <div className="grid grid-cols-2 gap-3">
-            <Skeleton w="100%" h={44} r={6} />
-            <Skeleton w="100%" h={44} r={6} />
-          </div>
+    <div aria-busy={!settled}>
+      {!settled ? (
+        <div role="status" className="flex items-center justify-center gap-2 py-8 text-[0.875rem] text-[var(--muted)]">
+          <Spinner size={16} />
+          <span>{t("plat.checkout.quickLoading")}</span>
         </div>
       ) : null}
-      {/* The provider mounts its frames here. Laid out even while loading — a
-          frame mounted into a hidden box measures itself at zero width — but
-          folded away until the card form is ready, so nothing jumps. */}
-      <div className={ready ? "space-y-4" : "pointer-events-none h-0 overflow-hidden opacity-0"}>
+      {/* Stripe mounts into these nodes, so they exist from the start —
+          collapsed, not hidden: the wallet row sizes its buttons from the
+          container's width, which a hidden node reports as zero. */}
+      <div className={settled ? "" : "pointer-events-none invisible h-0 overflow-hidden"}>
         <div ref={setWalletHost} />
-        {wallets ? (
-          <div className="flex items-center gap-3 text-[0.75rem] text-[var(--muted)]" aria-hidden="true">
+
+        {wallets === "available" && !cardOpen ? (
+          <PillButton
+            tone="outline"
+            className="mt-2.5"
+            aria-expanded={false}
+            onClick={() => {
+              focusCardRef.current = true;
+              setCardRequested(true);
+            }}
+          >
+            <CreditCard size={18} />
+            {t("plat.checkout.payByCard")}
+          </PillButton>
+        ) : null}
+
+        {cardOpen && wallets === "available" ? (
+          <div className="my-4 flex items-center gap-3" aria-hidden="true">
             <span className="h-px flex-1 bg-[var(--line)]" />
-            {t("plat.checkout.orCard")}
+            <span className="text-[0.78rem] text-[var(--muted)]">{t("plat.checkout.orPayByCard")}</span>
             <span className="h-px flex-1 bg-[var(--line)]" />
           </div>
         ) : null}
+
+        {cardOpen && !cardReady ? (
+          <div role="status" className="flex items-center justify-center gap-2 py-6 text-[0.8125rem] text-[var(--muted)]">
+            <Spinner size={16} />
+            <span>{t("plat.checkout.cardLoading")}</span>
+          </div>
+        ) : null}
         <div ref={setCardHost} />
+
+        {error ? (
+          <p role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] text-[var(--color-danger)]">
+            {error}
+          </p>
+        ) : null}
+
+        {cardOpen ? (
+          <PillButton className="mt-4" busy={paying} disabled={!cardReady || paying} onClick={() => void pay()}>
+            <bdi>{paying ? t("plat.checkout.paying") : payLabel(amount)}</bdi>
+          </PillButton>
+        ) : null}
+
+        <p className="mt-3 text-center text-[0.75rem] text-[var(--muted)]">{t("plat.checkout.processedBy")}</p>
       </div>
-      {footer ? createPortal(action, footer) : action}
     </div>
   );
 }

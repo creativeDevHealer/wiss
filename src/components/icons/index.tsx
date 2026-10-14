@@ -137,6 +137,7 @@ export const Crown = tune(Ix.Crown1);
 /* ---------------- security ---------------- */
 export const Shield = tune(Ix.Shield);
 export const ShieldTick = tune(Ix.ShieldTick);
+export const Lock = tune(Ix.Lock);
 export const Eye = tune(Ix.Eye);
 export const EyeOff = tune(Ix.EyeSlash);
 

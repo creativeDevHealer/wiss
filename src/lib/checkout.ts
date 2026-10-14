@@ -17,7 +17,13 @@ import type { Cycle } from "./usePlans";
  */
 
 export type CheckoutRequest =
-  | { kind: "plan"; plan: string; interval: Cycle }
+  | {
+      kind: "plan";
+      plan: string;
+      interval: Cycle;
+      /** The workspace already pays: the dialog opens on the compact switch, not the wide order. */
+      switching?: boolean;
+    }
   | {
       kind: "topup";
       hours: number;

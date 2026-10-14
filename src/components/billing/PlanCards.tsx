@@ -289,12 +289,15 @@ function CardAction({
   variant,
   onChoose,
   inPlace = false,
+  switching = false,
 }: {
   href: string;
   label: string;
   variant: "sky" | "primary" | "amber" | "secondary";
   onChoose?: (href: string) => void;
   inPlace?: boolean;
+  /** The workspace already pays: the dialog opens on the plan switch. */
+  switching?: boolean;
 }) {
   const target = inPlace ? checkoutTarget(href) : null;
   return onChoose || target ? (
@@ -302,7 +305,7 @@ function CardAction({
       block
       size="lg"
       variant={variant}
-      onClick={() => (onChoose ? onChoose(href) : target && openCheckout({ kind: "plan", ...target }))}
+      onClick={() => (onChoose ? onChoose(href) : target && openCheckout({ kind: "plan", ...target, switching }))}
     >
       {label}
     </Button>
@@ -474,6 +477,7 @@ function PlanCard({
         variant={a.cta}
         onChoose={onChoose}
         inPlace={signedIn}
+        switching={hasLiveSubscription}
       />
     );
   }
