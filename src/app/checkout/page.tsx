@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { EmbeddedCheckoutDialog, type EmbeddedCheckoutSession } from "@/components/billing/EmbeddedCheckoutDialog";
+import { EmbeddedCheckout, type EmbeddedCheckoutSession } from "@/components/billing/EmbeddedCheckoutDialog";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Spinner } from "@/components/ui/Spinner";
 import { formatAgorot, formatHours, formatIsraelDate, formatSessionLength } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
@@ -19,9 +20,14 @@ import { ApiError, api } from "@/lib/store";
  * date the trial converts, for a card-gated trial), VAT, the cancellation
  * right and the terms — all on this screen, before the card. The server
  * computes the figures (GET /billing/checkout/quote) from the plan row it
- * charges from, and prints the same date and amount beside the pay button on
- * the provider's hosted card page, so the card form and the charge agree.
- * Card data never reaches this application.
+ * charges from, and prints the same date and amount beside the pay button of
+ * the provider's card form, so the card form and the charge agree. Card data
+ * never reaches this application.
+ *
+ * This page is the payment step itself: accepting the terms opens the
+ * provider's card form in place, under them — no further button, and no
+ * dialog over a page that already says "Payment". The terms come first
+ * because the server creates the checkout only once they are accepted (§14).
  */
 
 interface Quote {
@@ -223,16 +229,6 @@ function Checkout() {
   return (
     <>
       <PageHeader title={t("plat.checkout.title")} backHref="/pricing" />
-      <EmbeddedCheckoutDialog
-        session={embedded}
-        onClose={() => setEmbedded(null)}
-        // Paid: the billing page says so and reloads as the webhook lands.
-        onComplete={() => window.location.assign("/settings?tab=billing&checkout=success")}
-        onFallback={() => {
-          setEmbedded(null);
-          void pay(true);
-        }}
-      />
       <main id="main" className="mx-auto max-w-xl px-6 py-8">
         <section className="surface p-6" aria-labelledby="checkout-title">
           <h2 id="checkout-title" className="text-[1.25rem] font-extrabold text-[var(--ink)]">
@@ -324,7 +320,15 @@ function Checkout() {
             <input
               type="checkbox"
               checked={accepted}
-              onChange={(e) => setAccepted(e.target.checked)}
+              disabled={busy}
+              onChange={(e) => {
+                setAccepted(e.target.checked);
+                // A new subscription: accepting is what opens the card form,
+                // and withdrawing the acceptance takes it away again.
+                if (quote.mode === "change") return;
+                if (e.target.checked) void pay();
+                else setEmbedded(null);
+              }}
               className="mt-1 size-4 shrink-0 accent-[var(--color-brand-600)]"
             />
             <span>
@@ -349,20 +353,38 @@ function Checkout() {
             </p>
           ) : null}
 
-          <Button block size="lg" className="mt-5" disabled={!accepted || busy} onClick={() => void pay()}>
-            {busy
-              ? quote.mode === "change"
-                ? t("plat.common.updating")
-                : t("plat.checkout.openingPayment")
-              : quote.mode === "change"
-                ? t("plat.checkout.switchTo", { plan: quote.display_name })
-                : quote.trial_end
-                  ? t("plat.checkout.enterCard")
-                  : t("plat.checkout.continueSecure")}
-          </Button>
-          <p className="mt-2 text-center text-[0.75rem] leading-5 text-[var(--muted)]">
-            {quote.mode === "change" ? t("plat.checkout.savedCardNote") : t("plat.checkout.hostedNote")}
-          </p>
+          {quote.mode === "change" ? (
+            <>
+              <Button block size="lg" className="mt-5" disabled={!accepted || busy} onClick={() => void pay()}>
+                {busy ? t("plat.common.updating") : t("plat.checkout.switchTo", { plan: quote.display_name })}
+              </Button>
+              <p className="mt-2 text-center text-[0.75rem] leading-5 text-[var(--muted)]">{t("plat.checkout.savedCardNote")}</p>
+            </>
+          ) : embedded ? (
+            <div className="mt-5">
+              <EmbeddedCheckout
+                session={embedded}
+                // Paid: the billing page says so and reloads as the webhook lands.
+                onComplete={() => window.location.assign("/settings?tab=billing&checkout=success")}
+                onFallback={() => {
+                  setEmbedded(null);
+                  void pay(true);
+                }}
+              />
+            </div>
+          ) : busy ? (
+            <p role="status" className="mt-5 flex items-center justify-center gap-2 py-6 text-[0.875rem] text-[var(--muted)]">
+              <Spinner size={16} /> {t("plat.checkout.formLoading")}
+            </p>
+          ) : accepted && error ? (
+            <Button block size="lg" variant="secondary" className="mt-5" onClick={() => void pay()}>
+              {t("plat.common.tryAgain")}
+            </Button>
+          ) : (
+            <p className="mt-3 text-[0.75rem] leading-5 text-[var(--muted)]">
+              {t("plat.checkout.acceptToPay")} {t("plat.checkout.hostedNote")}
+            </p>
+          )}
         </section>
       </main>
     </>

@@ -155,6 +155,8 @@ export const Zap = tune(Ix.Flash);
 /* ---------------- delivery ---------------- */
 export const Mail = tune(Ix.Sms);
 export const Smartphone = tune(Ix.Mobile);
+/** WhatsApp as a glyph, beside Mail; the full-colour logo is WhatsAppMark in brands.tsx. */
+export const WhatsApp = tune(Ix.Whatsapp);
 
 /* ---------------- status ---------------- */
 export const CircleCheck = tune(Ix.TickCircle);

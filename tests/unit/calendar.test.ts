@@ -11,6 +11,7 @@ import {
   monthRange,
   planEventEdit,
   platformName,
+  syncWindowKey,
   syncWindowStart,
   timeOfDay,
   validateMeetingForm,
@@ -68,6 +69,13 @@ test("the sync window opens at the start of the previous month", () => {
   assert.equal(syncWindowStart(new Date("2026-09-14T10:00:00Z")), "2026-07-31T21:00:00.000Z");
   // January reaches back into last year's December (winter time, UTC+2).
   assert.equal(syncWindowStart(new Date("2026-01-10T10:00:00Z")), "2025-11-30T22:00:00.000Z");
+});
+
+test("a sync token lasts one Jerusalem day, so the window's end moves with the clock", () => {
+  // The same Jerusalem day, either side of UTC midnight: the token is kept.
+  assert.equal(syncWindowKey(new Date("2026-09-14T05:00:00Z")), syncWindowKey(new Date("2026-09-14T20:00:00Z")));
+  // 21:30 UTC is already the next day in Jerusalem: the window is listed in full again.
+  assert.notEqual(syncWindowKey(new Date("2026-09-14T20:00:00Z")), syncWindowKey(new Date("2026-09-14T21:30:00Z")));
 });
 
 test("platforms are named, never shown as codes", () => {

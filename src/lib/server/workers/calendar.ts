@@ -5,7 +5,7 @@ import { cancelSession, estimateSeconds } from "../sessions";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
 import { firstMeetingLink, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
-import { eventJoinIntent, mergeSyncedEvent, SYNC_WINDOW, syncWindowStart, type StoredEvent } from "../../calendar";
+import { eventJoinIntent, mergeSyncedEvent, syncWindowKey, syncWindowStart, type StoredEvent } from "../../calendar";
 import { capabilities, env } from "../env";
 import { notify } from "../notify";
 import { audit } from "../audit";
@@ -457,11 +457,13 @@ export const GOOGLE_EVENT_FIELDS =
 async function listGoogle(
   integration: IntegrationRow,
   token: string,
+  windowKey: string,
 ): Promise<{ items: Record<string, unknown>[]; nextSyncToken: string | null; full: boolean }> {
-  // A token issued for another window keeps listing that window's changes and
-  // never the past this one adds, so it is set aside: the window is listed in
+  // A token issued for another window — or on another day, when the window
+  // ended a day earlier (syncWindowKey) — keeps listing that window's changes
+  // and never what this one adds, so it is set aside: the window is listed in
   // full once, and the token that listing returns belongs to it.
-  let cursor = integration.sync_window === SYNC_WINDOW ? integration.sync_cursor : null;
+  let cursor = integration.sync_window === windowKey ? integration.sync_cursor : null;
   let restarted = false;
   const items: Record<string, unknown>[] = [];
   let pageToken: string | undefined;
@@ -578,11 +580,13 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
   );
   const joinAll = (prefs?.join_mode ?? "all") === "all";
 
+  // Read once, so the token is stored against the day its listing ran on.
+  const windowKey = syncWindowKey();
   let events: NormalisedEvent[];
   let nextCursor: string | null = null;
   let fullListing: boolean;
   if (integration.kind === "google_calendar") {
-    const listed = await listGoogle(integration, token.token);
+    const listed = await listGoogle(integration, token.token, windowKey);
     events = listed.items.map(normaliseGoogleEvent).filter((e): e is NormalisedEvent => e !== null);
     nextCursor = listed.nextSyncToken;
     fullListing = listed.full;
@@ -642,12 +646,15 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
     // The provider's new token is stored in the same transaction as the changes
     // it covers (§8.1), with the window it belongs to. After a full Google
     // listing it replaces the old one outright: that one was for another window.
+    // An incremental listing keeps the stored window: its token is still the
+    // one the full listing was issued, and must lapse with that listing's day.
     await db.query(
       `update app.integrations
           set sync_cursor = case when $4::boolean then $3 else coalesce($3, sync_cursor) end,
-              sync_window = $5, last_sync_at = now(), last_error = null
+              sync_window = case when $4::boolean then $5 else sync_window end,
+              last_sync_at = now(), last_error = null
         where id = $1 and user_id = $2`,
-      [integration.id, integration.user_id, nextCursor, fullListing && integration.kind === "google_calendar", SYNC_WINDOW],
+      [integration.id, integration.user_id, nextCursor, fullListing && integration.kind === "google_calendar", windowKey],
     );
   });
 

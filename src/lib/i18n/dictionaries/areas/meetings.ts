@@ -274,6 +274,7 @@ export const meetingsHe = {
     editLine: "עריכת השורה",
     lineText: "טקסט השורה",
     editNote: "התיקון נשמר, והמקור של התמלול נשמר לצידו.",
+    toLatest: "לשורה האחרונה",
   },
 
   // SummaryPanel
@@ -406,6 +407,8 @@ export const meetingsHe = {
     linkReady: "הקישור מוכן. הוא יפעל עד {until}, והוא מוצג רק עכשיו — הוא לא נשמר אצלנו.",
     untilRevoked: "שתבטלו אותו",
     sharedWith: "שותף עם {email}. הם יקבלו התראה, ויצטרכו להתחבר עם הכתובת הזו כדי לצפות.",
+    sharedWithNoAccount:
+      "שותף עם {email}, אבל לכתובת הזו עוד אין חשבון ב־Wiss, ולכן לא נשלחה התראה. שלחו להם את הקישור — הם יוכלו לצפות אחרי שיירשמו עם הכתובת הזו.",
     clipCutting: "קטע ההקלטה נחתך עכשיו. עד שיהיה מוכן, הקישור מציג את הטקסט של הקטע.",
     linkLabel: "קישור",
     whatsapp: "שליחה בוואטסאפ",
@@ -665,6 +668,7 @@ export const meetingsHe = {
     processing: "הפגישה הסתיימה. הסיכום המלא נוצר עכשיו מההקלטה.",
     notInPlan: "סיכום חי אינו כלול בחבילה הנוכחית. הסיכום המלא יופיע בסיום הפגישה.",
     failed: "לא הצלחנו לעדכן כרגע. ננסה שוב בעוד כמה דקות.",
+    questions: "שאלות שנשאלו עד עכשיו",
   },
   workspace: {
     forbiddenTitle: "אין לכם גישה לפגישה הזו",
@@ -720,6 +724,8 @@ export const meetingsHe = {
     questions: "שאלות שנשאלו",
     monologue: "המונולוג הארוך ביותר",
     talkTime: "זמן דיבור לפי דובר",
+    wpm: "{n} מילים/דקה",
+    live: "חי",
   },
 
   // /meetings/:id/print
@@ -1078,6 +1084,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     editLine: "Edit line",
     lineText: "Line text",
     editNote: "Your correction is saved, and the original transcript is kept alongside it.",
+    toLatest: "Jump to latest",
   },
 
   summary: {
@@ -1204,6 +1211,8 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     linkReady: "Your link is ready. It works until {until}, and it's shown only now — we don't keep a copy.",
     untilRevoked: "you revoke it",
     sharedWith: "Shared with {email}. They'll get a notification and need to sign in with that address to view it.",
+    sharedWithNoAccount:
+      "Shared with {email}, but that address has no Wiss account yet, so no notification was sent. Send them the link — they can view it once they sign up with that address.",
     clipCutting: "The recording excerpt is being cut now. Until it's ready, the link shows the excerpt's text.",
     linkLabel: "Link",
     whatsapp: "Send on WhatsApp",
@@ -1457,6 +1466,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     processing: "The meeting has ended. The full summary is being made from the recording.",
     notInPlan: "Live notes aren't included in your current plan. The full summary will appear when the meeting ends.",
     failed: "We couldn't update just now. We'll try again in a few minutes.",
+    questions: "Questions so far",
   },
   workspace: {
     forbiddenTitle: "You don't have access to this meeting",
@@ -1511,6 +1521,8 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     questions: "Questions asked",
     monologue: "Longest monologue",
     talkTime: "Talk time by speaker",
+    wpm: "{n} wpm",
+    live: "Live",
   },
 
   print: {

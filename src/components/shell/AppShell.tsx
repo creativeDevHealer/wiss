@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Close } from "@/components/icons";
 import { NavSidebar, QuotaBanner } from "./NavSidebar";
@@ -9,6 +9,7 @@ import { TopBar } from "./TopBar";
 import { ModalHost, type ModalKey } from "@/components/modals";
 import { GuidedTour } from "@/components/tour/GuidedTour";
 import { ResizeHandle } from "./ResizeHandle";
+import { ShellMenuContext } from "./chromeRoutes";
 import { useDialogBehaviour } from "@/components/ui/Modal";
 import { useT } from "@/lib/i18n/client";
 import {
@@ -47,6 +48,8 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
   const [tourOpen, setTourOpen] = useState(false);
   const [tourPending, setTourPending] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
+  // Stable, so the page headers that read it do not re-render with the shell.
+  const openMenu = useCallback(() => setDrawer(true), []);
 
   // The navigation sits at the inline start: on the right under RTL, where its
   // inner border is on its left and dragging left widens it; on the left under
@@ -111,30 +114,29 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
 
   return (
     <div className="flex min-h-dvh">
-      {/* Navigation — the home page only, as in the existing app: persistent on
-          large screens, a drawer below (opened from the home page's top bar).
-          Every other page returns home through its header's back arrow. */}
-      {onDashboard ? (
-        <div
-          data-tour="nav"
-          style={{ width: navWidth }}
-          className="relative hidden shrink-0 border-e border-[var(--line)] lg:block print:hidden"
-        >
-          <div className="sticky top-0 h-dvh">
-            <NavSidebar />
-          </div>
-          <ResizeHandle
-            side="inline-end"
-            grow={navGrow}
-            width={navWidth}
-            min={NAV_WIDTH_MIN}
-            max={NAV_WIDTH_MAX}
-            defaultWidth={NAV_WIDTH_DEFAULT}
-            onResize={(w) => set("navWidth", w)}
-            label={t("plat.shell.resizeNav")}
-          />
+      {/* Navigation on every application page: persistent on large screens, a
+          drawer below (opened from the top bar on the home page, from the page
+          header everywhere else). It used to be the home page's alone, which
+          made every other page read as a separate site with only a back arrow. */}
+      <div
+        data-tour="nav"
+        style={{ width: navWidth }}
+        className="relative hidden shrink-0 border-e border-[var(--line)] lg:block print:hidden"
+      >
+        <div className="sticky top-0 h-dvh">
+          <NavSidebar />
         </div>
-      ) : null}
+        <ResizeHandle
+          side="inline-end"
+          grow={navGrow}
+          width={navWidth}
+          min={NAV_WIDTH_MIN}
+          max={NAV_WIDTH_MAX}
+          defaultWidth={NAV_WIDTH_DEFAULT}
+          onResize={(w) => set("navWidth", w)}
+          label={t("plat.shell.resizeNav")}
+        />
+      </div>
 
       {drawer ? (
         <div className="fixed inset-0 z-50 lg:hidden">
@@ -165,15 +167,15 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* The top bar, like the navigation, belongs to the home page, as in the
-            existing app. Every other page has its own header with a back arrow
-            to the home page (PageHeader). */}
+        {/* The top bar belongs to the home page, as in the existing app. Every
+            other page has its own header (PageHeader), which carries the menu
+            button on small screens. */}
         {onDashboard ? (
           <header className="print:hidden">
             <TopBar
               onJoinLink={() => setModal("join")}
               onRestartTour={restartTour}
-              onOpenMenu={() => setDrawer(true)}
+              onOpenMenu={openMenu}
             />
           </header>
         ) : null}
@@ -182,7 +184,7 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
         <div className="min-w-0 flex-1">
           {/* FR-BIL-005: the 80% / exhausted quota warning above every application page. */}
           <QuotaBanner />
-          {children}
+          <ShellMenuContext.Provider value={openMenu}>{children}</ShellMenuContext.Provider>
         </div>
         {footer}
       </div>

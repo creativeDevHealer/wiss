@@ -1,6 +1,26 @@
 import type { DetailPayload } from "../../src/components/meetings/detail";
 
+/** The bot's running transcript for the live mode: short turns, two languages. */
+export const liveSegments = [
+  ["Alon Aboksis", "אדיר."], ["Adir Cohen", "כן, אני כאן."], ["Alon Aboksis", "שומע אותי טוב?"],
+  ["Adir Cohen", "מצוין."], ["Adir Cohen", "בוא נעבור על ההשקה של יום ראשון."], ["Alon Aboksis", "Sure, let's start with the calendar flow."],
+  ["Alon Aboksis", "Google כבר עובד, Microsoft עדיין ממתין לאישור."], ["Noa Peretz", "מתי אנחנו מצפים לאישור של Microsoft?"],
+  ["Adir Cohen", "השבוע, אני מקווה."], ["Adir Cohen", "בינתיים נשיק עם Google בלבד."], ["Noa Peretz", "מקובל עליי."],
+].map(([speaker, text], i) => ({ id: `live-${i}`, start_ms: 4_000 + i * 3_200, end_ms: 4_000 + i * 3_200 + 2_600, text, speaker }));
+
 export function meetingFixture(mode = "video"): DetailPayload {
+  if (mode === "live") {
+    return {
+      session: {
+        id: "meeting-ui-test", workspace_id: "workspace-test", owner_user_id: "owner-test",
+        title: "Product sync / Onboarding release", source: "bot", platform: "meet", language: "he",
+        status: "capturing", failure_code: null, scheduled_at: null, started_at: "2026-09-23T09:00:00Z", created_at: "2026-09-23T09:00:00Z",
+        duration_seconds: null, has_video: false, summary_stale: false, diarized: null, folder_id: null, tags: [], can_write: true,
+      },
+      participants: [], summary: null, summary_versions: [], summary_run: null, actions: [], utterance_count: 0, utterances: [],
+      media_url: null, media_kind: "audio", can_download: false,
+    };
+  }
   const names = ["Maya Cohen", "Daniel Levy", "Tamar Bar", "Amit Shalev"];
   const lines = [
     "Let's review the onboarding release and agree on the next steps.",

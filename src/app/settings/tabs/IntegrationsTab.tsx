@@ -220,6 +220,11 @@ export function IntegrationsTab() {
                   {!configured ? (
                     <p className="mt-1 text-[0.75rem] text-[var(--muted)]">{t("cap.integrationsTab.notConfigured")}</p>
                   ) : null}
+                  {/* A plan without delivery sends nothing to a connected number
+                      (notify.ts), and its connect dialog cannot save one. */}
+                  {configured && r.kind === "whatsapp" && whatsapp.data && !whatsapp.data.plan.delivery ? (
+                    <p className="mt-1 text-[0.75rem] text-[var(--muted)]">{t("cap.whatsapp.errors.plan")}</p>
+                  ) : null}
                 </>
               }
               control={

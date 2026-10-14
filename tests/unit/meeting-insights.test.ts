@@ -85,3 +85,16 @@ test("unattributed speech remains in talk totals but cannot form a known speaker
   assert.equal(out.speakers.find(s => s.speaker === "unattributed")?.talkMs, 9000);
   assert.equal(meetingInsights([lines[1]]).longestMonologue, null);
 });
+
+test("each speaker's pace is their words over their own talk time, once there is enough of it", () => {
+  const words = (n: number) => Array.from({ length: n }, () => "מילה").join(" ");
+  const out = meetingInsights([line("a", 0, 30_000, words(60)), line("b", 30_000, 35_000, words(20)), line("a", 35_000, 65_000, words(90))]);
+  const a = out.speakers.find((s) => s.speaker === "a")!;
+  const b = out.speakers.find((s) => s.speaker === "b")!;
+  assert.equal(a.words, 150);
+  // 150 words in one minute of talk.
+  assert.equal(a.wpm, 150);
+  // Five seconds is too little to give a pace.
+  assert.equal(b.words, 20);
+  assert.equal(b.wpm, null);
+});

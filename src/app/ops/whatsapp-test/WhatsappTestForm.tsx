@@ -1,11 +1,8 @@
 "use client";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { toE164 } from "@/lib/phone";
-
-/** The operator key is kept for this tab only, so a reload does not ask again. */
-const KEY_STORAGE = "wiss.ops.cronSecret";
 
 type Outcome = { ok: boolean; status: number; title: string; body: unknown };
 
@@ -27,12 +24,6 @@ export function WhatsappTestForm() {
   const secretId = useId();
   const phoneId = useId();
 
-  useEffect(() => {
-    try {
-      setSecret(sessionStorage.getItem(KEY_STORAGE) ?? "");
-    } catch {}
-  }, []);
-
   const e164 = toE164(phone);
 
   const submit = async (event: FormEvent) => {
@@ -48,15 +39,9 @@ export function WhatsappTestForm() {
       });
       const body = (await res.json().catch(() => null)) as { error?: string; message_id?: string } | null;
       if (res.status === 401) {
-        try {
-          sessionStorage.removeItem(KEY_STORAGE);
-        } catch {}
         setOutcome({ ok: false, status: 401, title: "Wrong operator key.", body });
         return;
       }
-      try {
-        sessionStorage.setItem(KEY_STORAGE, secret);
-      } catch {}
       if (res.ok) {
         setOutcome({ ok: true, status: res.status, title: "Meta accepted the message. It should arrive within seconds.", body });
       } else {

@@ -173,6 +173,18 @@ export function monthRange(year: number, month: number): { from: string; to: str
 export const SYNC_WINDOW = "from-previous-month";
 
 /**
+ * The window a sync token is stored against: SYNC_WINDOW and the Jerusalem day
+ * it was listed on. The window's end moves with the clock, but a token only
+ * ever reports changes — a meeting that was past the end when the token was
+ * issued, and every later occurrence of a recurring one, is never listed by it.
+ * So the token lasts one day: the first sync of the next lists the window in
+ * full again, and its end has moved with the day.
+ */
+export function syncWindowKey(now: Date = new Date()): string {
+  return `${SYNC_WINDOW}@${dayKey(now)}`;
+}
+
+/**
  * Where a calendar listing starts: midnight in Jerusalem on the first of the
  * previous month. The month view shows meetings that already happened as well
  * as upcoming ones. Past meetings are shown and never dispatched (0046,

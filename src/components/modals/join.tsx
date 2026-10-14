@@ -6,7 +6,7 @@ import { CircleCheck, CircleX, Clock, Sparkles, TriangleAlert } from "@/componen
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Field, Input } from "@/components/ui/primitives";
-import { MeetMark, ZoomMark } from "@/components/icons/brands";
+import { MeetMark, TeamsMark, ZoomMark } from "@/components/icons/brands";
 import { useRecordingConsent } from "@/components/capture/ConsentDialog";
 import { LanguagePicker } from "@/components/capture/LanguagePicker";
 import { AssistantOverride, overridePayload, type AssistantOverrideValue } from "@/components/capture/AssistantOverride";
@@ -260,9 +260,8 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
               {submitting ? t("cap.join.sending") : t("cap.join.send")}
             </Button>
 
-            {/* The reference's platform line (21). Teams links are accepted too;
-                the invalid-link message names every supported platform. */}
-            <div className="flex items-center gap-4 border-t border-[var(--line)] pt-3.5 text-[0.75rem] text-[var(--muted)]">
+            {/* The reference's platform line (21): every platform a link is accepted from. */}
+            <div className="flex flex-wrap items-center gap-4 border-t border-[var(--line)] pt-3.5 text-[0.75rem] text-[var(--muted)]">
               <span className="inline-flex items-center gap-1.5">
                 <MeetMark size={15} />
                 <bdi>Google Meet</bdi>
@@ -270,6 +269,10 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
               <span className="inline-flex items-center gap-1.5">
                 <ZoomMark size={15} />
                 <bdi>Zoom</bdi>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <TeamsMark size={15} />
+                <bdi>Microsoft Teams</bdi>
               </span>
             </div>
 

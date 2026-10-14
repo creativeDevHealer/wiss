@@ -27,14 +27,14 @@ const compiled = await build({ entryPoints: ["tests/ui/meeting-detail-entry.tsx"
     build.onLoad({ filter: /.*/, namespace: "mock" }, ({ path }) => ({ loader: "js", resolveDir: process.cwd(), contents:
       path === "next/link" ? "import React from 'react'; export default function Link({href,children,...props}) { return React.createElement('a',{href,...props},children) }" :
       path === "next/navigation" ? "export const useRouter=()=>({push:()=>{}}); export const usePathname=()=>'/meetings/meeting-ui-test';" : `
-        import { meetingFixture } from './tests/ui/meeting-detail-fixture';
+        import { meetingFixture, liveSegments } from './tests/ui/meeting-detail-fixture';
         const mode = new URLSearchParams(location.search).get('mode') || 'video';
         const fixture = meetingFixture(mode);
         window.testCalls = [];
-        const store = { signedIn:true, user:{id: mode==='viewer'?'viewer-test':'owner-test'}, theme:'light', refreshSessions:async()=>{}, set:()=>{} };
+        const store = { signedIn:true, user:{id: mode==='viewer'?'viewer-test':'owner-test', displayName: mode==='live'?'Adir Cohen':'Maya Cohen'}, theme:'light', refreshSessions:async()=>{}, set:()=>{} };
         export const useStore=()=>store;
         export const API='/api/v1';
-        export class ApiError extends Error {};
+        export class ApiError extends Error { constructor(code='',meta={}){ super(code); this.code=code; this.meta=meta; } };
         export async function api(path, options={}) {
           window.testCalls.push({path,...options});
           if(path.includes('?include=utterances')) return structuredClone(fixture);
@@ -42,6 +42,9 @@ const compiled = await build({ entryPoints: ["tests/ui/meeting-detail-entry.tsx"
           if(path.endsWith('/share')) return {url:location.origin+'/s/test-share',mode:options.json.mode,expires_at:'2026-09-26T09:00:00Z',clip_status:null};
           if(path.endsWith('/silences')) return {status:'ready',silences:[]};
           if(path.startsWith('/utterances/')) return {text:options.json.text};
+          if(path.includes('/live?after_ms=')) return {status:'capturing',replace:true,segments:liveSegments};
+          if(path.endsWith('/assistant/events')) throw new ApiError('plan_required');
+          if(path.startsWith('/chat?')) return {data:[]};
           throw new Error('Unexpected fixture API call: '+path);
         }
       ` }));
@@ -89,6 +92,7 @@ try {
     ["desktop-he", 1440, 900, "he", "video"], ["narrow", 320, 740, "en", "audio"],
     ["no-recording", 390, 844, "en", "none"], ["viewer", 1280, 900, "en", "viewer"],
     ["desktop-dark", 1440, 900, "en", "audio"], ["failed", 390, 844, "en", "failed"],
+    ["live-he", 1440, 900, "he", "live"], ["live-mobile", 375, 812, "he", "live"], ["live-dark", 1440, 900, "en", "live"],
   ];
   for (const [name, width, height, locale, mode] of scenarios) {
     const page = await browser.newPage({ viewport: { width, height } });
@@ -98,10 +102,25 @@ try {
     await page.route("**/*", route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
     await page.goto(`${origin}/?locale=${locale}&mode=${mode}&theme=${name.includes("dark") ? "dark" : "light"}`);
     await expect(page.getByRole("heading", { name: "Product sync / Onboarding release" })).toBeVisible();
-    await expect(page.getByTestId("meeting-playback")).toBeVisible();
+    const playable = mode !== "none" && mode !== "failed" && mode !== "live";
+    // No recording, no player bar: nothing dead on screen.
+    await expect(page.getByTestId("meeting-playback")).toBeVisible({ visible: playable });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${name}: horizontal overflow`);
     const media = page.locator("video,audio");
-    if (mode !== "none" && mode !== "failed") {
+    if (mode === "live") {
+      // The live preview reads like the record: one paragraph per turn, the
+      // reader's own voice by name, talk time from the first line.
+      await expect(page.locator('#meeting-transcript [data-utt="live-10"]')).toBeAttached();
+      await page.getByRole("tab", { name: locale === "he" ? /תובנות/ : /Insights/ }).click();
+      await expect(page.getByRole("tabpanel").getByText("Noa Peretz", { exact: true })).toBeVisible();
+      await page.screenshot({ path: `${output}/${name}-insights.png`, fullPage: width < 768 });
+      await page.getByRole("tab", { name: locale === "he" ? /שאל את/ : /Ask/ }).click();
+      await page.screenshot({ path: `${output}/${name}-ask.png`, fullPage: width < 768 });
+      await page.getByRole("tab", { name: locale === "he" ? /סיכום/ : /Summary/ }).first().click();
+      // Live notes outside the plan: one quiet line, the questions so far still under it.
+      await expect(page.getByRole("note").filter({ hasText: locale === "he" ? "סיכום חי אינו כלול" : "Live notes aren't included" })).toBeVisible({ timeout: 9000 });
+      await expect(page.getByRole("tabpanel").getByText("Noa Peretz", { exact: true })).toBeVisible();
+    } else if (playable) {
       await expect.poll(() => media.evaluate(el => el.readyState)).toBeGreaterThanOrEqual(2);
       await page.getByTestId("meeting-playback").getByRole("button", { name: locale === "he" ? "ניגון" : "Play", exact: true }).click();
       await expect.poll(() => media.evaluate(el => el.currentTime)).toBeGreaterThan(0.1);
@@ -119,7 +138,6 @@ try {
         assert.equal(await media.evaluate(el => el.currentTime), before, "hiding video must retain playback position");
       }
     } else {
-      await expect(page.getByTestId("meeting-playback").getByRole("button", { name: "Play", exact: true })).toBeDisabled();
       await expect(page.getByText("No recording is available for this meeting", { exact: true })).toBeVisible();
     }
     if (name === "desktop-video") {
@@ -145,7 +163,7 @@ try {
     await page.screenshot({ path: `${output}/${name}.png`, fullPage: width < 768 });
     if (width < 768) {
       await page.getByRole("button", { name: locale === "he" ? "תמלול" : "Transcript", exact: true }).click();
-      await expect(page.locator('#meeting-transcript [data-utt="u0"]')).toBeVisible();
+      await expect(page.locator(`#meeting-transcript [data-utt="${mode === "live" ? "live-0" : "u0"}"]`)).toBeVisible();
       await page.locator('#meeting-transcript input[type="text"], #meeting-transcript input:not([type])').fill("Google");
       await expect(page.locator('#meeting-transcript mark').first()).toBeVisible();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

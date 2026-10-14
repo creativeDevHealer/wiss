@@ -35,7 +35,8 @@ const STRIPE_SCRIPT = "https://js.stripe.com https://*.js.stripe.com";
 
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' ${STRIPE_SCRIPT}${dev ? " 'unsafe-eval'" : ""}`,
+  // Stripe's list for embedded Checkout adds its checkout origin to Stripe.js's.
+  `script-src 'self' 'unsafe-inline' ${STRIPE_SCRIPT} https://checkout.stripe.com${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   // Google profile pictures arrive as avatar URLs after Google sign-in.
   `img-src 'self' data: blob: ${supabase} https://*.googleusercontent.com https://*.stripe.com`,
@@ -63,15 +64,19 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "X-Frame-Options", value: "DENY" },
-  // Sign-in redirects rather than opening popups, so no window needs a handle
-  // on this one; isolating it closes cross-window leaks such as tabnabbing.
-  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  // No other window keeps a handle on this one, which closes cross-window
+  // leaks such as tabnabbing. Popups this page opens keep theirs: a wallet in
+  // Stripe's embedded checkout (Google Pay outside Chrome, Link, PayPal)
+  // finishes in a popup that reports back to the form, and "same-origin"
+  // severs a popup from its opener.
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
   // The microphone and screen capture are what /record needs; payment lets
-  // Stripe's embedded checkout offer Apple Pay and Google Pay. Nothing else.
+  // Stripe's embedded checkout offer Apple Pay and Google Pay — in its frames
+  // on any of Stripe.js's origins, as frame-src allows. Nothing else.
   {
     key: "Permissions-Policy",
     value:
-      'camera=(), geolocation=(), payment=(self "https://js.stripe.com" "https://checkout.stripe.com"), microphone=(self), display-capture=(self)',
+      'camera=(), geolocation=(), payment=(self "https://js.stripe.com" "https://*.js.stripe.com" "https://checkout.stripe.com"), microphone=(self), display-capture=(self)',
   },
   ...(dev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
 ];

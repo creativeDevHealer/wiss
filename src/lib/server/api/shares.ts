@@ -31,7 +31,16 @@ import { BUCKETS, signRead } from "../storage";
  * full recording.
  */
 
-/** The session, through RLS — a row only if §5.1 grants this user access. */
+/**
+ * The session, through RLS — a row only if §5.1 grants this user access.
+ *
+ * `writable` is A1 or A2 (writable_session_ids, 0009): the owner, or an admin
+ * of the meeting's own workspace. That, not the workspace the caller happens to
+ * be acting in, is who may share and manage shares — the same rule the meeting
+ * page uses to offer Share, and the one PATCH /sessions/:id applies. A reader
+ * (A3 folder, A4 share) never may: a person given a meeting to read must not be
+ * able to turn it into a public link.
+ */
 async function readableSession(userId: string, sessionId: string) {
   const row = await withUser(userId, (db) =>
     db.maybe<{
@@ -41,9 +50,11 @@ async function readableSession(userId: string, sessionId: string) {
       owner_user_id: string;
       duration_seconds: number | null;
       has_media: boolean;
+      writable: boolean;
     }>(
       `select id, workspace_id, title, owner_user_id, duration_seconds,
-              (media_key is not null or playback_key is not null) as has_media
+              (media_key is not null or playback_key is not null) as has_media,
+              id in (select app.writable_session_ids()) as writable
          from app.sessions
         where id = $1 and deleted_at is null`,
       [sessionId],
@@ -89,7 +100,7 @@ export const POST_share = route(
     const title = field.optionalString(body, "title", { max: 200 }) ?? null;
 
     const session = await readableSession(principal.userId, params.id);
-    if (session.workspace_id !== principal.workspaceId) throw problem.forbidden();
+    if (!session.writable) throw problem.forbidden("Only the meeting's owner or a workspace admin can share it.");
     if (rangeStart !== null && session.duration_seconds && rangeStart >= session.duration_seconds * 1000 + 1000) {
       throw problem.validation("The clip starts after the recording ends.", { field: "range_start_ms" });
     }
@@ -155,7 +166,7 @@ export const POST_share = route(
     }
     await audit({
       actorUserId: principal.userId,
-      workspaceId: principal.workspaceId,
+      workspaceId: session.workspace_id,
       action: "session.shared",
       targetType: "session",
       targetId: session.id,
@@ -175,6 +186,10 @@ export const POST_share = route(
       url: link ? `${env.appUrl}/s/${link.token}` : `${env.appUrl}/meetings/${session.id}`,
       expires_at: expiresAt?.toISOString() ?? null,
       clip_status: clipPending ? "pending" : null,
+      // A person share reaches an address with an account at once (RLS A4 and
+      // a notification). An address without one is kept for when it signs up,
+      // and nothing is sent to it — the sharer has to pass the link on.
+      notified: !!grantee,
     };
   },
   { status: 201 },
@@ -184,13 +199,9 @@ export const POST_share = route(
 export const GET_shares = route(async ({ principal, params }) => {
   const session = await readableSession(principal.userId, params.id);
   // Everyone sees the shares they created; the owner and the admins *of the
-  // session's workspace* see all of them. principal.role is the caller's role
-  // in the workspace they are acting in — everyone is admin of their personal
-  // workspace — so the role only counts when that is the session's workspace.
-  // A recipient does not get a list of who else received the meeting.
-  const seesAll =
-    session.owner_user_id === principal.userId ||
-    (principal.role === "admin" && principal.workspaceId === session.workspace_id);
+  // session's workspace* (A1, A2) see all of them, whichever workspace they are
+  // acting in. A recipient does not get a list of who else received the meeting.
+  const seesAll = session.writable;
   const rows = await withService((db) =>
     // Tenant predicate: session and workspace, the session resolved through RLS.
     db.query(
@@ -210,19 +221,22 @@ export const GET_shares = route(async ({ principal, params }) => {
 /** DELETE /shares/:id — revokes a share at once; a public link stops working. */
 export const DELETE_share = route(async ({ principal, params }) => {
   requireWriter(principal);
-  // Tenant predicate: the share id; its workspace is then compared with the caller's.
+  // Tenant predicate: the share id; the caller is then checked against it and its session.
   const share = await withService((db) =>
-    // Looked up by id, then checked against the caller's workspace below.
+    // Looked up by id, then checked against the caller's access below.
     db.maybe<{ id: string; session_id: string; workspace_id: string; created_by: string }>(
       `select id, session_id, workspace_id, created_by from app.session_shares
         where id = $1 and revoked_at is null`,
       [params.id],
     ),
   );
-  if (!share || share.workspace_id !== principal.workspaceId) throw problem.notFound("share");
-  if (share.created_by !== principal.userId && principal.role !== "admin") {
-    const session = await readableSession(principal.userId, share.session_id);
-    if (session.owner_user_id !== principal.userId) throw problem.forbidden();
+  if (!share) throw problem.notFound("share");
+  // Its creator, or whoever may share the meeting (A1, A2 of the share's own
+  // workspace) — not "an admin of whatever workspace the caller is acting in".
+  if (share.created_by !== principal.userId) {
+    const session = await readableSession(principal.userId, share.session_id).catch(() => null);
+    if (!session || session.workspace_id !== share.workspace_id) throw problem.notFound("share");
+    if (!session.writable) throw problem.forbidden();
   }
 
   // Tenant predicate: the share id and the caller's workspace.
@@ -234,7 +248,7 @@ export const DELETE_share = route(async ({ principal, params }) => {
   );
   await audit({
     actorUserId: principal.userId,
-    workspaceId: principal.workspaceId,
+    workspaceId: share.workspace_id,
     action: "session.unshared",
     targetType: "session",
     targetId: share.session_id,

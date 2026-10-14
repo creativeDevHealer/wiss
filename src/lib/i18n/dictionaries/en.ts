@@ -793,7 +793,7 @@ export const en: Mirror<typeof he> = {
       sub: "{brand} connects to your calendar and makes sure every meeting ends in an accurate summary — and runs with full confidence while it happens.",
       one: {
         title: "Connect your calendar",
-        body: "A one-time sync with Google Meet or Zoom. {brand} works out on its own when to join your next meeting.",
+        body: "A one-time sync with Google Calendar or Outlook. {brand} works out on its own when to join your next meeting.",
         alt: "Connecting a calendar to {brand} in one click",
       },
       two: {

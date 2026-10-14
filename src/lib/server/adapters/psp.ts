@@ -320,6 +320,10 @@ function pageFields(input: CheckoutPage & { successUrl: string; cancelUrl: strin
     return_url: input.embedded.returnUrl,
     // Cards and wallets finish inside the form; only redirect-based methods leave.
     redirect_on_completion: "if_required",
+    // Link otherwise heads the form as a full-width button above the card —
+    // and above Apple Pay and Google Pay — wherever those wallets are not
+    // offered. Without it the device's own wallet, when it has one, is first.
+    "wallet_options[link][display]": "never",
   };
 }
 

@@ -645,6 +645,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               // is sent — never the stored state, which is never the number.
               // The opt-in form (components/delivery/WhatsAppOptIn) is the
               // primary path; this one stays for callers that pass a phone.
+              // A newly typed number is refused (422 consent_required) unless
+              // the caller also sends whatsapp_consent: true from a real tick.
               ...(patch.whatsapp !== undefined
                 ? {
                     deliver_whatsapp: patch.whatsapp,

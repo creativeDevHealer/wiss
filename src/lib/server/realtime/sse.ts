@@ -20,14 +20,16 @@ import { describeContext, isLive, loadContext } from "./pipeline";
  *     suggestion rows newer than it has sent — which both re-checks access
  *     (a revoked share ends the stream) and catches suggestions produced on
  *     another instance;
- *   - ends itself after five minutes. EventSource reconnects on its own; a
- *     bounded lifetime keeps a stream from outliving a serverless invocation
- *     silently, and every reconnect re-verifies access.
+ *   - ends itself after four and a half minutes. EventSource reconnects on
+ *     its own; a bounded lifetime keeps a stream from outliving a serverless
+ *     invocation silently, and every reconnect re-verifies access. It ends
+ *     short of the route's 300 s maxDuration: at exactly five minutes the host
+ *     killed it first ("Task timed out after 300 seconds", 2026-10-14).
  */
 
 const HEARTBEAT_MS = 15_000;
 const CATCHUP_MS = 4_000;
-const LIFETIME_MS = 5 * 60_000;
+const LIFETIME_MS = 270_000;
 
 interface SuggestionRow {
   id: string;

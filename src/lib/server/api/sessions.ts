@@ -264,13 +264,13 @@ export const GET_list = route(async ({ principal, url }) => {
       values,
     );
     // What a row's menu may offer, by the rules the actions themselves enforce:
-    // delete is DELETE /sessions/:id (A1 or A2, never a viewer); share is that
-    // and POST /sessions/:id/share's "the workspace the caller is acting in".
+    // delete is DELETE /sessions/:id (A1 or A2, never a viewer), and so is
+    // POST /sessions/:id/share — in whichever workspace the meeting lives.
     const writer = principal.role !== "viewer";
     const shaped = rows.rows.map(({ writable, ...row }) => ({
       ...row,
       can_manage: writer && writable,
-      can_share: writer && writable && row.workspace_id === principal.workspaceId,
+      can_share: writer && writable,
     }));
     return paginate(shaped, page.limit);
   });
@@ -469,7 +469,9 @@ export const GET_events = route(async ({ principal, params, request }) => {
       const opened = Date.now();
       let lastBeat = Date.now();
       let last = "";
-      while (!closed && Date.now() - opened < 5 * 60_000) {
+      // Ends short of the route's 300 s maxDuration, which otherwise killed the
+      // stream mid-poll ("Task timed out after 300 seconds"); EventSource reconnects.
+      while (!closed && Date.now() - opened < 270_000) {
         const state = await snapshot(principal.userId, params.id).catch(() => undefined);
         if (state === null) {
           send("event: gone\ndata: {}\n\n");

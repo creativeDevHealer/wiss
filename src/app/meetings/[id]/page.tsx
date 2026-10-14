@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { MeetingDetailRouteLoading } from "@/components/skeletons/routes";
 import {
   ConfirmDeleteDialog,
@@ -16,8 +16,8 @@ import { useMeetingDetail } from "@/components/meetings/useMeetingDetail";
 import { StageProgress } from "@/components/meetings/StageProgress";
 import { MediaPlayer, type PlayerHandle } from "@/components/meetings/MediaPlayer";
 import { TranscriptPane } from "@/components/meetings/TranscriptPane";
-import { LiveTranscriptPanel } from "@/components/record/LiveAssistant";
-import { LiveNotes } from "@/components/meetings/LiveNotes";
+import { LiveNotes, LiveQuestions } from "@/components/meetings/LiveNotes";
+import { liveUtterances } from "@/components/meetings/transcriptBlocks";
 import { useSessionLiveTranscript } from "@/lib/useLiveTranscript";
 import { SummaryPanel } from "@/components/meetings/SummaryPanel";
 import { ActionItemsPanel } from "@/components/meetings/ActionItems";
@@ -182,16 +182,34 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
 
   const seek = useCallback((ms: number) => player.current?.seek(ms, true), []);
 
+  const hasTranscript = ws.utterances.length > 0;
+  const status = String(ws.status);
+  const preTranscript = PRE_TRANSCRIPT.includes(status) && !hasTranscript;
+  const capturing = ["joining", "waiting_room", "capturing"].includes(status);
+  // While the meeting is heard, and until its transcript of record is made
+  // from the recording, the transcript column shows the live one: provisional,
+  // then replaced by the full transcript once processing ends.
+  const live = useSessionLiveTranscript(ws.id, preTranscript && (ws.source === "bot" || ws.source === "browser"), 1_500);
+  const showLive = preTranscript && (live.lines.length > 0 || capturing);
+  // The live lines as transcript lines, so the transcript, the talk time and
+  // the questions read them exactly as they will read the transcript of record.
+  const liveLines = useMemo(() => liveUtterances(live.lines, ws.participants), [live.lines, ws.participants]);
+  const lines = showLive ? liveLines : ws.utterances;
+  const insightsSource = useMemo(
+    () => ({ participants: ws.participants, utterances: lines, durationSeconds: ws.durationSeconds }),
+    [ws.participants, lines, ws.durationSeconds],
+  );
+
   /** A citation: the transcript scrolls to the line, and the recording to its moment. */
   const cite = useCallback(
     (uid: string) => {
-      const u = ws.utterances.find((x) => x.id === uid);
+      const u = lines.find((x) => x.id === uid);
       if (!u) return;
       setFocus({ id: uid, nonce: Date.now() });
       setMobilePane("transcript");
       player.current?.seek(u.startMs);
     },
-    [ws.utterances],
+    [lines],
   );
 
   // /meetings/:id?u=<utterance> — a cross-meeting answer's or a task's
@@ -320,14 +338,6 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
     }
   }
 
-  const hasTranscript = ws.utterances.length > 0;
-  const status = String(ws.status);
-  const preTranscript = PRE_TRANSCRIPT.includes(status) && !hasTranscript;
-  // While the meeting is heard, and until its transcript of record is made
-  // from the recording, the transcript column shows the live one: provisional,
-  // then replaced by the full transcript once processing ends.
-  const live = useSessionLiveTranscript(ws.id, preTranscript && (ws.source === "bot" || ws.source === "browser"), 1_500);
-  const showLive = preTranscript && (live.lines.length > 0 || ["joining", "waiting_room", "capturing"].includes(status));
   const summarising = status === "transcribed" || status === "summarising";
   const failed = status === "failed";
   const cancelled = status === "cancelled";
@@ -405,6 +415,13 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
     notes.push(
       <p key="bot" role="note" className={note}>
         {t("mtg.workspace.botTranscript")}
+      </p>,
+    );
+  } else if (!detail.mediaUrl && !preTranscript && !cancelled) {
+    // No player bar with nothing to play: one quiet line says why instead.
+    notes.push(
+      <p key="no-media" role="note" className={note}>
+        {t("mtg.player.noRecording")}
       </p>,
     );
   }
@@ -590,10 +607,11 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
             className={`grid size-9 place-items-center rounded-lg border ${showVideo ? "border-[var(--color-brand-300)] bg-[var(--tint-brand)] text-[var(--accent-brand)]" : "border-[var(--line)] text-[var(--muted)]"}`}>
             <Video size={18} /><span className="sr-only">{t("mtg.workspace.video")}</span>
           </button> : null}
-          <Button size="sm" variant="secondary" disabled={!detail.mediaUrl} onClick={() => player.current?.toggle()}
-            title={!detail.mediaUrl ? t("mtg.player.noRecording") : undefined} icon={playing ? <Pause size={16} /> : <Play size={16} />}>
+          {/* Play only when there is something to play — never a dead button mid-meeting. */}
+          {detail.mediaUrl ? <Button size="sm" variant="secondary" onClick={() => player.current?.toggle()}
+            icon={playing ? <Pause size={16} /> : <Play size={16} />}>
             {playing ? t("mtg.player.pause") : t("mtg.player.play")}
-          </Button>
+          </Button> : null}
           {ws.canWrite ? <Button size="sm" icon={<Share2 size={16} />} onClick={() => setDialog("share")}>{t("mtg.common.share")}</Button> : null}
           <MeetingMenu label={t("mtg.row.menu", { title })} items={items} />
         </div>
@@ -610,14 +628,18 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <aside aria-label={t("mtg.workspace.tabInsights")} className="hidden w-[14rem] shrink-0 overflow-y-auto border-e border-[var(--line)] bg-[var(--page)] px-4 py-5 xl:block">
-            <h2 className="mb-3 flex items-center gap-2 text-[0.8125rem] font-bold text-[var(--ink)]"><BarChart size={17} className="text-[var(--accent-brand)]" />{t("mtg.workspace.tabInsights")}</h2>
-            <InsightsPanel ws={ws} onCite={cite} compact />
-            {ws.tags.length ? <div className="mt-6 flex flex-wrap gap-1.5 border-t border-[var(--line)] pt-4">{ws.tags.map(tag => <span key={tag} className="rounded bg-[var(--tint-brand)] px-2 py-1 text-[0.6875rem] text-[var(--accent-brand)]">#{tag}</span>)}</div> : null}
-          </aside>
+          {/* The speaker rail, as Fireflies has it: talk time per speaker from
+              the first live line on, the figures under it. Nothing to show,
+              no rail — never a second, empty "insights". */}
+          {lines.length || ws.tags.length ? (
+            <aside aria-label={t("mtg.insights.talkTime")} className="hidden w-[16rem] shrink-0 overflow-y-auto scroll-thin border-e border-[var(--line)] bg-[var(--page)] px-3 py-5 xl:block">
+              <InsightsPanel ws={insightsSource} onCite={cite} compact live={showLive} />
+              {ws.tags.length ? <div className={`flex flex-wrap gap-1.5 ${lines.length ? "mt-5 border-t border-[var(--line)] pt-4" : ""}`}>{ws.tags.map(tag => <span key={tag} className="rounded bg-[var(--tint-brand)] px-2 py-1 text-[0.6875rem] text-[var(--accent-brand)]">#{tag}</span>)}</div> : null}
+            </aside>
+          ) : null}
           {/* Main panel — inline start. */}
           <section id="meeting-notes" aria-label={t("mtg.workspace.panelLabel")} className={`${mobilePane === "notes" ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col`}>
-            {ws.mediaKind === "video" ? <div className={showVideo ? "shrink-0 border-b border-[var(--line)] bg-black" : "hidden"}>
+            {ws.mediaKind === "video" ? <div className={showVideo && detail.mediaUrl ? "shrink-0 border-b border-[var(--line)] bg-black" : "hidden"}>
               <div ref={setVideoTarget} className="mx-auto aspect-video max-h-[34dvh] w-full" data-testid="meeting-video" />
             </div> : null}
             {preTranscript && !cancelled ? (
@@ -686,7 +708,10 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               {/* While the meeting is heard, the summary tab shows its live notes;
                   the summary of record replaces them once the recording is processed. */}
               {tab === "summary" && showLive && ws.canWrite ? (
-                <LiveNotes sessionId={ws.id} lines={live.lines} live={["joining", "waiting_room", "capturing"].includes(status)} />
+                <div className="space-y-5">
+                  <LiveNotes sessionId={ws.id} lines={live.lines} live={capturing} />
+                  <LiveQuestions utterances={liveLines} participants={ws.participants} onCite={cite} />
+                </div>
               ) : null}
               {tab === "summary" && !(showLive && ws.canWrite) && (
                 <SummaryPanel
@@ -707,7 +732,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                 />
               )}
               {tab === "ask" && <ChatPanel sessionId={ws.id} enabled={hasTranscript} onCite={cite} />}
-              {tab === "insights" && <InsightsPanel ws={ws} onCite={cite} />}
+              {tab === "insights" && <InsightsPanel ws={insightsSource} onCite={cite} live={showLive} />}
             </div>
           </section>
 
@@ -718,14 +743,23 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
             className={`${mobilePane === "transcript" ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col border-[var(--line)] lg:w-[22rem] lg:flex-none lg:border-s 2xl:w-[26rem]`}
           >
             {/* FR-MTG-001/002/010: the recording — audio, or video — with speed and skip-silence. */}
-            <h2 className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-4 text-[0.9375rem] font-bold text-[var(--ink)]">
-              <FileText size={18} className="text-[var(--accent-brand)]" />
-              {t("mtg.common.transcript")}
-            </h2>
-            {showLive ? (
-              <LiveTranscriptPanel lines={live.lines} liveState={live.state === "error" ? "unavailable" : "listening"} className="flex-1" />
-            ) : <TranscriptPane
-              utterances={ws.utterances}
+            <div className="shrink-0 px-4 pb-3 pt-4">
+              <h2 className="flex items-center gap-2 text-[0.9375rem] font-bold text-[var(--ink)]">
+                <FileText size={18} className="text-[var(--accent-brand)]" />
+                {t("mtg.common.transcript")}
+                {showLive ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-danger-soft)] px-2 py-0.5 text-[0.6875rem] font-bold text-[var(--color-danger)]">
+                    <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-[var(--color-danger)]" />
+                    {t("mtg.insights.live")}
+                  </span>
+                ) : null}
+              </h2>
+              {/* ADR-03: the live text is a preview; the record is made from the recording. */}
+              {showLive ? <p className="mt-0.5 text-[0.6875rem] leading-4 text-[var(--faint)]">{t("cap.liveAssistant.transcript.provisional")}</p> : null}
+            </div>
+            {/* One transcript for both: the live preview reads exactly as the record will. */}
+            <TranscriptPane
+              utterances={lines}
               participants={ws.participants}
               currentMs={currentMs}
               playing={playing}
@@ -734,15 +768,23 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               onEdit={editUtterance}
               onRename={setRenaming}
               focus={focus}
-            />}
+              language={ws.language}
+              live={showLive}
+              empty={showLive ? (
+                <p role="status" className="flex items-center gap-2 px-4 py-3 text-[0.75rem] text-[var(--muted)]">
+                  {live.state === "error" ? t("cap.liveAssistant.transcript.unavailable") : <><Spinner size={12} /> {t("cap.liveAssistant.transcript.listening")}</>}
+                </p>
+              ) : undefined}
+            />
           </section>
         </div>
       </main>
-      <div className="z-20 shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-2 shadow-[0_-2px_12px_#00000006] lg:px-5" data-testid="meeting-playback">
+      {/* The player bar only when there is a recording; mounted either way, so
+          the handle and the video's place survive the recording arriving. */}
+      <div className={`z-20 shrink-0 border-t border-[var(--line)] bg-[var(--surface)] px-2 shadow-[0_-2px_12px_#00000006] lg:px-5 ${detail.mediaUrl ? "" : "hidden"}`} data-testid="meeting-playback">
         <MediaPlayer ref={player} sessionId={ws.id} src={detail.mediaUrl} kind={ws.mediaKind}
           videoTarget={videoTarget} durationMs={ws.durationSeconds * 1000} canDownload={ws.canDownload}
           onTime={setCurrentMs} onPlayingChange={setPlaying} onMediaError={detail.refreshMedia} />
-        {!detail.mediaUrl && !preTranscript ? <p className="px-4 pb-2 text-[0.75rem] text-[var(--muted)]">{t("mtg.player.noRecording")}</p> : null}
       </div>
 
       <ShareDialog

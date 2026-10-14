@@ -198,13 +198,11 @@ export const platformHe = {
     accept: "קראתי ואני מסכים/ה ל{terms} ול{privacy}.",
     termsLink: "תנאי השימוש",
     privacyLink: "מדיניות הפרטיות",
-    openingPayment: "פותח את דף התשלום…",
     switchTo: "מעבר ל־{plan}",
-    enterCard: "להזנת כרטיס — בלי חיוב היום",
-    continueSecure: "המשך לתשלום מאובטח",
+    acceptToPay: "אחרי האישור, טופס התשלום ייפתח כאן.",
     savedCardNote: "החיוב בכרטיס שכבר שמור אצל ספק התשלום.",
     hostedNote:
-      "פרטי הכרטיס מוזנים בדף המאובטח של ספק התשלום ואינם עוברים בשרתים שלנו. אותו סכום ואותו תאריך יוצגו שם, ליד כפתור התשלום.",
+      "פרטי הכרטיס מוזנים בטופס המאובטח של ספק התשלום ואינם עוברים בשרתים שלנו. אותו סכום ואותו תאריך יוצגו בו, ליד כפתור התשלום.",
   },
   invoice: {
     notFound: "המסמך לא נמצא.",
@@ -1107,13 +1105,11 @@ export const platformEn: Mirror<typeof platformHe> = {
     accept: "I have read and agree to the {terms} and the {privacy}.",
     termsLink: "terms of use",
     privacyLink: "privacy policy",
-    openingPayment: "Opening the payment page…",
     switchTo: "Switch to {plan}",
-    enterCard: "Enter card — no charge today",
-    continueSecure: "Continue to secure payment",
+    acceptToPay: "Once you accept, the payment form opens here.",
     savedCardNote: "Charged to the card already saved with the payment provider.",
     hostedNote:
-      "You enter your card on the payment provider's secure page, and it never passes through our servers. The same amount and date are shown there, next to the pay button.",
+      "You enter your card in the payment provider's secure form, and it never passes through our servers. The same amount and date are shown in it, next to the pay button.",
   },
   invoice: {
     notFound: "Document not found.",

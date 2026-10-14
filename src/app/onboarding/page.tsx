@@ -3,12 +3,12 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { OnboardingRouteLoading } from "@/components/skeletons/routes";
-import { Check, ChevronDown, Mail } from "@/components/icons";
+import { Check, ChevronDown, Mail, WhatsApp } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
 import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
-import { GCalMark, GoogleG, OutlookMark, WhatsAppMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, GoogleG, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { toE164 } from "@/lib/phone";
@@ -422,7 +422,9 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
             ? {
                 deliver_whatsapp: true,
                 ...(e164 ? { phone_e164: e164 } : {}),
-                whatsapp_consent: true,
+                // Only a tick is consent evidence. Re-saving the number already
+                // on file without one keeps its consent and claims no new one.
+                ...(consent ? { whatsapp_consent: true } : {}),
                 consent_surface: "onboarding",
               }
             : hadWhatsapp
@@ -679,7 +681,12 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
                 tone="brand"
               />
               <DeliveryCard
-                icon={<WhatsAppMark size={36} />}
+                icon={
+                  // The same tile as email beside it, in WhatsApp's green, not the full logo.
+                  <span className="grid size-9 place-items-center rounded-lg bg-[color-mix(in_oklab,#25D366_16%,var(--surface))]">
+                    <WhatsApp size={19} className="text-[#1DA851]" />
+                  </span>
+                }
                 title={t("onboarding.delivery.whatsapp")}
                 description={t("onboarding.delivery.whatsappDesc")}
                 selected={a.deliver_whatsapp}

@@ -7,6 +7,7 @@
  * page resolves each line's speaker (a participant, or a diarization label)
  * before it comes here; names and colours stay with the page.
  */
+import { wordCount } from "./transcriptBlocks";
 
 export interface InsightLine {
   id: string;
@@ -22,6 +23,9 @@ export interface SpeakerShare {
   talkMs: number;
   /** Of all the talk time, 0–1. */
   share: number;
+  words: number;
+  /** Words a minute of their own talk; null below WPM_MIN_MS, where it would mislead. */
+  wpm: number | null;
 }
 
 export interface Monologue {
@@ -45,6 +49,9 @@ export interface MeetingInsights {
 // and Latin marks are the same character; the full-width and Arabic ones too.
 const QUESTION_END = /[?？؟]["'”’»)\]]*$/;
 
+/** Talk shorter than this has no speaking pace worth showing. */
+export const WPM_MIN_MS = 10_000;
+
 /** A line that ends in a question mark. */
 export function isQuestion(text: string): boolean {
   return QUESTION_END.test(text.trim());
@@ -52,11 +59,13 @@ export function isQuestion(text: string): boolean {
 
 /**
  * The insights for a transcript, in the order it was spoken. Talk time is the
- * sum of each speaker's line lengths. A monologue is a run of consecutive
- * lines by one identified speaker, allowing pauses of at most 2.5 seconds.
+ * sum of each speaker's line lengths; the pace is their words over it. A
+ * monologue is a run of consecutive lines by one identified speaker, allowing
+ * pauses of at most 2.5 seconds.
  */
 export function meetingInsights(lines: readonly InsightLine[]): MeetingInsights {
   const talk = new Map<string, number>();
+  const words = new Map<string, number>();
   let first = Infinity;
   let last = -Infinity;
   let questions = 0;
@@ -67,6 +76,7 @@ export function meetingInsights(lines: readonly InsightLine[]): MeetingInsights 
   for (const line of lines) {
     const ms = Math.max(0, line.endMs - line.startMs);
     talk.set(line.speaker, (talk.get(line.speaker) ?? 0) + ms);
+    words.set(line.speaker, (words.get(line.speaker) ?? 0) + wordCount(line.text));
     first = Math.min(first, line.startMs);
     last = Math.max(last, line.endMs);
     if (isQuestion(line.text)) questions++;
@@ -87,7 +97,16 @@ export function meetingInsights(lines: readonly InsightLine[]): MeetingInsights 
 
   const total = [...talk.values()].reduce((sum, ms) => sum + ms, 0);
   const speakers = [...talk.entries()]
-    .map(([speaker, talkMs]) => ({ speaker, talkMs, share: total > 0 ? talkMs / total : 0 }))
+    .map(([speaker, talkMs]) => {
+      const said = words.get(speaker) ?? 0;
+      return {
+        speaker,
+        talkMs,
+        share: total > 0 ? talkMs / total : 0,
+        words: said,
+        wpm: talkMs >= WPM_MIN_MS ? Math.round(said / (talkMs / 60_000)) : null,
+      };
+    })
     .sort((a, b) => b.talkMs - a.talkMs);
 
   return {

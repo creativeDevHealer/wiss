@@ -58,6 +58,15 @@ const EXPIRY: { hours: number; label: TKey }[] = [
   { hours: 720, label: "mtg.share.expiry720" },
 ];
 
+interface ShareResult {
+  url: string;
+  mode: "person" | "link";
+  expires_at: string | null;
+  clip_status: string | null;
+  /** A person share: false when the address has no account yet, so nobody was told. */
+  notified?: boolean;
+}
+
 const CLIP_STATUS: Record<string, TKey> = {
   pending: "mtg.share.clipPending",
   ready: "mtg.share.clipReady",
@@ -89,18 +98,14 @@ export function ShareDialog({
   const [clipTitle, setClipTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{
-    url: string;
-    mode: "person" | "link";
-    expires_at: string | null;
-    clip_status: string | null;
-  } | null>(null);
+  const [result, setResult] = useState<ShareResult | null>(null);
   const [shares, setShares] = useState<ShareRow[]>([]);
   const [copied, setCopied] = useState(false);
 
   useReseed(open, () => {
     setMode(clip ? "link" : "person");
     setEmail("");
+    setHours(72);
     setResult(null);
     setError(null);
     setCopied(false);
@@ -138,7 +143,7 @@ export function ShareDialog({
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ url: string; mode: "person" | "link"; expires_at: string | null; clip_status: string | null }>(
+      const res = await api<ShareResult>(
         `/sessions/${sessionId}/share`,
         {
           method: "POST",
@@ -218,7 +223,9 @@ export function ShareDialog({
                   // go stale on a page left open, and the hour matters.
                   until: result.expires_at ? formatLongDateTime(result.expires_at, t.locale) : t("mtg.share.untilRevoked"),
                 })
-              : t("mtg.share.sharedWith", { email: email.trim() })}
+              : result.notified === false
+                ? t("mtg.share.sharedWithNoAccount", { email: email.trim() })
+                : t("mtg.share.sharedWith", { email: email.trim() })}
           </p>
           {result.clip_status === "pending" ? (
             <p role="status" className="inline-flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">

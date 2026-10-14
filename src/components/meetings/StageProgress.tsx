@@ -89,7 +89,15 @@ export function StageProgress({
         title={recording ? undefined : t("mtg.progress.canClose")}
         className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] px-4 py-3"
       >
-        <Spinner size={16} />
+        {/* Recording is a state, not a wait: a pulsing dot, the spinner for the rest. */}
+        {recording ? (
+          <span aria-hidden className="relative grid size-4 shrink-0 place-items-center">
+            <span className="absolute inset-0 animate-ping rounded-full motion-reduce:animate-none bg-[var(--color-danger)] opacity-30" />
+            <span className="size-2.5 rounded-full bg-[var(--color-danger)]" />
+          </span>
+        ) : (
+          <Spinner size={16} />
+        )}
         {/* NFR-013: progress is announced, not only drawn. */}
         <div aria-live="polite" className="min-w-0 flex-1">
           <p className="text-[0.875rem] font-bold text-[var(--ink)]">{label}</p>

@@ -302,6 +302,14 @@ export const PATCH_preferences = route(async ({ principal, request }) => {
         // the client does (lib/phone.ts). A masked placeholder or nothing at
         // all keeps the number already on file.
         let phone = typed && !typed.includes("•") ? toE164(typed) : null;
+        // A new number is a new opt-in: only the number already on file may be
+        // kept without the checkbox. FR-DLV-021
+        if (phone && body.whatsapp_consent !== true) {
+          throw problem.validation("WhatsApp delivery needs your explicit consent.", {
+            field: "whatsapp_consent",
+            code: "consent_required",
+          });
+        }
         let enc: Buffer | null = null;
         if (!phone) {
           if (typed && !typed.includes("•")) {

@@ -147,6 +147,7 @@ test("an embedded checkout asks for Stripe's form in the page and returns its cl
     assert.equal(form.get("ui_mode"), "embedded");
     assert.equal(form.get("return_url"), RETURN);
     assert.equal(form.get("redirect_on_completion"), "if_required");
+    assert.equal(form.get("wallet_options[link][display]"), "never");
     // Stripe rejects success_url and cancel_url on an embedded session.
     assert.equal(form.get("success_url"), null);
     assert.equal(form.get("cancel_url"), null);
