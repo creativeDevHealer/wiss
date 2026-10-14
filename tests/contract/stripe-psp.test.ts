@@ -730,3 +730,27 @@ test("invoice.paid names the charged price; pending_update_applied is a subscrip
   const applied = psp().normalizeEvent("customer.subscription.pending_update_applied", { data: { object: fixture("stripe", "subscription") } });
   assert.equal(applied.type, "subscription.changed");
 });
+
+test("normalizeEvent carries an invoice's billing_reason on payment failure, so a failed switch is told from a failed renewal", () => {
+  // The newer shape: the subscription sits under parent.subscription_details.
+  const failed = (reason: string) =>
+    psp().normalizeEvent("invoice.payment_failed", {
+      data: {
+        object: {
+          id: "in_1Q",
+          customer: CUS,
+          billing_reason: reason,
+          parent: { subscription_details: { subscription: SUB, metadata: { workspace_id: WS } } },
+        },
+      },
+    });
+  assert.deepEqual(failed("subscription_update"), {
+    type: "invoice.payment_failed",
+    invoiceId: "in_1Q",
+    customerId: CUS,
+    subscriptionId: SUB,
+    billingReason: "subscription_update",
+    metadata: { workspace_id: WS },
+  });
+  assert.equal((failed("subscription_cycle") as { billingReason: string }).billingReason, "subscription_cycle");
+});

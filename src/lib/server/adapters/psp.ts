@@ -138,6 +138,12 @@ export type PspEvent =
       invoiceId: string;
       customerId: string | null;
       subscriptionId: string | null;
+      /**
+       * Stripe's billing_reason: "subscription_cycle" is a renewal that failed;
+       * "subscription_update" is a plan switch whose payment failed, which
+       * leaves the subscription exactly as it was.
+       */
+      billingReason: string | null;
       metadata: Record<string, string>;
     }
   | {
@@ -836,6 +842,7 @@ function stripeProvider(): PaymentProvider {
             invoiceId: str(o.id) ?? "",
             customerId: idOf(o.customer),
             subscriptionId: idOf(o.subscription) ?? idOf(parent.subscription),
+            billingReason: str(o.billing_reason),
             metadata: {
               ...meta(parent.metadata),
               ...meta((o.subscription_details as Obj | undefined)?.metadata),

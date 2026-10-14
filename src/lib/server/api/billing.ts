@@ -1279,6 +1279,17 @@ async function applyEvent(
     }
 
     case "invoice.payment_failed": {
+      // Only a renewal that failed puts the subscription at risk. A plan
+      // switch's invoice (a pending update) that failed — Radar blocked the
+      // 14 October switch — leaves the subscription as it was, trial included;
+      // marking it past_due made the next switch skip ending the trial, and
+      // Business was applied inside the Pro trial for nothing. The switch's own
+      // dialog says it failed; the subscription's real state arrives with its
+      // own events either way. A first payment (subscription_create) is the
+      // same: the subscription reports itself incomplete.
+      if (event.billingReason === "subscription_update" || event.billingReason === "subscription_create") {
+        return "switch_payment_failed";
+      }
       await db.query(
         `update app.subscriptions set status = 'past_due', updated_at = $2
           where workspace_id = $1 and updated_at < $2
