@@ -388,6 +388,10 @@ export function PaymentForm({
       }
     }
     let result: StripeCheckoutConfirmResult | null = null;
+    // A throw (an IntegrationError, a network failure) is not a decline: it was
+    // swallowed into the generic line, which hid the one sentence that says
+    // what went wrong. Kept, logged, and shown under the generic line.
+    let thrown: string | null = null;
     try {
       result = await actions.confirm({
         // Cards and wallets finish here; a bank redirect comes back marked.
@@ -395,9 +399,12 @@ export function PaymentForm({
         returnUrl: new URL(returnUrlRef.current, window.location.href).toString(),
         ...(expressEvent ? { expressCheckoutConfirmEvent: expressEvent } : {}),
       });
-    } catch {
+    } catch (err) {
+      console.error("[checkout] confirm threw", err);
+      thrown = err instanceof Error && err.message ? err.message : String(err);
       result = null;
     }
+    if (result?.type === "error") console.error("[checkout] confirm refused", result.error);
     payingRef.current = false;
     setFrameBusy(false);
     if (result?.type === "success") {
@@ -406,7 +413,8 @@ export function PaymentForm({
       return;
     }
     // Stripe's own sentence, already in the interface language.
-    setError(result?.error.message || t("plat.checkout.payError.generic"));
+    const generic = t("plat.checkout.payError.generic");
+    setError(result?.error.message || (thrown ? `${generic} (${thrown})` : generic));
     setPaying(false);
   }
   // The wallet confirms through the element's own event, wired once.
