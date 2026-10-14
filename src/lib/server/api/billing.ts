@@ -277,10 +277,13 @@ async function classifyItems(
 }
 
 /**
- * The card form in a dialog on this site when the browser can load the
- * provider's script (a publishable key is configured and the client did not ask
- * for the hosted page, as it does when an ad blocker stops that script), and
- * the provider's hosted page otherwise. Either way the webhook applies the result.
+ * This site's own payment form (the provider's card fields and wallet buttons
+ * inside it) when the browser can load the provider's script — a publishable
+ * key is configured and the client did not ask for the hosted page, as it does
+ * when an ad blocker stops that script — and the provider's hosted page
+ * otherwise. Either way the webhook applies the result. The return path is
+ * where a payment method that leaves the page (a bank redirect) comes back to;
+ * the form passes the page it was opened on instead, and this is the fallback.
  */
 function checkoutPage(hosted: boolean, returnPath: string) {
   return !hosted && env.pspPublishableKey ? { embedded: { returnUrl: `${env.appUrl}${returnPath}` } } : {};
@@ -529,7 +532,7 @@ export const POST_topup = route(
       },
       submitMessage: `השעות תקפות עד ${lastDay} ואינן עוברות לחודש הבא, גם אם לא נוצלו.`,
       // The page kind is part of the request, so it is part of the key.
-      idempotencyKey: `topup:${principal.workspaceId}:${hours}:${hosted ? "hosted" : "embedded"}:${Math.floor(Date.now() / 60_000)}`,
+      idempotencyKey: `topup:${principal.workspaceId}:${hours}:${hosted ? "hosted" : "elements"}:${Math.floor(Date.now() / 60_000)}`,
     });
 
     await audit({

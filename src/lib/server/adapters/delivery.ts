@@ -53,9 +53,22 @@ export function escapeHtml(text: string): string {
   );
 }
 
-/** Wraps Latin and numeric runs so a bidi-naive client cannot reorder them. */
+const LATIN_RUN = /[A-Za-z0-9][A-Za-z0-9 .,:/@_+-]*[A-Za-z0-9]|[A-Za-z0-9]/g;
+
+/**
+ * Wraps Latin and numeric runs so a bidi-naive client cannot reorder them.
+ * The runs are found in the raw text and each piece escaped on its own:
+ * escaping first let the digits of an entity count as a run, so "workspace's"
+ * went out as "&#<bdi>39</bdi>;" and showed as a literal &#39;.
+ */
 export function isolateRuns(text: string): string {
-  return escapeHtml(text).replace(/([A-Za-z0-9][A-Za-z0-9 .,:/@_+-]*[A-Za-z0-9]|[A-Za-z0-9])/g, "<bdi>$1</bdi>");
+  let html = "";
+  let last = 0;
+  for (const m of text.matchAll(LATIN_RUN)) {
+    html += `${escapeHtml(text.slice(last, m.index))}<bdi>${escapeHtml(m[0])}</bdi>`;
+    last = m.index + m[0].length;
+  }
+  return html + escapeHtml(text.slice(last));
 }
 
 interface Palette {

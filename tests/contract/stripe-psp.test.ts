@@ -21,7 +21,7 @@ import "./env/stripe-psp";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { psp, verifyStripeSignature } from "../../src/lib/server/adapters/psp";
+import { ELEMENTS_API_VERSION, psp, verifyStripeSignature } from "../../src/lib/server/adapters/psp";
 import { PspError } from "../../src/lib/server/stripe";
 import { fixture, formBody, rejection, withFetch } from "./harness";
 
@@ -124,18 +124,19 @@ test("createPaymentCheckout prices inline in lower-case currency and keeps the c
   });
 });
 
-test("an embedded checkout asks for Stripe's form in the page and returns its client secret", async () => {
-  // Stripe's embedded session: no hosted url, a client secret for Stripe.js.
-  const embedded = {
+test("a checkout paid on this site is an Elements session at its own Stripe-Version, returning the client secret", async () => {
+  // Stripe's Elements session (ui_mode "elements"): no hosted url, a client
+  // secret for Stripe.js's initCheckoutElementsSdk.
+  const elements = {
     ...(fixture("stripe", "checkout-session") as Record<string, unknown>),
-    ui_mode: "embedded",
+    ui_mode: "elements",
     url: null,
     client_secret: "cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ_secret_Zyx987",
   };
   const RETURN = "https://app.wiss.test/settings?tab=billing&checkout=success";
   await withFetch([
-    { method: "POST", url: `${API}/checkout/sessions`, response: { json: embedded } },
-    { method: "POST", url: `${API}/checkout/sessions`, response: { json: embedded } },
+    { method: "POST", url: `${API}/checkout/sessions`, response: { json: elements } },
+    { method: "POST", url: `${API}/checkout/sessions`, response: { json: elements } },
   ], async (mock) => {
     const result = await psp().createSubscriptionCheckout({ ...CHECKOUT_INPUT, embedded: { returnUrl: RETURN } });
     assert.deepEqual(result, {
@@ -143,30 +144,64 @@ test("an embedded checkout asks for Stripe's form in the page and returns its cl
       url: null,
       clientSecret: "cs_test_a1B2c3D4e5F6g7H8i9J0kLmNoPqRsTuVwXyZ_secret_Zyx987",
     });
+    // "elements" exists only from dahlia, the release @stripe/stripe-js 9
+    // loads; this request alone leaves the pinned version.
+    assert.equal(mock.calls[0].headers["stripe-version"], "2026-03-25.dahlia");
+    assert.equal(ELEMENTS_API_VERSION, "2026-03-25.dahlia");
     const form = formBody(mock.calls[0]);
-    assert.equal(form.get("ui_mode"), "embedded");
+    assert.equal(form.get("ui_mode"), "elements");
     assert.equal(form.get("return_url"), RETURN);
-    assert.equal(form.get("redirect_on_completion"), "if_required");
     assert.equal(form.get("wallet_options[link][display]"), "never");
-    // Stripe rejects success_url and cancel_url on an embedded session.
+    // Stripe rejects these on an Elements session: success and cancel pages,
+    // the embedded form's redirect setting, and text beside its own pay button
+    // (this site's summary says it instead).
     assert.equal(form.get("success_url"), null);
     assert.equal(form.get("cancel_url"), null);
-    // The rest of the checkout is unchanged: the same trial, terms and metadata.
+    assert.equal(form.get("redirect_on_completion"), null);
+    assert.equal(form.get("custom_text[submit][message]"), null);
+    // At dahlia a new subscription would default to flexible billing mode.
+    assert.equal(form.get("subscription_data[billing_mode][type]"), "classic");
+    // The rest of the checkout is unchanged: the same card-gated trial and metadata.
     assert.equal(form.get("mode"), "subscription");
+    assert.equal(form.get("payment_method_collection"), "always");
     assert.equal(form.get("subscription_data[trial_end]"), "1758264000");
-    assert.equal(form.get("custom_text[submit][message]"), CHECKOUT_INPUT.submitMessage);
+    assert.equal(form.get("subscription_data[trial_settings][end_behavior][missing_payment_method]"), "cancel");
+    assert.equal(form.get("subscription_data[metadata][workspace_id]"), WS);
 
     await psp().createPaymentCheckout({
       embedded: { returnUrl: "https://app.wiss.test/settings?tab=billing&topup=success" },
       unitAmountAgorot: 4500, quantity: 2, currency: "ILS", productName: "10 שעות", description: "שעות",
       customerId: CUS, customerEmail: "dana@example.com", saveCard: true,
       successUrl: "https://app.wiss.test/billing?topup=ok", cancelUrl: "https://app.wiss.test/billing",
-      clientReferenceId: WS, metadata: { workspace_id: WS, kind: "topup" }, submitMessage: null, idempotencyKey: `topup:${WS}:2`,
+      clientReferenceId: WS, metadata: { workspace_id: WS, kind: "topup" },
+      submitMessage: "השעות תקפות עד 31 באוקטובר.", idempotencyKey: `topup:${WS}:2`,
     });
+    assert.equal(mock.calls[1].headers["stripe-version"], "2026-03-25.dahlia");
     const topup = formBody(mock.calls[1]);
-    assert.equal(topup.get("ui_mode"), "embedded");
+    assert.equal(topup.get("ui_mode"), "elements");
     assert.equal(topup.get("mode"), "payment");
     assert.equal(topup.get("success_url"), null);
+    assert.equal(topup.get("custom_text[submit][message]"), null);
+    assert.equal(topup.get("subscription_data[billing_mode][type]"), null, "billing mode is a subscription's");
+    assert.equal(topup.get("payment_intent_data[setup_future_usage]"), "off_session");
+    assert.equal(topup.get("wallet_options[link][display]"), "never");
+  });
+});
+
+test("a hosted checkout keeps the pinned version and its pay-button text", async () => {
+  await withFetch([{ method: "POST", url: `${API}/checkout/sessions`, response: { json: fixture("stripe", "checkout-session") } }], async (mock) => {
+    await psp().createPaymentCheckout({
+      unitAmountAgorot: 4500, quantity: 1, currency: "ILS", productName: "שעה", description: "שעה",
+      customerId: CUS, customerEmail: "dana@example.com", saveCard: true,
+      successUrl: "https://app.wiss.test/billing?topup=ok", cancelUrl: "https://app.wiss.test/billing",
+      clientReferenceId: WS, metadata: { workspace_id: WS, kind: "topup" },
+      submitMessage: "השעות תקפות עד 31 באוקטובר.", idempotencyKey: `topup:${WS}:3`,
+    });
+    assert.equal(mock.calls[0].headers["stripe-version"], "2024-06-20");
+    const form = formBody(mock.calls[0]);
+    assert.equal(form.get("ui_mode"), null, "Stripe's default: its hosted page");
+    assert.equal(form.get("custom_text[submit][message]"), "השעות תקפות עד 31 באוקטובר.");
+    assert.equal(form.get("success_url"), "https://app.wiss.test/billing?topup=ok");
   });
 });
 

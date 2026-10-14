@@ -11,6 +11,7 @@ import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
 import { GCalMark, GoogleG, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
+import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { toE164 } from "@/lib/phone";
 import { WA_NUMBER } from "@/components/modals/shared";
 import { formatAgorot, planPrice, usePlans } from "@/lib/usePlans";
@@ -488,7 +489,11 @@ function OnboardingFlow({ me, next, onHandOff }: { me: MeLite; next: string | nu
       // to go now; the gate stands down.
       onHandOff();
       await store.refresh();
-      router.push(dest);
+      // The trial's checkout opens as the payment dialog over the dashboard
+      // (it is mounted by the root layout, so it survives this navigation).
+      const target = checkoutTarget(dest);
+      router.push(target ? (next ?? "/dashboard") : dest);
+      if (target) openCheckout({ kind: "plan", ...target });
     } catch {
       setFinishError(t("onboarding.trial.finishFailed"));
       setFinishing(null);

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { isLocale, LOCALE_COOKIE } from "@/lib/i18n/config";
 
 /**
  * Route guard and session refresh. §5, §18
@@ -49,7 +50,28 @@ const ONBOARDED_COOKIE = "wiss_onb";
 
 const under = (pathname: string, roots: string[]) => roots.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
+/**
+ * `?lang=en|he` picks the interface language for this browser. The marketing
+ * site (wiss.co.il) is another origin and cannot set the app's cookie, so its
+ * English "Sign up" links carry the choice here; a signed-out visitor then sees
+ * the auth pages in it, and the account created next starts in it (auth.ts).
+ * Set on the request too, so this very render uses it.
+ */
 export async function middleware(request: NextRequest) {
+  const lang = request.nextUrl.searchParams.get("lang");
+  if (!isLocale(lang)) return guard(request);
+  request.cookies.set(LOCALE_COOKIE, lang);
+  const response = await guard(request);
+  response.cookies.set(LOCALE_COOKIE, lang, {
+    path: "/",
+    sameSite: "lax",
+    secure: request.nextUrl.protocol === "https:",
+    maxAge: 365 * 24 * 3600,
+  });
+  return response;
+}
+
+async function guard(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
   // Carries forward any cookies Supabase rotates below.

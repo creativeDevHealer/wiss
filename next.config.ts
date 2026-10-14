@@ -21,7 +21,8 @@ import type { NextConfig } from "next";
  * Until then the policy still blocks every script from anywhere but this
  * origin and Stripe's, plus plugins, framing, <base> injection and cross-origin
  * form posts — the injections 'unsafe-inline' does not re-open. Stripe is the
- * one third party: its script and card-form frames run the embedded checkout,
+ * one third party: its script and frames carry the card fields and the Apple
+ * Pay / Google Pay buttons inside the site's own payment form (Stripe Elements),
  * so card data is entered in Stripe's frames and never in this page. 'unsafe-eval' and ws: are
  * admitted in development only, for hot reload.
  *
@@ -35,7 +36,7 @@ const STRIPE_SCRIPT = "https://js.stripe.com https://*.js.stripe.com";
 
 const csp = [
   "default-src 'self'",
-  // Stripe's list for embedded Checkout adds its checkout origin to Stripe.js's.
+  // Stripe.js's list, plus its checkout origin for the hosted-page fallback.
   `script-src 'self' 'unsafe-inline' ${STRIPE_SCRIPT} https://checkout.stripe.com${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   // Google profile pictures arrive as avatar URLs after Google sign-in.
@@ -43,7 +44,8 @@ const csp = [
   "font-src 'self' data:",
   `media-src 'self' blob: ${supabase}`,
   `connect-src 'self' ${supabase} ${supabaseWs} https://api.stripe.com https://checkout.stripe.com${dev ? " ws: wss:" : ""}`,
-  // Embedded checkout's card form, and the bank's 3-D Secure step inside it.
+  // Stripe Elements' frames (card fields, wallet buttons), and the bank's 3-D
+  // Secure step (hooks.stripe.com).
   `frame-src 'self' ${STRIPE_SCRIPT} https://checkout.stripe.com https://hooks.stripe.com`,
   // The recorder's audio worklet and any blob-backed worker.
   "worker-src 'self' blob:",
@@ -66,13 +68,12 @@ const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
   // No other window keeps a handle on this one, which closes cross-window
   // leaks such as tabnabbing. Popups this page opens keep theirs: a wallet in
-  // Stripe's embedded checkout (Google Pay outside Chrome, Link, PayPal)
-  // finishes in a popup that reports back to the form, and "same-origin"
-  // severs a popup from its opener.
+  // the payment form (Google Pay outside Chrome) finishes in a popup that
+  // reports back to the form, and "same-origin" severs a popup from its opener.
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
   // The microphone and screen capture are what /record needs; payment lets
-  // Stripe's embedded checkout offer Apple Pay and Google Pay — in its frames
-  // on any of Stripe.js's origins, as frame-src allows. Nothing else.
+  // the payment form offer Apple Pay and Google Pay — in Stripe's frames on
+  // any of Stripe.js's origins, as frame-src allows. Nothing else.
   {
     key: "Permissions-Policy",
     value:
@@ -114,7 +115,12 @@ const nextConfig: NextConfig = {
     "*": ["./node_modules/ffprobe-static/bin/darwin/**", "./node_modules/ffprobe-static/bin/win32/**"],
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // The site's typeface, loaded by Stripe's card-field frames (another
+      // origin) so the payment form reads in it. A font file only.
+      { source: "/fonts/:file*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] },
+    ];
   },
 };
 

@@ -22,6 +22,7 @@ import {
   type Cycle,
   type LivePlan,
 } from "@/lib/usePlans";
+import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { useT } from "@/lib/i18n/client";
 import { api, useStore } from "@/lib/store";
 
@@ -194,8 +195,9 @@ interface PlanCardOptions {
   /** The card titles' level: 2 under a page's h1, 3 under a dialog's h2. */
   headingLevel?: 2 | 3;
   /**
-   * Without it the call to action is a link. With it, a button that hands the
-   * same URL over — the dialog closes itself before it goes.
+   * Without it the call to action is a link — or, signed in, a plan's button
+   * opens the payment dialog over this screen. With it, a button that hands
+   * the same URL over — the upgrade dialog closes itself before it goes.
    */
   onChoose?: (href: string) => void;
 }
@@ -276,20 +278,32 @@ export function PlanCards({
   );
 }
 
-/** The call to action as a link, or as a button handing its URL to onChoose. */
+/**
+ * The call to action as a link, or as a button handing its URL to onChoose.
+ * A plan bought in place (`inPlace`, signed in) opens the payment dialog over
+ * this screen instead of going to /checkout, which stays as the deep link.
+ */
 function CardAction({
   href,
   label,
   variant,
   onChoose,
+  inPlace = false,
 }: {
   href: string;
   label: string;
   variant: "sky" | "primary" | "amber" | "secondary";
   onChoose?: (href: string) => void;
+  inPlace?: boolean;
 }) {
-  return onChoose ? (
-    <Button block size="lg" variant={variant} onClick={() => onChoose(href)}>
+  const target = inPlace ? checkoutTarget(href) : null;
+  return onChoose || target ? (
+    <Button
+      block
+      size="lg"
+      variant={variant}
+      onClick={() => (onChoose ? onChoose(href) : target && openCheckout({ kind: "plan", ...target }))}
+    >
       {label}
     </Button>
   ) : (
@@ -459,6 +473,7 @@ function PlanCard({
         label={label}
         variant={a.cta}
         onChoose={onChoose}
+        inPlace={signedIn}
       />
     );
   }

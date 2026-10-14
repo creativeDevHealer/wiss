@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { CircleCheck, Close } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { canStore } from "@/lib/consent";
 import { api, ApiError } from "@/lib/store";
 import { formatAgorot, formatHours, planPrice, usePlans, type LivePlan } from "@/lib/usePlans";
@@ -65,7 +66,15 @@ export function PlanChoicePrompt() {
         json: { choice },
       });
       if (choice === "trial") {
-        router.push(r.next ?? "/checkout?plan=pro");
+        // The card-gated trial is paid for in the dialog, over the dashboard.
+        const next = r.next ?? "/checkout?plan=pro";
+        const target = checkoutTarget(next);
+        if (!target) {
+          router.push(next);
+          return;
+        }
+        setEligible(false);
+        openCheckout({ kind: "plan", ...target });
         return;
       }
       setDone(true);

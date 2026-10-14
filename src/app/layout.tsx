@@ -10,6 +10,7 @@ import { I18nProvider } from "@/lib/i18n/client";
 import { dirFor } from "@/lib/i18n/config";
 import { getT } from "@/lib/i18n/server";
 import { StoreErrorToast } from "@/components/ui/StoreErrorToast";
+import { CheckoutDialogHost } from "@/components/billing/CheckoutDialogHost";
 
 /**
  * Talent FS — self-hosted, no third-party request on first paint. Both cuts
@@ -88,6 +89,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <AppChrome>{children}</AppChrome>
             {/* [account] FR-SET-003: a failed save is said out loud. */}
             <StoreErrorToast />
+            {/* The payment dialog every plan button and the top-up open over
+                the current screen (lib/checkout.ts). Here, outside the
+                per-route content, so it survives the navigation that
+                onboarding starts together with it. */}
+            <CheckoutDialogHost />
           </StoreProvider>
         </I18nProvider>
       </body>

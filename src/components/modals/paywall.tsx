@@ -6,6 +6,7 @@ import { CycleToggle, PlanCards, usePlanOffer } from "@/components/billing/PlanC
 import { useDialogBehaviour } from "@/components/ui/Modal";
 import type { Cycle } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
+import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { useStore } from "@/lib/store";
 
 /**
@@ -16,10 +17,10 @@ import { useStore } from "@/lib/store";
  * component, so the dialog and /pricing cannot drift apart. Live plans only
  * (usePlans); a missing price is an error that blocks the choice. The 7-day
  * Pro trial is offered only while the workspace is eligible for it, read from
- * /billing/subscription when the dialog opens. Choosing a plan closes the
- * dialog and goes to /checkout, which states the exact charge (or the plan
- * change, for a workspace already paying) and takes the terms before anything
- * is charged.
+ * /billing/subscription when the dialog opens. Choosing a plan closes this
+ * dialog and opens the payment dialog in its place (lib/checkout.ts), which
+ * states the exact charge (or the plan change, for a workspace already paying)
+ * and takes the terms before anything is charged. Enterprise goes to support.
  */
 
 export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -80,7 +81,9 @@ export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => 
           hasLiveSubscription={hasLiveSubscription}
           onChoose={(href) => {
             onClose();
-            router.push(href);
+            const target = checkoutTarget(href);
+            if (target) openCheckout({ kind: "plan", ...target });
+            else router.push(href);
           }}
         />
       </div>

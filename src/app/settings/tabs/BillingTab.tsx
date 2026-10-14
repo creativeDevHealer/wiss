@@ -12,7 +12,6 @@ import {
   TriangleAlert,
   Users,
 } from "@/components/icons";
-import { EmbeddedCheckoutDialog, type EmbeddedCheckoutSession } from "@/components/billing/EmbeddedCheckoutDialog";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Chip, Field, Input, Pill, SectionCard, Toggle } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -30,6 +29,7 @@ import {
   useQuotaStatus,
   type LivePlan,
 } from "@/lib/usePlans";
+import { openCheckout, useBillingChanged } from "@/lib/checkout";
 import { useT, type Translator } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { api, ApiError, useStore } from "@/lib/store";
@@ -42,8 +42,9 @@ import { api, ApiError, useStore } from "@/lib/store";
  * plan data (usePlans) — the table enforcement reads — and every action goes
  * to the server that performs it: cancelling, resuming, refunding a specific
  * purchase, buying hours, switching auto-recharge, changing extra seats and
- * editing the details printed on tax invoices. Card entry stays on the
- * provider's hosted pages (FR-BIL-014).
+ * editing the details printed on tax invoices. A card is typed only into the
+ * provider's own fields — in the payment dialog, or its hosted pages
+ * (FR-BIL-014).
  *
  * The screenshots show a workspace on the trial: the subscription, the quota in
  * meetings, what the plan includes, the payment method and auto-recharge, then
@@ -285,6 +286,17 @@ export function BillingTab() {
     return () => timers.forEach((id) => window.clearTimeout(id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Paid in the payment dialog over this tab: the dialog says so and re-reads
+  // the quota; the subscription and the saved card are this tab's to re-read.
+  const reloadSub = sub.reload;
+  const reloadPm = pm.reload;
+  useBillingChanged(
+    useCallback(() => {
+      void reloadSub();
+      void reloadPm();
+    }, [reloadSub, reloadPm]),
+  );
 
   return (
     <>
@@ -897,31 +909,12 @@ function TopUpCard({ plan, isAdmin }: { plan: LivePlan | null; isAdmin: boolean 
   const t = useT();
   const { quota } = useQuotaStatus();
   const [hours, setHours] = useState(5);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<Note>(null);
-  const [embedded, setEmbedded] = useState<EmbeddedCheckoutSession | null>(null);
   const rate = plan && plan.overage_cents_hour > 0 ? plan.overage_cents_hour : null;
 
-  async function buy(hosted = false) {
-    setBusy(true);
-    setNote(null);
-    try {
-      const res = await api<{ url: string | null; client_secret?: string | null; publishable_key?: string | null }>(
-        "/billing/topup",
-        { method: "POST", json: { hours, ...(hosted ? { hosted: true } : {}) } },
-      );
-      // The card form in a dialog here; the provider's own page only as a fallback.
-      if (res.client_secret && res.publishable_key) {
-        setEmbedded({ clientSecret: res.client_secret, publishableKey: res.publishable_key });
-        setBusy(false);
-        return;
-      }
-      if (!res.url) throw new Error("no checkout page");
-      window.location.href = res.url;
-    } catch (err) {
-      setNote({ tone: "error", text: errorText(t, err, "plat.billing.topup.failed") });
-      setBusy(false);
-    }
+  // The payment dialog over this tab: the order, then the card (CheckoutDialogHost).
+  function buy() {
+    if (rate === null) return;
+    openCheckout({ kind: "topup", hours, amountAgorot: rate * hours, expiresAt: quota?.resets_at ?? null });
   }
 
   return (
@@ -962,19 +955,8 @@ function TopUpCard({ plan, isAdmin }: { plan: LivePlan | null; isAdmin: boolean 
           )}{" "}
           {t("plat.billing.topup.cardSaved")}
         </p>
-        <NoteLine note={note} />
-        <EmbeddedCheckoutDialog
-          session={embedded}
-          onClose={() => setEmbedded(null)}
-          // Paid: the page reloads with the success note and the new balance.
-          onComplete={() => window.location.assign("/settings?tab=billing&topup=success")}
-          onFallback={() => {
-            setEmbedded(null);
-            void buy(true);
-          }}
-        />
-        <Button size="sm" onClick={() => void buy()} disabled={busy || !isAdmin || rate === null}>
-          {busy ? t("plat.billing.topup.opening") : t("plat.billing.topup.pay")}
+        <Button size="sm" onClick={buy} disabled={!isAdmin || rate === null}>
+          {t("plat.billing.topup.pay")}
         </Button>
         {!isAdmin ? <p className="text-[0.75rem] text-[var(--muted)]">{t("plat.billing.topup.adminsOnly")}</p> : null}
       </div>
@@ -1248,6 +1230,9 @@ interface ChargeRow {
 function PurchasesCard({ onChanged, windowDays }: { onChanged: () => void; windowDays: number }) {
   const t = useT();
   const state = useLoad<{ data: ChargeRow[] }>("/billing/charges");
+  const reloadCharges = state.reload;
+  // A purchase made in the payment dialog appears here once the webhook lands.
+  useBillingChanged(useCallback(() => void reloadCharges(), [reloadCharges]));
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
   const rows = state.data?.data ?? null;

@@ -10,6 +10,7 @@ import { notify } from "./notify";
 import { audit } from "./audit";
 import { env } from "./env";
 import { retireOrphanedAccount } from "./accountDeletion";
+import { getLocale } from "../i18n/server";
 
 /**
  * The request principal. §16.1, §5.2
@@ -137,11 +138,15 @@ async function provisionRows(
   db: Db,
   input: { email: string; displayName: string; authUserId: string | null; verified: boolean },
 ): Promise<{ userId: string; workspaceId: string }> {
+  // The language the visitor was using when they signed up, not always Hebrew:
+  // GET /me mirrors ui_locale back into the cookie, so a hard-coded 'he' here
+  // switched an English sign-up to Hebrew at the first onboarding step.
+  const locale = await getLocale();
   const user = await db.one<{ id: string }>(
     `insert into app.users (email, display_name, ui_locale, auth_user_id, email_verified_at)
-     values ($1, $2, 'he', $3, case when $4 then now() else null end)
+     values ($1, $2, $5, $3, case when $4 then now() else null end)
      returning id`,
-    [input.email, input.displayName, input.authUserId, input.verified],
+    [input.email, input.displayName, input.authUserId, input.verified, locale],
   );
   // The trial ("התנסות") is the entry plan (billing's 0043); the card-gated
   // trial of Pro is chosen separately — FR-ONB-012.

@@ -69,7 +69,17 @@ const TIMEOUT_MS = 20_000;
 
 export async function stripe<T>(
   path: string,
-  opts: { method?: "GET" | "POST" | "DELETE"; form?: Record<string, string>; idempotencyKey?: string } = {},
+  opts: {
+    method?: "GET" | "POST" | "DELETE";
+    form?: Record<string, string>;
+    idempotencyKey?: string;
+    /**
+     * This request's own Stripe-Version, for the one call that needs a newer
+     * version than the pin (adapters/psp.ts says which and why). Everything
+     * else stays on STRIPE_API_VERSION.
+     */
+    apiVersion?: string;
+  } = {},
 ): Promise<T> {
   if (!env.pspSecretKey) throw problem.notConfigured("Billing (STRIPE_SECRET_KEY)");
   const method = opts.method ?? (opts.form ? "POST" : "GET");
@@ -82,7 +92,7 @@ export async function stripe<T>(
       method,
       headers: {
         authorization: `Bearer ${env.pspSecretKey}`,
-        "stripe-version": env.stripeApiVersion,
+        "stripe-version": opts.apiVersion ?? env.stripeApiVersion,
         ...(opts.form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
         ...(opts.idempotencyKey ? { "idempotency-key": opts.idempotencyKey } : {}),
       },

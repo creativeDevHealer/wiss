@@ -8,9 +8,10 @@ import { PspError, stripe } from "../stripe";
  * The payment processor, behind one interface. ADR-07, FR-BIL-014.
  *
  * Every charge, subscription change, refund and hosted page goes through
- * `psp()`. Card data never reaches this application: checkout and card
- * management happen on the processor's hosted pages, and off-session charges
- * reference a payment method the processor already stores.
+ * `psp()`. Card data never reaches this application: a card is typed into the
+ * processor's own fields (its hosted page, or its card frames inside this
+ * site's payment form), cards are managed on its hosted portal, and off-session
+ * charges reference a payment method the processor already stores.
  *
  * FR-BIL-014 asks, for the Israeli market, for a local processor supporting ILS
  * and Israeli cards. Stripe is implemented here, in ILS. Which local processor
@@ -53,17 +54,19 @@ export interface PspPaymentMethod {
 
 export interface PspCheckout {
   id: string;
-  /** The provider's hosted page; null for an embedded checkout. */
+  /** The provider's hosted page; null for a checkout paid on this site. */
   url: string | null;
-  /** What the browser mounts the provider's embedded form with; null for a hosted page. */
+  /** What the browser builds this site's payment form with; null for a hosted page. */
   clientSecret: string | null;
 }
 
 /**
  * Where a checkout shows its card form. Hosted: the provider's own page, which
- * returns to successUrl or cancelUrl. Embedded: the provider's form inside a
- * dialog on this site; returnUrl is used only when a payment method has to
- * leave the page (a bank redirect), otherwise the dialog reports completion.
+ * returns to successUrl or cancelUrl. Embedded: this site's own payment form —
+ * its summary, its pay button, the provider's card fields and wallet buttons
+ * inside it (Stripe Elements on a Checkout Session). returnUrl is used only
+ * when a payment method has to leave the page (a bank redirect); otherwise the
+ * form reports completion itself.
  */
 export type CheckoutPage = { embedded: { returnUrl: string } } | { embedded?: undefined };
 
@@ -312,19 +315,43 @@ function withMetadata(prefix: string, metadata: Record<string, string>): Record<
   return out;
 }
 
-/** Stripe's fields for where the card form lives: its hosted page, or embedded in ours. */
+/**
+ * The Stripe-Version a checkout paid on this site is created at. The form is
+ * Stripe Elements on a Checkout Session (`ui_mode: "elements"`), which
+ * exists only from 2026-03-25.dahlia — the release @stripe/stripe-js 9 loads
+ * (js.stripe.com/dahlia), so the session and the script that renders it are
+ * the same release. Only this one request uses it: every other call, and the
+ * shapes read back, stay on STRIPE_API_VERSION. A session is a page; what it
+ * creates (the subscription, the payment) is read at the pinned version, and
+ * webhooks arrive at the endpoint's own version as before.
+ *
+ * Moving it means moving @stripe/stripe-js to the matching major with it.
+ */
+export const ELEMENTS_API_VERSION = "2026-03-25.dahlia";
+
+/** Stripe's fields for where the card form lives: its hosted page, or this site's own. */
 function pageFields(input: CheckoutPage & { successUrl: string; cancelUrl: string }): Record<string, string> {
   if (!input.embedded) return { success_url: input.successUrl, cancel_url: input.cancelUrl };
   return {
-    ui_mode: "embedded",
+    ui_mode: "elements",
+    // Cards and wallets finish inside the form; only a redirect-based method
+    // leaves, and comes back here.
     return_url: input.embedded.returnUrl,
-    // Cards and wallets finish inside the form; only redirect-based methods leave.
-    redirect_on_completion: "if_required",
-    // Link otherwise heads the form as a full-width button above the card —
-    // and above Apple Pay and Google Pay — wherever those wallets are not
-    // offered. Without it the device's own wallet, when it has one, is first.
+    // Link would otherwise offer itself in the card form and as an express
+    // button beside Apple Pay and Google Pay.
     "wallet_options[link][display]": "never",
   };
+}
+
+/**
+ * The text beside the provider's pay button: on its hosted page only. On this
+ * site the summary above the form says it, and Stripe refuses custom_text on
+ * an Elements session.
+ */
+function submitText(input: CheckoutPage & { submitMessage: string | null }): Record<string, string> {
+  return input.submitMessage && !input.embedded
+    ? { "custom_text[submit][message]": input.submitMessage.slice(0, 1200) }
+    : {};
 }
 
 function stripeProvider(): PaymentProvider {
@@ -353,10 +380,16 @@ function stripeProvider(): PaymentProvider {
         form["subscription_data[trial_end]"] = String(input.trialEnd);
         form["subscription_data[trial_settings][end_behavior][missing_payment_method]"] = "cancel";
       }
-      if (input.submitMessage) form["custom_text[submit][message]"] = input.submitMessage.slice(0, 1200);
+      // From 2025-09-30 a new subscription defaults to flexible billing mode,
+      // which prorates and invoices differently. Subscriptions made on this
+      // site's form keep the classic behaviour every other subscription here
+      // has, so a plan change bills them alike.
+      if (input.embedded) form["subscription_data[billing_mode][type]"] = "classic";
+      Object.assign(form, submitText(input));
       const session = await stripe<{ id: string; url: string | null; client_secret?: string | null }>("checkout/sessions", {
         form,
         idempotencyKey: input.idempotencyKey,
+        ...(input.embedded ? { apiVersion: ELEMENTS_API_VERSION } : {}),
       });
       return { id: session.id, url: session.url ?? null, clientSecret: session.client_secret ?? null };
     },
@@ -379,10 +412,11 @@ function stripeProvider(): PaymentProvider {
           : { customer_email: input.customerEmail, customer_creation: "always" }),
       };
       if (input.saveCard) form["payment_intent_data[setup_future_usage]"] = "off_session";
-      if (input.submitMessage) form["custom_text[submit][message]"] = input.submitMessage.slice(0, 1200);
+      Object.assign(form, submitText(input));
       const session = await stripe<{ id: string; url: string | null; client_secret?: string | null }>("checkout/sessions", {
         form,
         idempotencyKey: input.idempotencyKey,
+        ...(input.embedded ? { apiVersion: ELEMENTS_API_VERSION } : {}),
       });
       return { id: session.id, url: session.url ?? null, clientSecret: session.client_secret ?? null };
     },
