@@ -8,6 +8,7 @@ import {
   announceBillingChanged,
   closeCheckout,
   onPaidNotice,
+  returnPathOf,
   useCheckoutRequest,
   type CheckoutRequest,
 } from "@/lib/checkout";
@@ -265,7 +266,11 @@ function TopUpCheckout({ request, onPaid, onClose }: { request: TopUpRequest; on
     let live = true;
     let pending = attempt === 0 ? topUps.get(request) : undefined;
     if (!pending) {
-      pending = api<TopUpResponse>("/billing/topup", { method: "POST", json: { hours: request.hours } });
+      pending = api<TopUpResponse>("/billing/topup", {
+        method: "POST",
+        // Set on the session: confirm() may not pass its own (see lib/checkout).
+        json: { hours: request.hours, return_path: returnPathOf(returnHere("topup")) },
+      });
       topUps.set(request, pending);
     }
     pending
@@ -337,7 +342,6 @@ function TopUpCheckout({ request, onPaid, onClose }: { request: TopUpRequest; on
           session={session}
           amountAgorot={amount}
           payLabel={(value) => t("plat.checkout.payNow", { amount: value })}
-          returnUrl={returnHere("topup")}
           onSession={(_, read) => setTotal(read)}
           onPaid={onPaid}
           onFallback={() => void hostedPage()}

@@ -131,3 +131,14 @@ export function onPaidNotice(listener: (kind: CheckoutRequest["kind"]) => void):
  * dialog host says the payment was received there.
  */
 export const PAID_PARAM = "paid";
+
+/**
+ * A return URL as the path the server sets on the Checkout Session
+ * (`return_path`). Stripe takes the return address from the session only — a
+ * returnUrl passed to confirm() is refused when the session has one — so the
+ * page the dialog was opened on travels with the request that creates it.
+ */
+export function returnPathOf(url: string): string {
+  const parsed = new URL(url, window.location.href);
+  return `${parsed.pathname}${parsed.search}`;
+}

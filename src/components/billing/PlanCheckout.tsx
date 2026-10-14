@@ -7,7 +7,7 @@ import { Crown } from "@/components/icons";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { BrandLockup } from "@/lib/brand";
-import { closeCheckout } from "@/lib/checkout";
+import { closeCheckout, returnPathOf } from "@/lib/checkout";
 import { planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, formatHours, formatIsraelDate, formatSessionLength, usePlans, type Cycle } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
@@ -260,7 +260,11 @@ type CheckoutResponse = {
  * POST /billing/checkout. `accepted` only from a press the consent line names
  * (the switch, the hosted page): opening the payment form accepts nothing.
  */
-function postCheckout(code: string, interval: Cycle, opts: { hosted?: boolean; accepted?: boolean } = {}) {
+function postCheckout(
+  code: string,
+  interval: Cycle,
+  opts: { hosted?: boolean; accepted?: boolean; returnUrl?: string } = {},
+) {
   return api<CheckoutResponse>("/billing/checkout", {
     method: "POST",
     json: {
@@ -268,6 +272,8 @@ function postCheckout(code: string, interval: Cycle, opts: { hosted?: boolean; a
       interval,
       ...(opts.accepted ? { accepted_terms: true } : {}),
       ...(opts.hosted ? { hosted: true } : {}),
+      // Set on the session: confirm() may not pass its own (see lib/checkout).
+      ...(opts.returnUrl ? { return_path: returnPathOf(opts.returnUrl) } : {}),
     },
   });
 }
@@ -385,7 +391,9 @@ function NewSubscription({
   // The form loads as the dialog opens; nothing is accepted by opening it.
   useEffect(() => {
     let current = true;
-    if (pending.current?.attempt !== attempt) pending.current = { attempt, request: postCheckout(code, interval) };
+    if (pending.current?.attempt !== attempt) {
+      pending.current = { attempt, request: postCheckout(code, interval, { returnUrl }) };
+    }
     setOpening(true);
     setError(null);
     pending.current.request
@@ -468,7 +476,6 @@ function NewSubscription({
               session={session}
               amountAgorot={dueToday}
               payLabel={payLabel}
-              returnUrl={returnUrl}
               consent={<ConsentLine textKey={consentKey} />}
               fallbackConsent={hostedConsent}
               beforeConfirm={recordConsent}

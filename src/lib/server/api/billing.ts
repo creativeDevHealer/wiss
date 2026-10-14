@@ -283,11 +283,24 @@ async function classifyItems(
  * key is configured and the client did not ask for the hosted page, as it does
  * when an ad blocker stops that script — and the provider's hosted page
  * otherwise. Either way the webhook applies the result. The return path is
- * where a payment method that leaves the page (a bank redirect) comes back to;
- * the form passes the page it was opened on instead, and this is the fallback.
+ * where a payment method that leaves the page (a bank redirect) comes back to:
+ * the page the form was opened on (`return_path`), or the fallback given here.
+ * It has to be set on the session — Stripe refuses a returnUrl passed to
+ * confirm() when the session already has one.
  */
-function checkoutPage(hosted: boolean, returnPath: string) {
-  return !hosted && env.pspPublishableKey ? { embedded: { returnUrl: `${env.appUrl}${returnPath}` } } : {};
+function checkoutPage(hosted: boolean, fallbackPath: string, body: Record<string, unknown>) {
+  if (hosted || !env.pspPublishableKey) return {};
+  return { embedded: { returnUrl: `${env.appUrl}${returnPath(body) ?? fallbackPath}` } };
+}
+
+/**
+ * The client's `return_path`, only when it stays on this site: a path from the
+ * root, not "//host" or "/\host" (both read as another origin), and short.
+ */
+export function returnPath(body: Record<string, unknown>): string | null {
+  const path = body.return_path;
+  if (typeof path !== "string" || path.length > 300) return null;
+  return /^\/(?![/\\])[^\s\\]*$/.test(path) ? path : null;
 }
 
 /** The response fields that let the browser open whichever page was made. */
@@ -393,7 +406,7 @@ export const POST_checkout = route(
     }
     await provider.expireOpenCheckouts(customerId);
     const checkout = await provider.createSubscriptionCheckout({
-      ...checkoutPage(hosted, "/settings?tab=billing&checkout=success"),
+      ...checkoutPage(hosted, "/settings?tab=billing&checkout=success", body),
       priceId,
       customerId,
       customerEmail: principal.email,
@@ -546,7 +559,7 @@ export const POST_topup = route(
     // page itself, before the card is charged (FR-BIL-003).
     const lastDay = formatDateHe(new Date(new Date(ctx.resets_at).getTime() - 1000));
     const checkout = await provider.createPaymentCheckout({
-      ...checkoutPage(hosted, "/settings?tab=billing&topup=success"),
+      ...checkoutPage(hosted, "/settings?tab=billing&topup=success", body),
       unitAmountAgorot: ctx.rate,
       quantity: hours,
       currency: ctx.currency,

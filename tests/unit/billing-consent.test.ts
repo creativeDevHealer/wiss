@@ -100,3 +100,15 @@ test("auditStrict throws when the database refuses the write; audit() swallows t
   // The route's default writer is the strict one.
   await assert.rejects(recordTermsConsent(entry));
 });
+
+test("a client return_path is used only when it stays on this site", async () => {
+  const { returnPath } = await import("../../src/lib/server/api/billing");
+  assert.equal(returnPath({ return_path: "/onboarding?trial=paid" }), "/onboarding?trial=paid");
+  assert.equal(returnPath({ return_path: "/settings?tab=billing&paid=topup" }), "/settings?tab=billing&paid=topup");
+  // Another origin, however it is spelled, falls back to the server's own path.
+  for (const bad of ["//evil.example/x", "/\\evil.example", "https://evil.example/", "evil", "/a b", "", 42, null]) {
+    assert.equal(returnPath({ return_path: bad }), null, String(bad));
+  }
+  assert.equal(returnPath({ return_path: `/${"a".repeat(300)}` }), null, "too long");
+  assert.equal(returnPath({}), null);
+});

@@ -304,7 +304,6 @@ export function PaymentForm({
   layout,
   amountAgorot,
   payLabel,
-  returnUrl,
   onPaid,
   onFallback,
   onSession,
@@ -318,8 +317,6 @@ export function PaymentForm({
   amountAgorot: number | null;
   /** The confirm button's words around the amount due now. */
   payLabel: (amount: string) => string;
-  /** Where a payment method that leaves the page comes back to; a path is on this site. */
-  returnUrl: string;
   onPaid: () => void;
   onFallback: () => void;
   /** The live session, each time it changes, with its total already read. */
@@ -350,14 +347,12 @@ export function PaymentForm({
   // Read when they are needed, not when the form is built.
   const onPaidRef = useRef(onPaid);
   const onSessionRef = useRef(onSession);
-  const returnUrlRef = useRef(returnUrl);
   const beforeConfirmRef = useRef(beforeConfirm);
   useEffect(() => {
     onPaidRef.current = onPaid;
     onSessionRef.current = onSession;
-    returnUrlRef.current = returnUrl;
     beforeConfirmRef.current = beforeConfirm;
-  }, [onPaid, onSession, returnUrl, beforeConfirm]);
+  }, [onPaid, onSession, beforeConfirm]);
   const { clientSecret, publishableKey } = session;
   const locale = t.locale === "en" ? "en" : "he";
 
@@ -394,9 +389,10 @@ export function PaymentForm({
     let thrown: string | null = null;
     try {
       result = await actions.confirm({
-        // Cards and wallets finish here; a bank redirect comes back marked.
+        // Cards and wallets finish here; a bank redirect comes back to the
+        // session's return_url, which the server set from this page's path.
+        // No returnUrl here: Stripe refuses one when the session has its own.
         redirect: "if_required",
-        returnUrl: new URL(returnUrlRef.current, window.location.href).toString(),
         ...(expressEvent ? { expressCheckoutConfirmEvent: expressEvent } : {}),
       });
     } catch (err) {
