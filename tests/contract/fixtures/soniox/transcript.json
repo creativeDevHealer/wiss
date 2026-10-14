@@ -1,0 +1,13 @@
+{
+  "id": "9b3e1f04-7c2d-4a8e-b1f6-3d5c7e9a2b40",
+  "text": "שלום לכולם. נעבור לזום.",
+  "tokens": [
+    { "text": "של", "start_ms": 100, "end_ms": 300, "confidence": 0.97 },
+    { "text": "ום", "start_ms": 300, "end_ms": 500, "confidence": 0.95 },
+    { "text": " לכולם", "start_ms": 550, "end_ms": 1050, "confidence": 0.93 },
+    { "text": ".", "start_ms": 1050, "end_ms": 1100, "confidence": 0.99 },
+    { "text": " נעבור", "start_ms": 2000, "end_ms": 2400, "confidence": 0.9 },
+    { "text": " לזום", "start_ms": 2450, "end_ms": 2950, "confidence": 0.8 },
+    { "text": ".", "start_ms": 2950, "end_ms": 3000, "confidence": 0.99 }
+  ]
+}

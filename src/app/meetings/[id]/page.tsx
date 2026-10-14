@@ -411,7 +411,15 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   // §8.2: no recording arrived from the meeting bot, so the bot's own live
   // transcript is the record. With a recording, the live text may still be the
   // record (TRANSCRIPT_SOURCE=provider), but then there is a recording to play.
-  if (hasTranscript && ws.transcriptSource === "bot" && !detail.mediaUrl) {
+  // FR-MTG-005: the owner shares less than all of it with this reader. Said
+  // once, so a missing transcript or recording reads as a choice, not a fault.
+  if (ws.viewLevel !== "full") {
+    notes.push(
+      <p key="view-level" role="note" className={note}>
+        {t(ws.viewLevel === "summary" ? "mtg.workspace.viewSummaryOnly" : "mtg.workspace.viewNoRecording")}
+      </p>,
+    );
+  } else if (hasTranscript && ws.transcriptSource === "bot" && !detail.mediaUrl) {
     notes.push(
       <p key="bot" role="note" className={note}>
         {t("mtg.workspace.botTranscript")}
@@ -458,7 +466,8 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   });
   const firstAction = items.length;
   add({ key: "rename", label: t("mtg.workspace.editTitle"), icon: <Pencil size={16} />, onSelect: () => setTitleDraft(ws.title) }, ws.canWrite);
-  add({ key: "share", label: t("mtg.common.share"), icon: <Share2 size={16} />, onSelect: () => setDialog("share") }, ws.canWrite);
+  // Everyone who can open the meeting sees who else can (FR-MTG-005); only A1/A2 change it — the dialog asks the server.
+  add({ key: "share", label: t("mtg.common.share"), icon: <Share2 size={16} />, onSelect: () => setDialog("share") }, true);
   add(
     { key: "clip", label: t("mtg.share.titleClip"), icon: <Clip size={16} />, onSelect: () => setDialog("clip") },
     ws.canWrite && hasTranscript,
@@ -612,7 +621,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
             icon={playing ? <Pause size={16} /> : <Play size={16} />}>
             {playing ? t("mtg.player.pause") : t("mtg.player.play")}
           </Button> : null}
-          {ws.canWrite ? <Button size="sm" icon={<Share2 size={16} />} onClick={() => setDialog("share")}>{t("mtg.common.share")}</Button> : null}
+          <Button size="sm" icon={<Share2 size={16} />} onClick={() => setDialog("share")}>{t("mtg.common.share")}</Button>
           <MeetingMenu label={t("mtg.row.menu", { title })} items={items} />
         </div>
       </div>

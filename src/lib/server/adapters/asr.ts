@@ -618,17 +618,17 @@ function wordSet(text: string): Set<string> {
   );
 }
 
-function normaliseSegments(segments: AsrSegment[]): AsrSegment[] {
+export function normaliseSegments(segments: AsrSegment[]): AsrSegment[] {
   return segments
     .map((s) => ({ ...s, text: normaliseForStorage(s.text) }))
     .filter((s) => s.text.length > 0 && s.end_ms >= s.start_ms);
 }
 
-function transient(status: number): boolean {
+export function transient(status: number): boolean {
   return status === 408 || status === 409 || status === 429 || status >= 500;
 }
 
-async function sleep(ms: number) {
+export async function sleep(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
@@ -639,7 +639,7 @@ async function sleep(ms: number) {
 // ---------------------------------------------------------------------------
 
 /** A refused request: 400 is the audio, 401/403 the credentials, the rest by status. */
-async function refused(provider: string, res: Response): Promise<AsrError> {
+export async function refused(provider: string, res: Response): Promise<AsrError> {
   const { detail } = await readRefusal(provider, res);
   if (res.status === 400) return new AsrError("media_unreadable", `recogniser rejected the audio: ${detail}`, false);
   if (res.status === 401 || res.status === 403) {
@@ -649,7 +649,7 @@ async function refused(provider: string, res: Response): Promise<AsrError> {
 }
 
 /** Every attempt failed in transport. Retryable: the queue's backoff rides it. */
-function unreachable(provider: string, err: unknown, attempts: number): AsrError {
+export function unreachable(provider: string, err: unknown, attempts: number): AsrError {
   const kind = transportKind(err);
   log.warn("recogniser request did not complete", { provider, kind, attempts });
   return kind === "timeout"
@@ -664,7 +664,7 @@ function unreachable(provider: string, err: unknown, attempts: number): AsrError
  * is a silent recording, and calling a provider fault silence would settle a
  * real meeting as empty.
  */
-function malformed(provider: string, body: string, json: Record<string, unknown> | null): AsrError {
+export function malformed(provider: string, body: string, json: Record<string, unknown> | null): AsrError {
   log.warn("recogniser returned a malformed payload", {
     provider,
     bytes: body.length,
@@ -689,8 +689,8 @@ function isOpenAiTranscription(json: Record<string, unknown>, mode: OpenAiMode):
   return mode === "text" ? typeof json.text === "string" : Array.isArray(json.segments);
 }
 
-function openAiAdapter(): AsrAdapter {
-  const model = env.asrModel;
+/** OpenAI's recogniser with ASR_MODEL, or another model (the bake-off's variants). */
+function openAiAdapter(model = env.asrModel): AsrAdapter {
   const mode = openAiMode(model);
 
   async function transcribeWindow(
@@ -880,8 +880,7 @@ function isDeepgramResponse(json: Record<string, unknown>): boolean {
   return !!results && typeof results === "object" && (Array.isArray(results.channels) || Array.isArray(results.utterances));
 }
 
-function deepgramAdapter(): AsrAdapter {
-  const model = env.deepgramModel;
+function deepgramAdapter(model = env.deepgramModel): AsrAdapter {
   return {
     name: `deepgram/${model}`,
     diarizes: true,
@@ -1029,6 +1028,15 @@ function adapterFor(provider: string): AsrAdapter | null {
   if (provider === "deepgram") return deepgramAdapter();
   if (provider === "openai") return openAiAdapter();
   return null;
+}
+
+/**
+ * A recogniser Wiss already uses, with a model other than the configured one:
+ * the bake-off's variants (diagnostics/engines.ts). Same request, mapping and
+ * failure classes as production; only the model differs.
+ */
+export function recogniserWithModel(provider: "openai" | "deepgram", model: string): AsrAdapter {
+  return provider === "deepgram" ? deepgramAdapter(model) : openAiAdapter(model);
 }
 
 let cached: AsrAdapter | null = null;

@@ -3,19 +3,17 @@
 import type { StripeCheckoutSession } from "@stripe/stripe-js";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Crown } from "@/components/icons";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { BrandLockup } from "@/lib/brand";
 import { closeCheckout, returnPathOf } from "@/lib/checkout";
-import { planHighlights, planName } from "@/lib/plans";
-import { formatAgorot, formatHours, formatIsraelDate, formatSessionLength, usePlans, type Cycle } from "@/lib/usePlans";
+import { planName } from "@/lib/plans";
+import { formatAgorot, formatIsraelDate, type Cycle } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { payErrorText } from "@/lib/payment-errors";
 import { ApiError, api } from "@/lib/store";
 import { CheckoutFrame, PillButton, useFrameBusy } from "./CheckoutSheet";
-import { PaymentForm, TabsButton, TabsShell, stripeFor, type PaymentSession } from "./PaymentForm";
+import { InlineShell, PayButton, PaymentForm, stripeFor, type PaymentSession } from "./PaymentForm";
 import { SavedCardCvc, type CvcHandle } from "./SavedCardCvc";
 
 /**
@@ -25,16 +23,19 @@ import { SavedCardCvc, type CvcHandle } from "./SavedCardCvc";
  * (CheckoutDialogHost) and for /checkout, the deep link that renders the same
  * thing as a page — so the two cannot drift apart.
  *
- * A new subscription is the wide order summary of the reference the owner
- * chose (LabelCRM's trial dialog): the payment form on one side; on the other
- * the plan card — the trial, the price a month and the year it bills, the
- * first charge and its date, VAT and the cancellation right — and what the
- * plan includes. On a phone: plan, form, inclusions. The figures are the
- * live Checkout Session's once it has loaded, the server's quote
+ * Everything is one compact card (CheckoutFrame). A new subscription — the
+ * onboarding trial's paywall above all — is a single column: the header says
+ * what today costs ("לא תחויבו היום" for a trial), one line gives the price
+ * and the date of the first charge before the card (§14, FR-BIL-016), the
+ * payment form stacks the device's wallet over the card, then the consent
+ * line and the one button, the cancellation terms one tap away, and four
+ * things the customer can count on. A purchase paid today has the same shape
+ * with its own wording, so a trial and a purchase read alike. The figures are
+ * the live Checkout Session's once it has loaded, the server's quote
  * (GET /billing/checkout/quote) until then; both come from the plan row it
  * charges from.
  *
- * A workspace that already pays switches plan in the compact dialog: no card
+ * A workspace that already pays switches plan in the same card: no card
  * form, a short summary, and one button that charges the card the provider
  * already holds, with the outcome said there.
  *
@@ -107,7 +108,7 @@ export function PlanCheckout({
   plan: string;
   interval: Cycle;
   variant: "page" | "dialog";
-  /** Which frame to show while the quote loads: a switch is compact, a purchase wide. */
+  /** Which title to show while the quote loads: a switch's, or a purchase's. */
   hint?: "new" | "change";
   /** Where a payment method that leaves the page comes back to. */
   returnUrl: string;
@@ -141,29 +142,22 @@ export function PlanCheckout({
 
   // The dialog's frame, or none on the page. A function, not a component, so
   // the payment form inside is never remounted by a re-render.
-  const frame = (layout: "compact" | "wide", title: string, node: ReactNode, subtitle?: ReactNode) =>
+  const frame = (title: string, node: ReactNode, subtitle?: ReactNode) =>
     variant === "dialog" ? (
-      <CheckoutFrame layout={layout} title={title} subtitle={subtitle} onClose={onClose}>
+      <CheckoutFrame title={title} subtitle={subtitle} onClose={onClose} fullOnMobile>
         {node}
       </CheckoutFrame>
-    ) : layout === "compact" ? (
-      <div className="mx-auto max-w-[440px]">{node}</div>
     ) : (
-      node
+      <div className="mx-auto max-w-[460px]">{node}</div>
     );
 
   const mode = quote?.mode ?? hint;
   if (quote === undefined) {
-    return frame(
-      mode === "change" ? "compact" : "wide",
-      t(mode === "change" ? "plat.checkout.switchTitle" : "plat.checkout.orderSummary"),
-      <PlanCheckoutSkeleton />,
-    );
+    return frame(t(mode === "change" ? "plat.checkout.switchTitle" : "plat.checkout.orderSummary"), <PlanCheckoutSkeleton />);
   }
 
   if (!quote || quote.blocked) {
     return frame(
-      "compact",
       t("plat.checkout.orderSummary"),
       <div role="alert" className="space-y-4 text-[0.875rem] leading-6 text-[var(--color-danger)]">
         <p>
@@ -195,7 +189,6 @@ export function PlanCheckout({
 
   if (quote.mode === "change") {
     return frame(
-      "compact",
       t("plat.checkout.switchTitle"),
       <SwitchPlan quote={quote} name={name} code={code} interval={interval} onDone={onDone} />,
       <>
@@ -204,10 +197,15 @@ export function PlanCheckout({
     );
   }
 
+  const trial = !!quote.trial_end;
   return frame(
-    "wide",
-    t("plat.checkout.orderSummary"),
+    trial ? t("plat.checkout.trialTitle") : t("plat.checkout.planTitle", { plan: name }),
     <NewSubscription quote={quote} name={name} code={code} interval={interval} returnUrl={returnUrl} onDone={onDone} />,
+    trial
+      ? t("plat.checkout.trialSubtitle")
+      : t("plat.checkout.chargedTodayLine", {
+          amount: formatAgorot(quote.charge_today_agorot ?? quote.period_charge_agorot, t.locale) ?? "",
+        }),
   );
 }
 
@@ -539,7 +537,14 @@ function SwitchPlan({
   );
 }
 
-/** A new subscription: the form, the plan card and what it includes. */
+/**
+ * A new subscription, in the compact dialog: one line with the price and the
+ * date it is first charged (§14: the price is on screen before the card), the
+ * payment form as stacked rows with the device's wallet first, the consent
+ * line and the one button, the cancellation terms one tap away, and what the
+ * customer can count on. The figures are the live Checkout Session's once it
+ * has loaded, the server's quote (GET /billing/checkout/quote) until then.
+ */
 function NewSubscription({
   quote: q,
   name,
@@ -556,20 +561,21 @@ function NewSubscription({
   onDone: (done: PlanCheckoutDone) => void;
 }) {
   const t = useT();
+  const [live, setLive] = useState<StripeCheckoutSession | null>(null);
   const [opening, setOpening] = useState(true);
   const [error, setError] = useState<TKey | null>(null);
   /** The server would not open the form here (no publishable key): the hosted page is the way. */
   const [hostedOnly, setHostedOnly] = useState(false);
   const [session, setSession] = useState<(PaymentSession & { id: string }) | null>(null);
-  const [live, setLive] = useState<StripeCheckoutSession | null>(null);
   const [attempt, setAttempt] = useState(0);
   // One checkout per opening: React's development double effect reuses the
   // request in flight rather than opening (and expiring) a second.
   const pending = useRef<{ attempt: number; request: Promise<CheckoutResponse> } | null>(null);
 
-  const trialDays = live?.recurring?.trial?.trialPeriodDays ?? (q.trial_end ? q.trial_days : null);
   const trial = !!q.trial_end;
   const dueToday = q.charge_today_agorot ?? q.period_charge_agorot;
+  const money = (agorot: number | null | undefined) => formatAgorot(agorot, t.locale) ?? "";
+  const { days, period, perMonth } = liveFigures(q, live);
 
   // The form loads as the dialog opens; nothing is accepted by opening it.
   useEffect(() => {
@@ -634,86 +640,102 @@ function NewSubscription({
     });
   }
 
+  // FR-BIL-016 / §14: the price and the date it is first charged, before the card.
+  const annual = q.interval === "annual";
+  const date = (iso: string) => formatIsraelDate(iso, t.locale);
+  const priceLine = trial
+    ? t.rich(annual ? "plat.checkout.priceTrialAnnual" : "plat.checkout.priceTrialMonthly", {
+        days: <bdi>{days ?? q.trial_days}</bdi>,
+        total: <bdi>{money(period)}</bdi>,
+        perMonth: <bdi>{money(perMonth)}</bdi>,
+        date: <bdi>{date(q.first_charge_at)}</bdi>,
+      })
+    : t.rich(annual ? "plat.checkout.priceAnnual" : "plat.checkout.priceMonthly", {
+        total: <bdi>{money(period)}</bdi>,
+        perMonth: <bdi>{money(perMonth)}</bdi>,
+        date: <bdi>{date(q.renews_at)}</bdi>,
+      });
+  const promises: TKey[] = trial
+    ? ["plat.checkout.promise.noChargeTrial", "plat.checkout.promise.reminder", "plat.checkout.promise.cancel", "plat.checkout.promise.secure"]
+    : ["plat.checkout.promise.invoice", "plat.checkout.promise.cancel", "plat.checkout.promise.refund", "plat.checkout.promise.secure"];
+
   return (
-    <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-x-8">
-      <PlanCard quote={q} name={name} live={live} trialDays={trialDays} className="lg:col-start-2 lg:row-start-1" />
+    <div>
+      <p className="mb-4 rounded-xl bg-[var(--sunken)] px-3.5 py-2.5 text-[0.84rem] leading-6 text-[var(--ink-2)]" data-price-line="">
+        {priceLine}
+      </p>
 
-      <section className="flex flex-col lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:border-e lg:border-[var(--line)] lg:pe-8">
-        <h3 className="text-[1.5rem] font-extrabold leading-tight text-[var(--ink)] sm:text-[1.75rem]">
-          {t(trial ? "plat.checkout.verifyHeading" : "plat.checkout.purchaseHeading")}
-        </h3>
-        <p className="mt-2 text-[0.9rem] leading-relaxed text-[var(--ink-2)]">
-          {trial ? t("plat.checkout.verifyLead") : t("plat.checkout.purchaseLead", { plan: name })}
-        </p>
+      {session ? (
+        <PaymentForm
+          layout="accordion"
+          session={session}
+          amountAgorot={dueToday}
+          payLabel={payLabel}
+          consent={<ConsentLine textKey={consentKey} />}
+          fallbackConsent={hostedConsent}
+          beforeConfirm={recordConsent}
+          onSession={(s) => setLive(s)}
+          onPaid={() => onDone({ kind: "paid", planName: name })}
+          onFallback={() => void hostedPage()}
+        />
+      ) : (
+        <InlineShell
+          loading={opening ? t("plat.checkout.formLoading") : null}
+          message={hostedOnly && !opening ? t("plat.checkout.formFailed") : null}
+          error={error ? t(error) : null}
+          consent={hostedOnly ? hostedConsent : <ConsentLine textKey={consentKey} />}
+          action={
+            hostedOnly ? (
+              <PayButton disabled={opening} onClick={() => void hostedPage()}>
+                {t("plat.checkout.openPaymentPage")}
+              </PayButton>
+            ) : error ? (
+              <PayButton onClick={() => setAttempt((n) => n + 1)}>{t("plat.common.tryAgain")}</PayButton>
+            ) : (
+              <PayButton disabled>{payLabel(money(dueToday))}</PayButton>
+            )
+          }
+        />
+      )}
 
-        <div className="mt-6">
-          <p className="text-[0.9375rem] font-bold text-[var(--ink)]">{t("plat.checkout.paymentDetails")}</p>
-          <p className="mt-0.5 text-[0.8125rem] text-[var(--muted)]">
-            {trialDays
-              ? t("plat.checkout.noChargeTrial", { days: trialDays })
-              : t("plat.checkout.chargedTodayLine", { amount: formatAgorot(dueToday, t.locale) ?? "" })}
-          </p>
-          {session ? (
-            <PaymentForm
-              layout="tabs"
-              session={session}
-              amountAgorot={dueToday}
-              payLabel={payLabel}
-              consent={<ConsentLine textKey={consentKey} />}
-              fallbackConsent={hostedConsent}
-              beforeConfirm={recordConsent}
-              onSession={(s) => setLive(s)}
-              onPaid={() => onDone({ kind: "paid", planName: name })}
-              onFallback={() => void hostedPage()}
-            />
-          ) : (
-            <TabsShell
-              loading={opening ? t("plat.checkout.formLoading") : null}
-              message={hostedOnly && !opening ? t("plat.checkout.formFailed") : null}
-              error={error ? t(error) : null}
-              consent={hostedOnly ? hostedConsent : <ConsentLine textKey={consentKey} />}
-              action={
-                hostedOnly ? (
-                  <TabsButton disabled={opening} onClick={() => void hostedPage()}>
-                    {t("plat.checkout.openPaymentPage")}
-                  </TabsButton>
-                ) : error ? (
-                  <TabsButton onClick={() => setAttempt((n) => n + 1)}>{t("plat.common.tryAgain")}</TabsButton>
-                ) : (
-                  <TabsButton disabled>{payLabel(formatAgorot(dueToday, t.locale) ?? "")}</TabsButton>
-                )
-              }
-            />
-          )}
+      {/* The cancellation right and the VAT split (§14), one tap away. */}
+      <details className="group mt-3 text-center text-[0.78rem] leading-5 text-[var(--muted)]">
+        <summary className="cursor-pointer list-none font-medium text-[var(--accent-brand)] underline underline-offset-2 [&::-webkit-details-marker]:hidden">
+          {t("plat.checkout.cancelDisclosure")}
+        </summary>
+        <div className="mt-2 space-y-1.5 text-start">
+          <p>{t("plat.checkout.cancelTerms", { trialNote: trial ? t("plat.checkout.trialNote") : "" })}</p>
+          {q.net_agorot !== null && q.vat_agorot !== null ? (
+            <p>
+              {t.rich("plat.checkout.vatBreakdown", {
+                total: <bdi>{money(q.period_charge_agorot)}</bdi>,
+                net: <bdi>{money(q.net_agorot)}</bdi>,
+                vat: <bdi>{money(q.vat_agorot)}</bdi>,
+                rate: <bdi>{q.vat_rate_percent}%</bdi>,
+              })}
+            </p>
+          ) : null}
         </div>
-      </section>
+      </details>
 
-      <Included quote={q} className="lg:col-start-2 lg:row-start-2" />
+      <ul className="mt-5 space-y-2.5 border-t border-[var(--line)] pt-4">
+        {promises.map((key) => (
+          <li key={key} className="flex items-start gap-2.5 text-[0.84rem] leading-5 text-[var(--ink-2)]">
+            <FilledCheck />
+            <span>{t(key, { plan: name })}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
 
 /**
- * The plan card. The year's charge is the live session's next invoice once it
- * has loaded (it is what the provider will take), the quote's until then; the
- * monthly figure is the headline, the yearly total explained beneath it.
+ * The live figures once the session has loaded — the year's (or month's)
+ * charge is its next invoice, what the provider will take — the quote's until
+ * then. Agorot.
  */
-function PlanCard({
-  quote: q,
-  name,
-  live,
-  trialDays,
-  className,
-}: {
-  quote: Quote;
-  name: string;
-  live: StripeCheckoutSession | null;
-  trialDays: number | null;
-  className: string;
-}) {
-  const t = useT();
-  const money = (agorot: number | null | undefined) => formatAgorot(agorot, t.locale);
-  const date = (iso: string) => formatIsraelDate(iso, t.locale);
+function liveFigures(q: Quote, live: StripeCheckoutSession | null) {
   const recurring = live?.recurring;
   const divisor = live?.minorUnitsAmountDivisor || 100;
   const liveNext =
@@ -721,107 +743,11 @@ function PlanCard({
       ? Math.round((recurring.dueNext.total.minorUnitsAmount * 100) / divisor)
       : null;
   const period = liveNext ?? q.period_charge_agorot;
-  const annual = q.interval === "annual";
-  const perMonth = period === null ? q.per_month_agorot : annual ? Math.round(period / 12) : period;
-
-  return (
-    <div className={`rounded-2xl border border-[var(--line)] bg-[var(--sunken)] p-4 sm:p-5 ${className}`}>
-      <div className="flex items-center justify-between gap-3">
-        <BrandLockup size={26} />
-        <span className="rounded-full bg-[var(--tint-brand)] px-3 py-1 text-[0.75rem] font-bold text-[var(--accent-brand-strong)]">
-          {t("plat.checkout.planTitle", { plan: name })}
-        </span>
-      </div>
-
-      {trialDays ? (
-        <>
-          <div className="mt-4 flex justify-center">
-            <span className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-ok-soft)] px-5 py-2.5 text-[1.125rem] font-bold text-[var(--color-ok)]">
-              <Crown size={20} variant="Bold" />
-              {t("plat.checkout.trialHeadline")}
-            </span>
-          </div>
-          <p className="mt-3 text-center text-[0.84rem] font-semibold text-[var(--color-ok)]">
-            {t("plat.checkout.trialFree", { days: trialDays })}
-          </p>
-          <p className="mt-3 text-center text-[0.8125rem] text-[var(--ink-2)]">
-            {t("plat.checkout.afterTrialStarts", { days: trialDays, plan: name })}
-          </p>
-        </>
-      ) : null}
-
-      <p className={`${trialDays ? "mt-1" : "mt-4"} text-center text-[var(--ink)]`}>
-        <bdi className="text-[1.375rem] font-extrabold">{money(perMonth)}</bdi>{" "}
-        <span className="text-[0.8125rem] text-[var(--ink-2)]">{t("plat.checkout.perMonthShort")}</span>
-      </p>
-      <p className="mt-0.5 text-center text-[0.78rem] text-[var(--muted)]">
-        {annual ? t.rich("plat.checkout.yearlyTotal", { total: <bdi>{money(period)}</bdi> }) : t("plat.checkout.monthlyNote")}
-        {annual && q.saving ? (
-          <>
-            {" "}
-            {t.rich("plat.checkout.savingPerYear", {
-              saving: <bdi>{money(q.saving.agorot_per_year)}</bdi>,
-              percent: <bdi>{q.saving.percent}%</bdi>,
-            })}
-          </>
-        ) : null}
-      </p>
-
-      {/* FR-BIL-016 / §14: the exact charge and its date, VAT and the
-          cancellation right, on the screen that takes the card. */}
-      <div className="mt-4 space-y-1.5 border-t border-[var(--line)] pt-3 text-[0.75rem] leading-5 text-[var(--muted)]">
-        {q.trial_end ? (
-          <p className="text-[var(--ink-2)]">
-            {t.rich("plat.checkout.firstCharge", { amount: <bdi>{money(period)}</bdi>, date: <bdi>{date(q.first_charge_at)}</bdi> })}
-          </p>
-        ) : (
-          <p className="text-[var(--ink-2)]">
-            {t("plat.checkout.chargedToday")}: <bdi className="font-bold">{money(q.charge_today_agorot ?? period)}</bdi>.{" "}
-            {t.rich("plat.checkout.nextChargeOn", { date: <bdi>{date(q.renews_at)}</bdi> })}
-          </p>
-        )}
-        {q.net_agorot !== null && q.vat_agorot !== null ? (
-          <p>
-            {t.rich("plat.checkout.vatBreakdown", {
-              total: <bdi>{money(q.period_charge_agorot)}</bdi>,
-              net: <bdi>{money(q.net_agorot)}</bdi>,
-              vat: <bdi>{money(q.vat_agorot)}</bdi>,
-              rate: <bdi>{q.vat_rate_percent}%</bdi>,
-            })}
-          </p>
-        ) : null}
-        <p>{t("plat.checkout.cancelTerms", { trialNote: q.trial_end ? t("plat.checkout.trialNote") : "" })}</p>
-      </div>
-    </div>
-  );
-}
-
-/** "מה כלול בחבילה?" — the plan's own highlights, from the live plan row. */
-function Included({ quote: q, className }: { quote: Quote; className: string }) {
-  const t = useT();
-  const { byCode } = usePlans();
-  const plan = byCode(q.plan_code);
-  const lines = plan ? planHighlights(plan, t.locale) : [];
-  const shown = lines.length
-    ? lines
-    : [
-        t("plat.plans.hoursPerMonth", { hours: formatHours(q.quota_seconds, t.locale) }),
-        t("plat.plans.sessionUpTo", { length: formatSessionLength(q.max_session_seconds, t.locale) }),
-        q.seats_included === 1 ? t("plat.plans.oneUser") : t("plat.plans.upToUsers", { n: q.seats_included }),
-      ];
-  return (
-    <div className={`rounded-2xl border border-[var(--line)] bg-[var(--sunken)] p-4 sm:p-5 ${className}`}>
-      <p className="text-[1rem] font-bold text-[var(--ink)]">{t("plat.checkout.included")}</p>
-      <ul className="mt-3 grid gap-2.5">
-        {shown.map((line) => (
-          <li key={line} className="flex items-start gap-2.5 text-[0.875rem] leading-5 text-[var(--ink-2)]">
-            <FilledCheck />
-            <span>{line}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  const perMonth = period === null ? q.per_month_agorot : q.interval === "annual" ? Math.round(period / 12) : period;
+  // The plan's own trial length, not the session's: the session is created
+  // with an exact trial_end, and Stripe's trialPeriodDays counts the whole
+  // days left after it — a 7-day trial read "6 days" while onboarding said 7.
+  return { days: q.trial_days ?? recurring?.trial?.trialPeriodDays ?? null, period, perMonth };
 }
 
 /** A brand disc with a white tick. */

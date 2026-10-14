@@ -1,0 +1,7 @@
+{
+  "results": [
+    { "alternatives": [{ "transcript": "שלום לכולם", "confidence": 0.91 }], "resultEndTime": "1.200s", "languageCode": "iw-il" },
+    { "alternatives": [{ "transcript": " נעבור לזום", "confidence": 0.84 }], "resultEndTime": "3.050s", "languageCode": "iw-il" }
+  ],
+  "totalBilledTime": "5s"
+}

@@ -149,7 +149,7 @@ export function CheckoutDialogHost() {
   return (
     <>
       {!request ? null : shownPaid ? (
-        <CheckoutFrame layout="compact" title={shownPaid.frame} onClose={close}>
+        <CheckoutFrame title={shownPaid.frame} onClose={close}>
           <PaidState paid={shownPaid} onClose={close} />
         </CheckoutFrame>
       ) : request.kind === "plan" ? (
@@ -320,7 +320,6 @@ function TopUpCheckout({ request, onPaid, onClose }: { request: TopUpRequest; on
 
   return (
     <CheckoutFrame
-      layout="compact"
       title={t("plat.checkout.secureTitle")}
       subtitle={<bdi>{t("plat.checkout.totalLine", { amount: shown })}</bdi>}
       onClose={onClose}

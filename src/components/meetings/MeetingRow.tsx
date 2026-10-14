@@ -245,9 +245,9 @@ export function MeetingRow({
  * page's own soft delete (DELETE /sessions/:id, the content purged 24 hours
  * later).
  *
- * "Share with the team" opens the share dialog. The product has no "visible
- * to the whole workspace" setting to switch on: a colleague reads a meeting
- * through an explicit share or a shared folder (§5.1 A3, A4).
+ * "Share with the team" opens the share dialog with workspace access offered
+ * first — one click gives the whole workspace access (§5.1 A5) — next to
+ * sharing with chosen people (A4).
  */
 function SessionMenu({ session, onDeleted }: { session: MeetingSession; onDeleted?: () => void }) {
   const t = useT();
@@ -494,6 +494,7 @@ export function RowMenu({
               sessionTitle={title}
               clip={false}
               utterances={[]}
+              preset="workspace"
             />,
             document.body,
           )

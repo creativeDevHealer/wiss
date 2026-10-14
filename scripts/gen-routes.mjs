@@ -50,6 +50,7 @@ const ROUTES = {
   // Sharing and clips, FR-MTG-003–005. The public view is anonymous by design.
   "sessions/[id]/share":            ["api/shares", { POST: "POST_share" }],
   "sessions/[id]/shares":           ["api/shares", { GET: "GET_shares" }],
+  "sessions/[id]/sharing":          ["api/shares", { GET: "GET_sharing", PUT: "PUT_sharing" }],
   "shares/[id]":                    ["api/shares", { DELETE: "DELETE_share" }],
   "public/shares/[token]":          ["api/shares", { GET: "GET_publicShare" }],
   "sessions/[id]/export":           ["api/sessions", { POST: "POST_export" }],
@@ -260,6 +261,16 @@ const ROUTES = {
   "ops/rotate-keys":                   ["api/ops", { POST: "POST_rotateKeys" }],
   // One summary template to any number, to test WhatsApp delivery. Bearer CRON_SECRET.
   "ops/whatsapp-test":                 ["api/ops", { POST: "POST_whatsappTest" }],
+  // Hebrew transcription diagnostics (api/diagnostics.ts). Bearer CRON_SECRET.
+  // Raw Skribby live snapshots: arm/list/disarm, a session's snapshots, the analysis.
+  "ops/live-capture":                  ["api/diagnostics", { GET: "GET_liveCapture", POST: "POST_liveCapture", DELETE: "DELETE_liveCapture" }],
+  "ops/live-capture/[session]":        ["api/diagnostics", { GET: "GET_liveCaptureSession" }],
+  "ops/live-capture/[session]/analysis": ["api/diagnostics", { GET: "GET_liveCaptureAnalysis" }],
+  // The recogniser bake-off: start and list runs, the report, ratings and references.
+  "ops/asr-bakeoff":                   ["api/diagnostics", { GET: "GET_asrBakeoffs", POST: "POST_asrBakeoff" }],
+  "ops/asr-bakeoff/[run]":             ["api/diagnostics", { GET: "GET_asrBakeoff" }],
+  "ops/asr-bakeoff/[run]/ratings":     ["api/diagnostics", { POST: "POST_asrBakeoffRatings" }],
+  "ops/asr-bakeoff/[run]/reference":   ["api/diagnostics", { PUT: "PUT_asrBakeoffReference" }],
   // §22.3: the caller's workspace feature flags.
   "flags":                             ["api/ops", { GET: "GET_flags" }],
   // NFR-047 media retention (C11) and NFR-044 consent records.
@@ -287,6 +298,9 @@ for (const [route, [module, methods]] of Object.entries(ROUTES)) {
     "sessions/[id]/assistant/stream": 300,
     "sessions/[id]/chat": 300,
     "ask": 300,
+    // Reads up to thousands of stored snapshots; scores every pair of engines.
+    "ops/live-capture/[session]/analysis": 300,
+    "ops/asr-bakeoff/[run]": 300,
   }[route];
   const durationLine = maxDuration
     ? `// Long-running on serverless hosts: see scripts/gen-routes.mjs.\nexport const maxDuration = ${maxDuration};\n`

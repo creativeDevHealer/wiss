@@ -269,6 +269,155 @@ try {
     check("an expired share no longer grants read", r.rowCount === 0);
   });
 
+  // 11b — general access and the view level (0053). Every reader against every
+  // setting: who can open the meeting (A1, A2, A4, A5), and what each of them
+  // reads of it — the summary always, the transcript (utterances, exports,
+  // transcript embeddings) from 'transcript', the recording's data from 'full'.
+  // The owner and a workspace admin always read everything; a plain member
+  // reads only under workspace or link access; an outsider never; a person it
+  // was shared with always, at the meeting's level.
+  {
+    const S = await asService(async (c) => {
+      const user = async (label) =>
+        (
+          await c.query("insert into app.users (email, display_name) values ($1,$2) returning id", [
+            `${tag}_${label}@example.test`,
+            label,
+          ])
+        ).rows[0].id;
+      const admin = await user("share_admin");
+      const member = await user("share_member");
+      const person = await user("share_person");
+      const external = await user("share_external");
+      for (const [u, role] of [
+        [admin, "admin"],
+        [member, "member"],
+      ]) {
+        await c.query(
+          "insert into app.memberships (workspace_id, user_id, role, accepted_at) values ($1,$2,$3,now())",
+          [A.workspace, u, role],
+        );
+      }
+      const session = (
+        await c.query(
+          `insert into app.sessions (workspace_id, owner_user_id, title, source, status)
+           values ($1,$2,'shared meeting','upload','ready') returning id`,
+          [A.workspace, A.user],
+        )
+      ).rows[0].id;
+      await c.query(
+        `insert into app.utterances (session_id, workspace_id, seq, start_ms, end_ms, text)
+         values ($1,$2,0,0,1000,'words only transcript readers may see')`,
+        [session, A.workspace],
+      );
+      await c.query(
+        `insert into app.summaries (session_id, workspace_id, version, overview, model, prompt_version)
+         values ($1,$2,1,'shared overview','test','v1')`,
+        [session, A.workspace],
+      );
+      await c.query("insert into app.session_media (session_id, workspace_id) values ($1,$2)", [session, A.workspace]);
+      await c.query(
+        "insert into app.exports (session_id, workspace_id, format, requested_by) values ($1,$2,'txt',$3)",
+        [session, A.workspace, A.user],
+      );
+      const vec = `[${Array.from({ length: 1536 }, (_, i) => (i === 1 ? 1 : 0)).join(",")}]`;
+      for (const source of ["utterance", "summary"]) {
+        await c.query(
+          `insert into app.embeddings (workspace_id, source, source_id, session_id, content, embedding)
+           values ($1,$2,$3,$3,$4,$5::vector)`,
+          [A.workspace, source, session, `${source} chunk`, vec],
+        );
+      }
+      await c.query(
+        "insert into app.session_shares (session_id, workspace_id, grantee_user_id, grantee_email, created_by) values ($1,$2,$3,$4,$5)",
+        [session, A.workspace, person, `${tag}_share_person@example.test`, A.user],
+      );
+      return { session, admin, member, person, external };
+    });
+
+    const readers = { owner: A.user, admin: S.admin, member: S.member, person: S.person, external: S.external };
+    const sees = async (userId) =>
+      asUser(userId, async (c) => {
+        const n = async (sql) => (await c.query(sql, [S.session])).rowCount;
+        return {
+          meeting: (await n("select 1 from app.sessions where id = $1")) === 1,
+          summary: (await n("select 1 from app.summaries where session_id = $1")) === 1,
+          transcript: (await n("select 1 from app.utterances where session_id = $1")) === 1,
+          exports: (await n("select 1 from app.exports where session_id = $1")) === 1,
+          media: (await n("select 1 from app.session_media where session_id = $1")) === 1,
+          transcriptChunks: (await n("select 1 from app.embeddings where session_id = $1 and source = 'utterance'")) === 1,
+          summaryChunks: (await n("select 1 from app.embeddings where session_id = $1 and source = 'summary'")) === 1,
+        };
+      });
+    const rank = { summary: 0, transcript: 1, full: 2 };
+    for (const access of ["restricted", "workspace", "link"]) {
+      for (const view of ["summary", "transcript", "full"]) {
+        await asService((c) =>
+          c.query("update app.sessions set share_access = $2, share_view = $3 where id = $1", [S.session, access, view]),
+        );
+        for (const [who, userId] of Object.entries(readers)) {
+          const everything = who === "owner" || who === "admin";
+          const opens = everything || who === "person" || (who === "member" && access !== "restricted");
+          const level = everything ? 2 : rank[view];
+          // Embeddings also need a membership of the meeting's workspace — the
+          // retrieval trap's workspace predicate (§5.2) — so an outside person
+          // never reads them, whatever they were shared.
+          const member = who !== "person" && who !== "external";
+          const expected = {
+            meeting: opens,
+            summary: opens,
+            transcript: opens && level >= 1,
+            exports: opens && level >= 1,
+            media: opens && level >= 2,
+            transcriptChunks: opens && member && level >= 1,
+            summaryChunks: opens && member,
+          };
+          const got = await sees(userId);
+          check(
+            `${access}/${view}: ${who} reads ${Object.keys(expected).filter((k) => expected[k]).join(", ") || "nothing"}`,
+            JSON.stringify(got) === JSON.stringify(expected),
+            JSON.stringify(got),
+          );
+        }
+      }
+    }
+
+    // Only A1 and A2 change who sees the meeting.
+    for (const [who, userId, allowed] of [
+      ["the owner", A.user, true],
+      ["a workspace admin", S.admin, true],
+      ["a member with workspace access", S.member, false],
+      ["a person it was shared with", S.person, false],
+    ]) {
+      await asService((c) =>
+        c.query("update app.sessions set share_access = 'workspace', share_view = 'summary' where id = $1", [S.session]),
+      );
+      const changed = await asUser(userId, async (c) =>
+        (await c.query("update app.sessions set share_view = 'full' where id = $1", [S.session])).rowCount,
+      );
+      check(`${who} ${allowed ? "can" : "cannot"} change the view level`, (changed === 1) === allowed);
+    }
+    check(
+      "existing meetings default to restricted access and the full view",
+      await asService(async (c) => {
+        const r = await c.query("select share_access, share_view from app.sessions where id = $1", [A.session]);
+        return r.rows[0]?.share_access === "restricted" && r.rows[0]?.share_view === "full";
+      }),
+    );
+    // The settings are checked by the database, not only by the API.
+    check(
+      "an unknown access value is refused",
+      await asService(async (c) => {
+        try {
+          await c.query("update app.sessions set share_access = 'public' where id = $1", [S.session]);
+          return false;
+        } catch {
+          return true;
+        }
+      }),
+    );
+  }
+
   // 12 — organising (0016). Each new table must inherit §5.1, not restate it.
   // By here B's share of A's session has expired, so B is a stranger again.
   const refused = async (userId, sql, params) => {

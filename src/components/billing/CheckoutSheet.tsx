@@ -1,28 +1,26 @@
 "use client";
 
 import { createContext, useCallback, useContext, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { ArrowLeft, Close } from "@/components/icons";
+import { Close } from "@/components/icons";
 import { Spinner } from "@/components/ui/Spinner";
 import { useDialogBehaviour } from "@/components/ui/Modal";
 import { useT } from "@/lib/i18n/client";
 
 /**
- * The payment dialogs' two frames, after the reference the owner chose
- * (LabelCRM's StripeCheckoutDialog and TrialCheckoutDialog), in Wiss's tokens.
+ * The payment dialogs' frame: a single compact card, no wider than 460px, in
+ * Wiss's tokens. The header is the title at the start with one muted line
+ * under it (the total, or what today costs), and one round close button at
+ * the opposite corner — the only way out besides Escape and the backdrop.
+ * There is no separate "back": it did the same as close, twice over.
  *
- * Compact — a single card no wider than 440px: a header that is only the title
- * and one line under it (the total), a close button, and the body. For a
- * payment with nothing to explain (hours, a plan switch, a result). On a phone
- * it rises from the bottom edge as a sheet.
- *
- * Wide — up to 1000px, the order on two columns: a sticky header with back at
- * the start, the title in the centre and close at the end. For buying a plan.
- * On a phone it fills the screen.
+ * On a phone it rises from the bottom edge as a sheet; with `fullOnMobile` (a
+ * plan's checkout, which carries a payment form) it fills the screen, and the
+ * form keeps its pay button pinned at the bottom of the scrolling body.
  *
  * While a payment is being confirmed the frame cannot be dismissed — not by
- * Escape, the backdrop, back or close — since the customer could not tell
- * whether that cancelled the charge or only hid it. Whatever confirms says so
- * through useFrameBusy().
+ * Escape, the backdrop or close — since the customer could not tell whether
+ * that cancelled the charge or only hid it. Whatever confirms says so through
+ * useFrameBusy().
  *
  * Dialog behaviour is the shared one (useDialogBehaviour: scroll lock, focus
  * trap, focus returned). The provider's fields are iframes, and Tab pressed in
@@ -37,20 +35,21 @@ export function useFrameBusy() {
 }
 
 const FOCUSABLE =
-  'a[href],button:not([disabled]),input:not([disabled]),select,textarea,iframe:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"]):not([data-focus-guard])';
+  'a[href],button:not([disabled]),input:not([disabled]),select,textarea,summary,iframe:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"]):not([data-focus-guard])';
 
 export function CheckoutFrame({
-  layout,
   onClose,
   title,
   subtitle,
+  fullOnMobile = false,
   children,
 }: {
-  layout: "compact" | "wide";
   onClose: () => void;
   title: string;
-  /** Compact only: the line under the title — the total. */
+  /** The line under the title: the total, or what today costs. */
   subtitle?: ReactNode;
+  /** A phone shows it full height rather than as a bottom sheet. */
+  fullOnMobile?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
@@ -67,99 +66,53 @@ export function CheckoutFrame({
     const list = Array.from(panelRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
     (edge === "first" ? list[0] : list[list.length - 1])?.focus();
   };
-  // The backdrop is every element marked data-backdrop (the wide frame's
-  // centring wrapper covers the overlay), never the panel.
-  const onBackdrop = (e: React.MouseEvent) => (e.target as HTMLElement).hasAttribute("data-backdrop");
-  const backdrop = {
-    "data-backdrop": "",
-    onMouseDown: (e: React.MouseEvent) => {
-      downOnBackdrop.current = onBackdrop(e);
-    },
-    onClick: (e: React.MouseEvent) => {
-      if (downOnBackdrop.current && onBackdrop(e)) dismiss();
-      downOnBackdrop.current = false;
-    },
-  };
-  const closeButton = (
-    <button
-      type="button"
-      onClick={dismiss}
-      disabled={busy}
-      aria-label={t("common.close")}
-      className="grid size-9 shrink-0 place-items-center rounded-full text-[var(--muted)] transition hover:bg-[var(--sunken)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:opacity-40"
-    >
-      <Close size={18} />
-    </button>
-  );
-  const panel = (inner: ReactNode, className: string) => (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="checkout-frame-title"
-      tabIndex={-1}
-      data-checkout-frame={layout}
-      className={`bg-[var(--surface)] shadow-[var(--shadow-pop)] outline-none animate-pop-in ${className}`}
-    >
-      <span tabIndex={0} data-focus-guard aria-hidden="true" onFocus={() => focusIn("last")} />
-      <FrameBusyContext.Provider value={setBusy}>{inner}</FrameBusyContext.Provider>
-      <span tabIndex={0} data-focus-guard aria-hidden="true" onFocus={() => focusIn("first")} />
-    </div>
-  );
-
-  if (layout === "compact") {
-    return (
-      <div
-        className="fixed inset-0 z-[60] flex items-end justify-center animate-fade-in sm:items-center sm:p-4"
-        style={{ background: "var(--overlay)" }}
-        {...backdrop}
-      >
-        {panel(
-          <>
-            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3.5">
-              <div className="min-w-0">
-                <h2 id="checkout-frame-title" className="text-[1rem] font-bold text-[var(--ink)]">
-                  {title}
-                </h2>
-                {subtitle ? <p className="mt-0.5 text-[0.8125rem] text-[var(--muted)]">{subtitle}</p> : null}
-              </div>
-              {closeButton}
-            </header>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-              {children}
-            </div>
-          </>,
-          "flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl sm:max-w-[440px] sm:rounded-3xl",
-        )}
-      </div>
-    );
-  }
 
   return (
-    <div className="fixed inset-0 z-[60] overflow-y-auto animate-fade-in sm:p-6" style={{ background: "var(--overlay)" }} {...backdrop}>
-      <div className="flex min-h-full items-stretch justify-center sm:items-center" data-backdrop="">
-        {panel(
-          <>
-            {/* Back (start), title (centre), close (end). */}
-            <header className="sticky top-0 z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:static sm:rounded-t-[28px] sm:px-7 sm:py-4">
-              <button
-                type="button"
-                onClick={dismiss}
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 justify-self-start rounded-lg px-1 py-1 text-[0.84rem] text-[var(--ink-2)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:opacity-40"
-              >
-                <ArrowLeft size={16} className="rtl:rotate-180" />
-                {t("plat.common.back")}
-              </button>
-              <h2 id="checkout-frame-title" className="text-[1rem] font-bold text-[var(--ink)] sm:text-[1.0625rem]">
-                {title}
-              </h2>
-              <span className="justify-self-end">{closeButton}</span>
-            </header>
-            <div className="flex-1 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-7">{children}</div>
-          </>,
-          "relative flex w-full flex-col sm:max-w-[1000px] sm:rounded-[28px]",
-        )}
+    <div
+      className={`fixed inset-0 z-[60] flex justify-center animate-fade-in sm:items-center sm:p-4 ${fullOnMobile ? "items-stretch" : "items-end"}`}
+      style={{ background: "var(--overlay)" }}
+      onMouseDown={(e) => {
+        downOnBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (downOnBackdrop.current && e.target === e.currentTarget) dismiss();
+        downOnBackdrop.current = false;
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="checkout-frame-title"
+        tabIndex={-1}
+        data-checkout-frame=""
+        className={`flex w-full flex-col overflow-hidden bg-[var(--surface)] shadow-[var(--shadow-pop)] outline-none animate-pop-in sm:max-h-[min(92dvh,56rem)] sm:max-w-[460px] sm:rounded-3xl ${
+          fullOnMobile ? "h-dvh sm:h-auto" : "max-h-[92dvh] rounded-t-3xl"
+        }`}
+      >
+        <span tabIndex={0} data-focus-guard aria-hidden="true" onFocus={() => focusIn("last")} />
+        {/* The title at the start, the one close control at the end. */}
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--line)] px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3.5 sm:pt-4">
+          <div className="min-w-0">
+            <h2 id="checkout-frame-title" className="text-[1.0625rem] font-bold text-[var(--ink)]">
+              {title}
+            </h2>
+            {subtitle ? <p className="mt-0.5 text-[0.8125rem] leading-5 text-[var(--muted)]">{subtitle}</p> : null}
+          </div>
+          <button
+            type="button"
+            onClick={dismiss}
+            disabled={busy}
+            aria-label={t("common.close")}
+            className="grid size-9 shrink-0 place-items-center rounded-full bg-[var(--sunken)] text-[var(--muted)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:opacity-40"
+          >
+            <Close size={18} />
+          </button>
+        </header>
+        <FrameBusyContext.Provider value={setBusy}>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{children}</div>
+        </FrameBusyContext.Provider>
+        <span tabIndex={0} data-focus-guard aria-hidden="true" onFocus={() => focusIn("first")} />
       </div>
     </div>
   );

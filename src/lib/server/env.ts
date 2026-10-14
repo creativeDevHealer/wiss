@@ -292,6 +292,18 @@ export const env = {
   deepgramModel: read("DEEPGRAM_MODEL") ?? "nova-3",
   /** §24: the secondary recogniser, used when the primary fails with a retryable error after its attempts. */
   asrFallbackProvider: (read("ASR_FALLBACK_PROVIDER") ?? "none").toLowerCase(),
+  // [ops] The recogniser bake-off (diagnostics/bakeoff.ts). OpenAI model
+  // variants run beside ASR_MODEL on the same audio; the vendors below are
+  // not Wiss processors until an operator sets their key, and the report
+  // marks them as new data processors when one is.
+  bakeoffOpenAiModels: (read("ASR_BAKEOFF_OPENAI_MODELS") ?? "gpt-4o-transcribe,whisper-1,gpt-4o-mini-transcribe")
+    .split(",").map((m) => m.trim()).filter((m) => /^[\w.-]{2,64}$/.test(m)),
+  elevenlabsApiKey: read("ELEVENLABS_API_KEY"),
+  elevenlabsSttModel: read("ELEVENLABS_STT_MODEL") ?? "scribe_v2",
+  sonioxApiKey: read("SONIOX_API_KEY"),
+  sonioxAsyncModel: read("SONIOX_ASYNC_MODEL") ?? "stt-async-v5",
+  googleSttApiKey: read("GOOGLE_STT_API_KEY"),
+  googleSttModel: read("GOOGLE_STT_MODEL") ?? "default",
 
   llmProvider: read("LLM_PROVIDER") ?? "openai",
   llmApiKey: read("LLM_API_KEY") ?? read("OPENAI_API_KEY"),

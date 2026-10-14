@@ -107,8 +107,10 @@ export function channelEnabled(
  * billing.trial_ending is the statutory pre-charge reminder (FR-BIL-016):
  * billing mails it itself, even to someone who switched billing email off, so
  * notify() must not send a second copy. Its in-app row follows preferences.
+ * session.shared is the share invitation (workers/shareInvite.ts), which
+ * reads the same "shared with you" switch itself.
  */
-const EMAILED_ELSEWHERE = new Set(["billing.trial_ending"]);
+const EMAILED_ELSEWHERE = new Set(["billing.trial_ending", "session.shared"]);
 
 /** Which channels a notification with this title goes to, for this user. FR-NOT-003 */
 export function resolveChannels(

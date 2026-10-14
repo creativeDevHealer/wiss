@@ -40,6 +40,7 @@ const compiled = await build({ entryPoints: ["tests/ui/meeting-detail-entry.tsx"
           if(path.includes('?include=utterances')) return structuredClone(fixture);
           if(path==='/folders'||path==='/tags'||path.endsWith('/shares')) return {data:[]};
           if(path.endsWith('/share')) return {url:location.origin+'/s/test-share',mode:options.json.mode,expires_at:'2026-09-26T09:00:00Z',clip_status:null};
+          if(path.endsWith('/sharing')) return {session:{id:'meeting-ui-test',title:'Product sync / Onboarding release',happened:'2026-09-20T09:00:00Z'},host:{user_id:'owner-test',name:'Adir Cohen',email:'adir@example.com'},workspace_name:'Wiss',can_edit:true,access:'link',view:'full',app_url:location.origin+'/meetings/meeting-ui-test',link_url:location.origin+'/s/test-share',embed_url:location.origin+'/embed/test-share',people:[],links:[],members:[]};
           if(path.endsWith('/silences')) return {status:'ready',silences:[]};
           if(path.startsWith('/utterances/')) return {text:options.json.text};
           if(path.includes('/live?after_ms=')) return {status:'capturing',replace:true,segments:liveSegments};
@@ -151,15 +152,15 @@ try {
       await page.getByRole("button", { name: "Unmute", exact: true }).click();
       await page.getByRole("button", { name: "Share", exact: true }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
-      await page.getByRole("dialog").getByRole("radio", { name: /^Expiring public link/ }).click();
-      await page.getByRole("button", { name: "Create link", exact: true }).click();
-      await expect(page.getByRole("textbox", { name: "Link", exact: true })).toHaveValue(`${origin}/s/test-share`);
+      await expect(page.getByRole("dialog").getByText("Teammates with access")).toBeVisible();
+      await expect(page.getByRole("dialog").getByRole("combobox", { name: "General access" })).toHaveValue("link");
       await page.keyboard.press("Escape");
       await page.getByRole("tab", { name: /Tasks/ }).click();
       await expect(page.getByText("Test Google and Microsoft calendar connections", { exact: true })).toBeVisible();
       await page.getByRole("tab", { name: "Summary", exact: true }).click();
     }
-    if (mode === "viewer") assert.equal(await page.getByRole("button", { name: "Share", exact: true }).count(), 0);
+    // A reader opens Share too, to see who has access; the server decides that they cannot change it.
+    if (mode === "viewer") assert.equal(await page.getByRole("button", { name: "Share", exact: true }).count(), 1);
     await page.screenshot({ path: `${output}/${name}.png`, fullPage: width < 768 });
     if (width < 768) {
       await page.getByRole("button", { name: locale === "he" ? "תמלול" : "Transcript", exact: true }).click();

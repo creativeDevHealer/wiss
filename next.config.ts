@@ -82,6 +82,24 @@ const securityHeaders = [
   ...(dev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]),
 ];
 
+/**
+ * The embed (/embed/[token], FR-MTG-005) is the one page meant to be framed:
+ * a shared meeting placed in someone else's site, by a link its owner turned
+ * on. It keeps every other header, with frame-ancestors opened to any origin
+ * and no X-Frame-Options (which can only deny or name one origin). It shows a
+ * read-only meeting and has nothing to click that acts on an account, so the
+ * clickjacking reason for "none" does not apply to it. Every other route keeps
+ * "none" — /embed/* is excluded from the general rule rather than overridden,
+ * so the two can never both apply.
+ */
+const EMBED_SOURCE = "/embed/:path+";
+const NOT_EMBED_SOURCE = "/:path((?!embed/).*)";
+const embedHeaders = securityHeaders
+  .filter((h) => h.key !== "X-Frame-Options")
+  .map((h) =>
+    h.key === "Content-Security-Policy" ? { ...h, value: h.value.replace("frame-ancestors 'none'", "frame-ancestors *") } : h,
+  );
+
 /** The Linux x64 ffmpeg/ffprobe builds a serverless function needs (see below). */
 const MEDIA_BINARIES = [
   "./node_modules/ffmpeg-static/ffmpeg",
@@ -116,7 +134,8 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
-      { source: "/:path*", headers: securityHeaders },
+      { source: NOT_EMBED_SOURCE, headers: securityHeaders },
+      { source: EMBED_SOURCE, headers: embedHeaders },
       // The site's typeface, loaded by Stripe's card-field frames (another
       // origin) so the payment form reads in it. A font file only.
       { source: "/fonts/:file*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] },

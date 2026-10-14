@@ -12,6 +12,7 @@ import { SUMMARY_LENGTHS, SUMMARY_TEMPLATES, isSummaryLength, type SummaryLength
 import { searchKey } from "../hebrew";
 import { isUlid } from "../crypto";
 import { normaliseTag } from "./organise";
+import { VIEW_LEVEL_SQL, asViewLevel, readViewLevel, requireView, viewAllows } from "../sharing";
 
 /**
  * Session endpoints. §16.2
@@ -294,6 +295,7 @@ export const GET_one = route(async ({ principal, params, url, request }) => {
         playback_key: string | null;
         media_sha256: string | null;
         has_video: boolean;
+        view_level: string;
       }
     >(
       `select ${SESSION_COLUMNS}, media_key, playback_key, media_bytes, media_sha256,
@@ -301,7 +303,8 @@ export const GET_one = route(async ({ principal, params, url, request }) => {
                 where t.session_id = sessions.id) as tags,
               exists (select 1 from app.session_favorites f
                        where f.session_id = sessions.id) as is_favorite,
-              id in (select app.writable_session_ids()) as can_write
+              id in (select app.writable_session_ids()) as can_write,
+              share_access, share_view, ${VIEW_LEVEL_SQL} as view_level
          from app.sessions where id = $1`,
       [params.id],
     );
@@ -376,8 +379,12 @@ export const GET_one = route(async ({ principal, params, url, request }) => {
   // only after the RLS-scoped read above has succeeded. Never stored, never
   // returned in a list endpoint. The compressed playback copy when the
   // pipeline made one, else the original. FR-MTG-010
+  // FR-MTG-005: only for a reader whose view level includes the recording
+  // (the transcript itself is already filtered by RLS, 0053).
+  const viewLevel = asViewLevel(payload.session.view_level);
+  const playable = viewAllows(viewLevel, "full");
   let mediaUrl: string | null = null;
-  const key = payload.session.playback_key ?? payload.session.media_key;
+  const key = playable ? (payload.session.playback_key ?? payload.session.media_key) : null;
   if (key) {
     mediaUrl = await signRead(payload.session.playback_key ? BUCKETS.playback : BUCKETS.raw, key);
     await audit({
@@ -407,7 +414,9 @@ export const GET_one = route(async ({ principal, params, url, request }) => {
     media_url: mediaUrl,
     media_kind: payload.session.has_video ? "video" : "audio",
     // The original recording can be downloaded as it was stored. FR-MTG-004
-    can_download: !!rawKey,
+    can_download: playable && !!rawKey,
+    // What this reader sees: "summary", "transcript" or "full". FR-MTG-005
+    view_level: viewLevel,
   };
 });
 
@@ -525,7 +534,12 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 export const GET_audio = route(async ({ principal, params, request }) => {
-  const session = await withUser(principal.userId, (db) => readSession(db, params.id));
+  const session = await withUser(principal.userId, async (db) => {
+    const row = await readSession(db, params.id);
+    // FR-MTG-005: the recording is shared only at the `full` view level.
+    requireView(await readViewLevel(db, params.id), "full");
+    return row;
+  });
   if (!session.media_key) throw problem.notFound("recording");
 
   const ext = (session.media_key.split(".").pop() ?? "bin").toLowerCase();
@@ -567,7 +581,7 @@ export const GET_audio = route(async ({ principal, params, request }) => {
 // the first request for a meeting queues the job and answers "pending".
 // ---------------------------------------------------------------------------
 export const GET_silences = route(async ({ principal, params }) => {
-  const { session, cached } = await withUser(principal.userId, async (db) => {
+  const { session, cached, level } = await withUser(principal.userId, async (db) => {
     const session = await readSession(db, params.id);
     const cached = await db.maybe<{
       silences: { start_ms: number; end_ms: number }[];
@@ -575,9 +589,11 @@ export const GET_silences = route(async ({ principal, params }) => {
       error: string | null;
       source_sha256: string | null;
     }>("select silences, computed_at, error, source_sha256 from app.session_media where session_id = $1", [params.id]);
-    return { session, cached };
+    return { session, cached, level: await readViewLevel(db, params.id) };
   });
 
+  // Silences describe the recording; a reader who cannot play it has no use for them.
+  if (!level || !viewAllows(level, "full")) return { status: "unavailable", silences: [] };
   if (!session.media_key && !session.playback_key) return { status: "unavailable", silences: [] };
   if (cached?.computed_at && (!session.media_sha256 || cached.source_sha256 === session.media_sha256)) {
     return { status: "ready", silences: cached.silences };
@@ -877,6 +893,9 @@ export const POST_export = route(
 
     const record = await withUser(principal.userId, async (db) => {
       const session = await readSession(db, params.id);
+      // Every export format carries the transcript (FR-MTG-004), so a reader
+      // shown the summary only cannot export. FR-MTG-005
+      requireView(await readViewLevel(db, params.id), "transcript");
       return db.one<{ id: string; workspace_id: string }>(
         `insert into app.exports (session_id, workspace_id, format, requested_by)
          values ($1,$2,$3,$4) returning id, workspace_id`,

@@ -20,6 +20,11 @@
  *   node scripts/ops.mjs retention <workspace-id>
  *   node scripts/ops.mjs rotate-keys [--yes]
  *   node scripts/ops.mjs whatsapp-test <+phone> [--yes]
+ *   node scripts/ops.mjs live-capture arm --owner <email> | --session <id> [--minutes 240] [--max 600] [--yes]
+ *   node scripts/ops.mjs live-capture disarm --owner <email> | --session <id> | --id <capture-id> [--yes]
+ *   node scripts/ops.mjs live-capture list | snapshots <session> | analyse <session> | raw <session> <seq>
+ *   node scripts/ops.mjs asr-bakeoff start --owner <email> | --sessions <id,…> [--limit 3] [--window 180] [--windows 3] [--yes]
+ *   node scripts/ops.mjs asr-bakeoff list | report <run> [--reveal]
  *
  * Replay and key rotation go through the running app (POST /api/v1/jobs/replay,
  * POST /api/v1/ops/rotate-keys, Bearer CRON_SECRET) rather than writing
@@ -87,6 +92,33 @@ async function app(pathname, body) {
   const text = await res.text();
   console.log(res.status, text);
   if (!res.ok) process.exitCode = 1;
+}
+
+/** Any method; prints the JSON answer indented. For the diagnostics endpoints. */
+async function call(method, pathname, body) {
+  if (!process.env.CRON_SECRET) throw new Error("CRON_SECRET is not set; operator endpoints need it.");
+  const base = (process.env.APP_URL ?? "http://localhost:3000") + "/api/v1";
+  const res = await fetch(`${base}${pathname}`, {
+    method,
+    headers: { authorization: `Bearer ${process.env.CRON_SECRET}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  let shown = text;
+  try {
+    shown = JSON.stringify(JSON.parse(text), null, 2);
+  } catch {}
+  console.log(res.status, shown);
+  if (!res.ok) process.exitCode = 1;
+}
+
+/** --owner <email> | --session <id>, as the diagnostics endpoints take them. */
+function target() {
+  const owner = flags.get("owner");
+  const session = flags.get("session");
+  if (typeof owner === "string") return { owner_email: owner };
+  if (typeof session === "string") return { session_id: session };
+  return null;
 }
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -314,6 +346,69 @@ const commands = {
     if (!to) throw new Error("usage: whatsapp-test <+phone> [--yes]");
     if (!confirmOrExplain(`send the meeting_summary WhatsApp template, filled with test text, to ${to}`)) return;
     await app("/ops/whatsapp-test", { to });
+  },
+
+  // --- Hebrew transcription diagnostics (docs/runbooks.md) -------------------
+  // Everything runs inside the deployment; these print what it answers.
+  async "live-capture"() {
+    const [sub, session, seq] = positional;
+    if (sub === "arm") {
+      const who = target();
+      if (!who) throw new Error("usage: live-capture arm --owner <email> | --session <id> [--minutes 240] [--max 600] [--days 14] [--yes]");
+      const minutes = Number(flags.get("minutes") ?? 240);
+      if (!confirmOrExplain(`keep Skribby's raw live snapshots for ${who.owner_email ?? who.session_id} for the next ${minutes} minutes`)) return;
+      await call("POST", "/ops/live-capture", {
+        ...who, minutes,
+        max_snapshots: Number(flags.get("max") ?? 600),
+        retention_days: Number(flags.get("days") ?? 14),
+      });
+    } else if (sub === "disarm") {
+      const who = target() ?? (typeof flags.get("id") === "string" ? { capture_id: flags.get("id") } : null);
+      if (!who) throw new Error("usage: live-capture disarm --owner <email> | --session <id> | --id <capture-id> [--yes]");
+      if (!confirmOrExplain(`stop capturing for ${Object.values(who)[0]} (snapshots already kept stay until their retention)`)) return;
+      await call("DELETE", "/ops/live-capture", who);
+    } else if (sub === "list" || sub === undefined) {
+      await call("GET", "/ops/live-capture");
+    } else if (sub === "snapshots" && session) {
+      await call("GET", `/ops/live-capture/${session}`);
+    } else if (sub === "analyse" && session) {
+      await call("GET", `/ops/live-capture/${session}/analysis?examples=${Number(flags.get("examples") ?? 5)}`);
+    } else if (sub === "raw" && session && seq) {
+      // Meeting content: printed, never written to a file here.
+      await call("GET", `/ops/live-capture/${session}?seq=${Number(seq)}`);
+    } else {
+      throw new Error("usage: live-capture arm|disarm|list|snapshots <session>|analyse <session>|raw <session> <seq>");
+    }
+  },
+
+  async "asr-bakeoff"() {
+    const [sub, run] = positional;
+    if (sub === "start") {
+      const owner = flags.get("owner");
+      const sessions = flags.get("sessions");
+      if (typeof owner !== "string" && typeof sessions !== "string") {
+        throw new Error("usage: asr-bakeoff start --owner <email> | --sessions <id,id> [--limit 3] [--window 180] [--windows 3] [--engines openai,deepgram] [--days 14] [--yes]");
+      }
+      const body = {
+        ...(typeof owner === "string" ? { owner_email: owner } : { session_ids: sessions.split(",").map((s) => s.trim()) }),
+        limit: Number(flags.get("limit") ?? 3),
+        window_seconds: Number(flags.get("window") ?? 180),
+        windows_per_meeting: Number(flags.get("windows") ?? 3),
+        retention_days: Number(flags.get("days") ?? 14),
+        ...(typeof flags.get("engines") === "string" ? { engines: flags.get("engines").split(",") } : {}),
+      };
+      if (!confirmOrExplain(
+        `cut ${body.windows_per_meeting} window(s) of ${body.window_seconds} s from up to ${body.limit} meeting(s) of ${owner ?? sessions} ` +
+        "and send them to every configured recogniser (the answer lists them; new data processors are marked)",
+      )) return;
+      await call("POST", "/ops/asr-bakeoff", body);
+    } else if (sub === "list" || sub === undefined) {
+      await call("GET", "/ops/asr-bakeoff");
+    } else if (sub === "report" && run) {
+      await call("GET", `/ops/asr-bakeoff/${run}${flags.get("reveal") === true ? "?reveal=1" : ""}`);
+    } else {
+      throw new Error("usage: asr-bakeoff start|list|report <run> [--reveal]");
+    }
   },
 };
 

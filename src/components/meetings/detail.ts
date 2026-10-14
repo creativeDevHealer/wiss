@@ -99,6 +99,8 @@ export interface DetailPayload {
   media_url: string | null;
   media_kind: "audio" | "video";
   can_download: boolean;
+  /** What this reader sees (FR-MTG-005); absent from older servers, which meant everything. */
+  view_level?: "summary" | "transcript" | "full";
 }
 
 export interface WireSummary {
@@ -202,6 +204,8 @@ export interface Workspace {
   actions: WsAction[];
   mediaKind: "audio" | "video";
   canDownload: boolean;
+  /** "summary" or "transcript" when the owner shares less than all of it with this reader. */
+  viewLevel: "summary" | "transcript" | "full";
   /** False when the recogniser could not separate speakers (FR-ASR-011); null before transcription. */
   diarized: boolean | null;
   /** Set when a stage passed its §5.3 hard ceiling — the session says so rather than appearing to hang (NFR-010). */
@@ -294,6 +298,7 @@ export function toWorkspace(body: DetailPayload): Workspace {
     })),
     mediaKind: body.media_kind ?? (s.has_video ? "video" : "audio"),
     canDownload: !!body.can_download,
+    viewLevel: body.view_level ?? "full",
     diarized: s.diarized ?? null,
     delayedAt: s.delayed_at ?? null,
     // Pipeline writes source "asr" for the batch transcript and

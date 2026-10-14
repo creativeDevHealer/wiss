@@ -3,6 +3,7 @@ import { withService, withWorkspace } from "../db";
 import { QUEUES } from "../jobs";
 import { email, whatsapp, renderSummaryEmail, renderNoticeEmail, DeliveryError } from "../adapters/delivery";
 import { settleDelivery, suppressAddress, unsubscribeLinks } from "../notify";
+import { sendShareInvite } from "./shareInvite";
 import { env } from "../env";
 import { decryptSecret, encryptSecret } from "../crypto";
 import { phoneLookupHash } from "../phone";
@@ -74,6 +75,8 @@ function blockTexts(value: unknown): string[] {
 // deliver.email — the summary, or account mail
 // ---------------------------------------------------------------------------
 const deliverEmail: Handler = async (payload) => {
+  // "Shared a meeting with you" (FR-MTG-005), its own module.
+  if (payload.kind === "share_invite") return sendShareInvite(payload);
   // Transactional account mail: verification, reset, invitation.
   if (payload.kind && payload.kind !== "summary") {
     return sendAccountEmail(payload);

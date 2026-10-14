@@ -19,6 +19,8 @@ import { accountHandlers } from "./account";
 import { remindersHandlers } from "./reminders";
 // [pipeline] FR-ASR-006 vocabulary harvest.
 import { vocabularyHandlers } from "./vocabulary";
+// [ops] the recogniser bake-off and the diagnostics purge.
+import { diagnosticsHandlers } from "./diagnostics";
 
 /**
  * Job handlers. §17
@@ -58,6 +60,8 @@ const HANDLERS: HandlerMap = {
   ...accountHandlers,
   ...remindersHandlers,
   ...vocabularyHandlers,
+  // Last: an operator's bake-off never goes ahead of a meeting's own work.
+  ...diagnosticsHandlers,
 };
 
 const WORKER_ID = `w-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;

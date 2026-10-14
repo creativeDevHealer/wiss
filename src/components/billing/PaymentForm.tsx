@@ -38,11 +38,12 @@ import { PillButton, useFrameBusy } from "./CheckoutSheet";
  *   device with no wallet (no wallet in `ready`, a load error, or nothing
  *   after six seconds) opens straight onto the card form, so nobody is shown a
  *   lone button that reveals the only option there is.
- * - "tabs" — one Payment Element, tabs in the order Apple Pay, Google Pay,
- *   card; Stripe draws a wallet tab only where the device has it and selects
- *   the first, so a wallet is preselected where there is one. One button
- *   confirms whichever tab is selected. It is live as soon as the form is, so
- *   pressing it with a field empty makes Stripe mark that field.
+ * - "accordion" — one Payment Element, rows stacked full width in the order
+ *   Apple Pay, Google Pay, card; Stripe draws a wallet row only where the
+ *   device has it and opens the first, so a wallet is preselected where there
+ *   is one and the card row waits collapsed under it. One button confirms
+ *   whichever row is open. It is live as soon as the form is, so pressing it
+ *   with a field empty makes Stripe mark that field.
  *
  * The frames take the site's tokens — read from the live CSS when the form
  * mounts, and again when the theme changes — its typeface, and the interface
@@ -140,6 +141,8 @@ function wissAppearance(): Appearance {
       ".Tab--selected:focus": { borderColor: brand, boxShadow: `0 0 0 1px ${brand}, 0 0 0 4px ${ring}` },
       ".TabLabel--selected": { color: brand },
       ".TabIcon--selected": { fill: brand, color: brand },
+      ".AccordionItem": { border: `1px solid ${line}`, boxShadow: "none", backgroundColor: surface, padding: "14px 16px" },
+      ".AccordionItem--selected": { borderColor: brand, boxShadow: `0 0 0 1px ${brand}` },
       // The `.field` of globals.css: tinted, a 3:1 edge, a brand ring on focus.
       ".Input": { backgroundColor: field, border: `1px solid ${edge}`, boxShadow: "none" },
       ".Input:focus": { backgroundColor: surface, borderColor: brand, boxShadow: `0 0 0 3px ${ring}` },
@@ -212,9 +215,12 @@ const CARD_OPTIONS: StripeCheckoutPaymentElementOptions = {
   fields: { billingDetails: { address: "if_required" } },
 };
 
-/** Tabs: wallets first where the device has them, then the card. */
-const TABS_OPTIONS: StripeCheckoutPaymentElementOptions = {
-  layout: { type: "tabs" },
+/**
+ * Accordion: wallets first where the device has them, then the card, each a
+ * spaced row; the first available opens, and no radio dots.
+ */
+const ACCORDION_OPTIONS: StripeCheckoutPaymentElementOptions = {
+  layout: { type: "accordion", defaultCollapsed: false, radios: "never", spacedAccordionItems: true },
   paymentMethodOrder: ["apple_pay", "google_pay", "card"],
   wallets: { applePay: "auto", googlePay: "auto", link: "never" },
   fields: { billingDetails: { address: "if_required" } },
@@ -242,8 +248,12 @@ export function formatTotal(total: ReturnType<typeof sessionTotal> | null, fallb
   return formatAgorot(total ? total.agorot : fallbackAgorot, locale) ?? "";
 }
 
-/** The tabs layout's box, button and note, also drawn before there is a session. */
-export function TabsShell({
+/**
+ * The accordion layout's place for the form, its error and its button — also
+ * drawn before there is a session. On a phone the consent line and the button
+ * ride the bottom of the scrolling dialog while the form is on screen.
+ */
+export function InlineShell({
   children,
   loading,
   message,
@@ -259,10 +269,9 @@ export function TabsShell({
   consent?: React.ReactNode;
   action: React.ReactNode;
 }) {
-  const t = useT();
   return (
     <>
-      <div className="relative mt-3 min-h-[188px] rounded-2xl border border-[var(--line)] bg-[var(--sunken)] p-3 sm:p-4">
+      <div className={`relative ${loading || message ? "min-h-[150px]" : ""}`}>
         {loading ? (
           <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-[0.84rem] text-[var(--muted)]">
             <Spinner size={16} />
@@ -274,37 +283,25 @@ export function TabsShell({
         {children}
       </div>
       {error ? (
-        <p role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] text-[var(--color-danger)]">
+        <p role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
           {error}
         </p>
       ) : null}
-      {/* On a phone the button rides the bottom edge while the form is on screen. */}
-      <div className="sticky bottom-0 -mx-4 mt-5 bg-[var(--surface)] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:mx-0 sm:px-0 lg:static lg:p-0">
+      <div className="sticky bottom-0 z-10 -mx-4 mt-4 bg-[var(--surface)] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:static sm:mx-0 sm:p-0">
         {consent ? <div className="mb-2.5">{consent}</div> : null}
         {action}
-        <p className="mt-3 flex items-center justify-center gap-1.5 text-[0.78rem] text-[var(--muted)]">
-          <Lock size={13} />
-          <span>{t("plat.checkout.pciNote")}</span>
-        </p>
       </div>
     </>
   );
 }
 
-/** The tabs layout's one button: brand-filled, a lock at its end. */
-export function TabsButton({ busy, disabled, onClick, children }: { busy?: boolean; disabled?: boolean; onClick?: () => void; children: React.ReactNode }) {
+/** The accordion layout's one button: the brand pill, a lock at its end. */
+export function PayButton({ busy, disabled, onClick, children }: { busy?: boolean; disabled?: boolean; onClick?: () => void; children: React.ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-busy={busy || undefined}
-      className="inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[var(--color-brand-600)] text-[1rem] font-bold text-white shadow-[var(--shadow-lift)] transition hover:bg-[var(--color-brand-700)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      {busy ? <Spinner size={16} /> : null}
+    <PillButton busy={busy} disabled={disabled} onClick={onClick} className="h-[52px] text-[1rem]">
       <bdi>{children}</bdi>
       {busy ? null : <Lock size={16} />}
-    </button>
+    </PillButton>
   );
 }
 
@@ -323,7 +320,7 @@ export function PaymentForm({
   beforeConfirm,
 }: {
   session: PaymentSession;
-  layout: "compact" | "tabs";
+  layout: "compact" | "accordion";
   /** The server's figure for what is charged now, shown until the provider's total arrives. */
   amountAgorot: number | null;
   /** The confirm button's words around the amount due now. */
@@ -344,7 +341,7 @@ export function PaymentForm({
   const [walletHost, setWalletHost] = useState<HTMLDivElement | null>(null);
   const [cardHost, setCardHost] = useState<HTMLDivElement | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
-  const [wallets, setWallets] = useState<WalletState>(layout === "tabs" ? "none" : "pending");
+  const [wallets, setWallets] = useState<WalletState>(layout === "accordion" ? "none" : "pending");
   const [cardRequested, setCardRequested] = useState(false);
   const [cardReady, setCardReady] = useState(false);
   const [paying, setPaying] = useState(false);
@@ -368,7 +365,7 @@ export function PaymentForm({
   const locale = t.locale === "en" ? "en" : "he";
 
   // Compact: no wallet on this device, and the card form is the checkout.
-  const cardOpen = layout === "tabs" || cardRequested || wallets === "none";
+  const cardOpen = layout === "accordion" || cardRequested || wallets === "none";
   // Compact: the spinner holds until the wallet row has decided, so Apple Pay
   // never pops in above a card button already on screen.
   const settled = state === "ready" && wallets !== "pending";
@@ -517,7 +514,7 @@ export function PaymentForm({
   useEffect(() => {
     const sdk = sdkRef.current;
     if (state !== "ready" || !cardOpen || !sdk || !cardHost) return;
-    const card = sdk.createPaymentElement(layout === "tabs" ? TABS_OPTIONS : CARD_OPTIONS);
+    const card = sdk.createPaymentElement(layout === "accordion" ? ACCORDION_OPTIONS : CARD_OPTIONS);
     card.on("ready", () => {
       setCardReady(true);
       if (focusCardRef.current) card.focus();
@@ -556,21 +553,21 @@ export function PaymentForm({
 
   const amount = formatTotal(total, amountAgorot, locale);
 
-  if (layout === "tabs") {
+  if (layout === "accordion") {
     return (
-      <TabsShell
+      <InlineShell
         loading={cardReady ? null : t("plat.checkout.formLoading")}
         error={error}
         consent={consent}
         action={
-          <TabsButton busy={paying} disabled={!cardReady || paying} onClick={() => void pay()}>
+          <PayButton busy={paying} disabled={!cardReady || paying} onClick={() => void pay()}>
             {paying ? t("plat.checkout.paying") : payLabel(amount)}
-          </TabsButton>
+          </PayButton>
         }
       >
         {/* Stripe mounts here; hidden, not unmounted, until its frame is ready. */}
         <div ref={setCardHost} className={cardReady ? "" : "invisible"} />
-      </TabsShell>
+      </InlineShell>
     );
   }
 

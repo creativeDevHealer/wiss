@@ -9,6 +9,7 @@ import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { ApiError, api } from "@/lib/store";
 import { lengthLabel, templateLabel } from "./detail";
+import { SharingDialog } from "@/components/share/ShareDialog";
 
 /**
  * The meeting workspace's actions. FR-MTG-004/005/007, FR-SUM-004/005/007,
@@ -31,7 +32,10 @@ function useReseed(open: boolean, seed: () => void) {
 function errorKey(err: unknown, fallback: TKey): TKey {
   if (err instanceof ApiError) {
     if (err.status === 403) return "mtg.share.errForbidden";
-    if (err.status === 422) return err.meta?.field === "mode" ? "mtg.share.errClipLink" : "mtg.share.errInvalid";
+    if (err.status === 422) {
+      if (err.meta?.code === "view_level") return "mtg.share.errClipView";
+      return err.meta?.field === "mode" ? "mtg.share.errClipLink" : "mtg.share.errInvalid";
+    }
   }
   return fallback;
 }
@@ -73,7 +77,42 @@ const CLIP_STATUS: Record<string, TKey> = {
   failed: "mtg.share.clipFailed",
 };
 
+/**
+ * Share (components/share/ShareDialog.tsx: people, general access, what
+ * viewers see, embed) or, with `clip`, cut a clip. Both are mounted for the
+ * page's life so each re-seeds on its own opening.
+ */
 export function ShareDialog({
+  open,
+  clip,
+  preset,
+  ...rest
+}: {
+  open: boolean;
+  onClose: () => void;
+  sessionId: string;
+  sessionTitle: string;
+  /** A clip: a real excerpt of the recording and its text (FR-MTG-007), shared by link. */
+  clip: boolean;
+  utterances: { id: string; startMs: number; endMs: number; text: string }[];
+  /** "Share with the team" from the meetings list: workspace access offered first. */
+  preset?: "workspace";
+}) {
+  return (
+    <>
+      <ClipDialog {...rest} open={open && clip} clip />
+      <SharingDialog
+        open={open && !clip}
+        onClose={rest.onClose}
+        sessionId={rest.sessionId}
+        sessionTitle={rest.sessionTitle}
+        preset={preset}
+      />
+    </>
+  );
+}
+
+function ClipDialog({
   open,
   onClose,
   sessionId,
@@ -85,7 +124,6 @@ export function ShareDialog({
   onClose: () => void;
   sessionId: string;
   sessionTitle: string;
-  /** A clip: a real excerpt of the recording and its text (FR-MTG-007), shared by link. */
   clip: boolean;
   utterances: { id: string; startMs: number; endMs: number; text: string }[];
 }) {

@@ -1,5 +1,6 @@
 import "server-only";
 import { withUser, withWorkspace, type Db } from "./db";
+import { readViewLevel, requireView } from "./sharing";
 import { embeddings, toVector } from "./adapters/embeddings";
 import { LlmInvalidOutputError, llm, structuredWithRepair } from "./adapters/llm";
 import { searchKey } from "./hebrew";
@@ -708,6 +709,10 @@ export async function answerQuestion(input: {
     const filters: string[] = [
       "deleted_at is null",
       "status in ('transcribed', 'summarising', 'ready')",
+      // FR-MTG-005: only meetings whose transcript this reader may see. The
+      // search below runs on the service pool over this set, so a meeting
+      // shared at the summary level must not enter it at all (0053).
+      "id in (select app.transcript_session_ids())",
     ];
     const values: unknown[] = [];
     // When the meeting happened, not when its row was made.
@@ -937,6 +942,10 @@ export async function answerInSession(input: {
       [input.sessionId],
     );
     if (!session) return null;
+    // FR-MTG-005: the chat answers from the transcript, so it is for readers
+    // whose view level includes it. RLS would hand a summary-only reader no
+    // lines anyway (0053); refusing says why instead of "nothing found".
+    requireView(await readViewLevel(db, input.sessionId), "transcript");
     // Reachability is inherited from app.sessions, so these read only what
     // §5.1 grants — the chat cannot see further than the reader.
     const lines = await db.query<ContextLine>(

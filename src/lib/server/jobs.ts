@@ -62,6 +62,10 @@ export const QUEUES = {
   // [ops]
   /** Re-encrypts stored secrets under the active KMS key. On demand: POST /ops/rotate-keys. §4.5 */
   kmsRotate: "maintenance.kms_rotate",
+  /** The recogniser bake-off: cut a meeting's windows, then run each engine on each. POST /ops/asr-bakeoff */
+  opsAsrBakeoff: "ops.asr_bakeoff",
+  /** Operator diagnostics (live snapshots, bake-off windows) past their retention. Hourly. */
+  diagnosticsPurge: "maintenance.diagnostics_purge",
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -114,6 +118,8 @@ const POLICIES: Record<string, Policy> = {
   // [billing] A charge is keyed per workspace, period and block, so a retry
   // cannot charge twice; after three tries the switch is turned off and said so.
   [QUEUES.autoRecharge]: { maxAttempts: 3, backoff: EXPONENTIAL(900) },
+  // [ops] An operator is waiting on the bake-off; a rerun skips what is stored.
+  [QUEUES.opsAsrBakeoff]: { maxAttempts: 3, backoff: FIXED(60) },
 };
 
 const MAINTENANCE_POLICY: Policy = { maxAttempts: 3, backoff: FIXED(3600) };

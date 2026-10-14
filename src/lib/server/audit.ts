@@ -99,6 +99,11 @@ export const AUDIT_ACTIONS = [
   "keys.rotated",
   /** An operator sent the summary template to a number of their choosing, to test WhatsApp delivery. */
   "whatsapp.test_sent",
+  /** An operator armed or disarmed raw live-snapshot capture (diagnostics/live-capture.ts). */
+  "ops.live_capture_armed",
+  "ops.live_capture_disarmed",
+  /** An operator started a recogniser bake-off on stored meetings (diagnostics/bakeoff.ts). */
+  "ops.asr_bakeoff_started",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

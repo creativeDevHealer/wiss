@@ -579,6 +579,75 @@ to `/api/v1/webhooks/meetstream/audio`; Wiss transcribes it with
 4. After recovery, replay what died: `ops.mjs dead --queue asr.batch`, then
    `ops.mjs replay --queue asr.batch --yes`.
 
+## Hebrew transcription diagnostics
+
+Two operator tools for judging Hebrew transcript quality on real meetings.
+Both run inside the deployment (`src/lib/server/diagnostics/`), keep what they
+produce in Wiss's private storage and database only (exports bucket under the
+meeting's own `{workspace}/{session}/` prefix; `app.ops_*` tables, service pool
+only), and delete it after `retention_days` (default 14, at most 30) through
+`maintenance.diagnostics_purge`, hourly. Deleting the meeting or the account
+deletes them too. Every call is Bearer `CRON_SECRET`; nothing is ever shown to
+a user. Needs migration `0054_ops_transcription_diagnostics.sql`.
+
+### Raw live-snapshot capture (is the live feed interim or final?)
+
+Skribby's live lines reach Wiss as the `connected` snapshot it reads on each
+live-view poll and capture scan. While capture is armed for a meeting, each
+snapshot read is also kept as it arrived (`transcripts` array and arrival
+time, de-duplicated by content, at most `max_snapshots`). The write happens
+after the poll answers and never fails it.
+
+1. Before the meeting: `node scripts/ops.mjs live-capture arm --owner <email> --minutes 240 --yes`
+   (or `--session <id>`). Arms apply within 30 s on every instance.
+2. During it, the owner's live page being open gives a snapshot about every
+   5 s (the live view's poll; an operator cannot open another account's live
+   page). Without a viewer, capture_scan's presence check still reads one about
+   every 30 s.
+3. After it: `live-capture list` (sessions and counts), then
+   `live-capture analyse <session>` — whether segments change after they first
+   appear (grew, rewritten, end moved, removed), how long until stable, segment
+   lengths, speaker fields, a verdict, and 3–5 example sequences.
+   `live-capture raw <session> <seq>` prints one snapshot as stored.
+4. `live-capture disarm --owner <email> --yes` when done (it also lapses at `--minutes`).
+
+### Recogniser bake-off (which engine transcribes Hebrew best?)
+
+`node scripts/ops.mjs asr-bakeoff start --owner <email> --limit 3 --window 180 --windows 3 --yes`
+picks the owner's most recent finished Hebrew meetings with a stored recording
+(bot meetings first), and per meeting cuts `--windows` stretches of about
+`--window` seconds where the transcript shows speech (ffmpeg in the job, from
+the canonical FLAC). Every configured engine transcribes the same audio:
+
+| Engine | Enabled by | Processor |
+| --- | --- | --- |
+| OpenAI `ASR_MODEL` plus `ASR_BAKEOFF_OPENAI_MODELS` (default gpt-4o-transcribe, whisper-1, gpt-4o-mini-transcribe) | `ASR_API_KEY` | existing |
+| Deepgram `DEEPGRAM_MODEL`, language `he` | `DEEPGRAM_API_KEY` | existing |
+| ElevenLabs Scribe (`ELEVENLABS_STT_MODEL`, default scribe_v2) | `ELEVENLABS_API_KEY` | **new** |
+| Soniox async (`SONIOX_ASYNC_MODEL`, default stt-async-v5); file and transcription deleted after | `SONIOX_API_KEY` | **new** |
+| Google Speech-to-Text v1 (`GOOGLE_STT_MODEL`, default `default`, iw-IL) | `GOOGLE_STT_API_KEY` | **new** |
+| The meeting's stored live transcript (Skribby's realtime model) and, when kept, its stored recogniser transcript | always | — |
+
+The start answer lists the engines and `new_data_processors`. An engine that
+fails is recorded with its status and code (an OpenAI account without credit
+shows `429 (insufficient_quota) — the account has no credit left`); the rest go on.
+
+Review at the `review_url` it returns (`/ops/asr-bakeoff/<run>`): type
+`CRON_SECRET` and your initials, listen to each window, rate each lettered
+transcript 1–5 and pick the best, optionally paste a corrected reference text,
+then **Reveal the engines** for names, average ratings, best picks, WER/CER
+against the references (Hebrew-normalised), English-term recall, agreement
+between engines, latency and estimated cost. `asr-bakeoff report <run> --reveal`
+prints the same. `asr-bakeoff list` shows runs and progress.
+
+**Realtime models.** A realtime model cannot be re-run on a recording: the
+bake-off's only realtime entry is the stored live text. To compare realtime
+models, set `SKRIBBY_TRANSCRIPTION_MODEL` (an environment change, so a
+redeploy) for test meetings only: best, play the same recorded conversation
+into two test meetings, one per model; otherwise alternate models across
+comparable test meetings. Arm live capture for them, then run a bake-off on
+those meetings (`--sessions`) so the batch engines give a common yardstick.
+
 ## LLM outage
 
 **Presentation.** Sessions stall in `summarising`.

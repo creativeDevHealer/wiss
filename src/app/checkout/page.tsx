@@ -31,7 +31,7 @@ function Frame({ children }: { children: React.ReactNode }) {
   return (
     <>
       <PageHeader title={t("plat.checkout.title")} backHref="/pricing" />
-      <main id="main" className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+      <main id="main" className="mx-auto max-w-xl px-4 py-8 sm:px-6">
         <div className="surface p-4 sm:p-7">{children}</div>
       </main>
     </>

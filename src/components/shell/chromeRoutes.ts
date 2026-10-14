@@ -29,6 +29,9 @@ export function chromeFor(pathname: string, signedIn: boolean): ChromeMode {
   const path = pathname.replace(/\/+$/, "") || "/";
   // Any page whose last segment is `print` is a print layout (meetings/[id]/print today).
   if (/(^|\/)print$/.test(path)) return "print";
+  // An embedded meeting (/embed/[token]) is framed in someone else's page:
+  // nothing around it but itself, like a printout.
+  if (path.startsWith("/embed/")) return "print";
   // The live meeting view draws its own full-screen chrome.
   if (path === "/live" || path.startsWith("/live/")) return "bare";
   if (APP_ROUTES.some((p) => path === p || path.startsWith(`${p}/`))) return "app";

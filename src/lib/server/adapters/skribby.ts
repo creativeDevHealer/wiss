@@ -11,6 +11,7 @@ import {
   type BotAdapter, type BotAnnouncementResult, type BotPresence, type BotState, type ProviderSegment, type ProviderTranscript,
 } from "./bot";
 import { parseObject, transportKind } from "./failure";
+import { tapLiveSnapshot } from "../diagnostics/live-capture";
 
 /**
  * Skribby (platform.skribby.io), the hosted meeting-bot API. §8.2
@@ -439,8 +440,13 @@ function connect(
 const snapshotHolder = globalThis as { __wissSkribbySnapshots?: Map<string, { at: number; value: Promise<SkribbySnapshot> }> };
 const snapshots = (snapshotHolder.__wissSkribbySnapshots ??= new Map());
 
-/** The live snapshot, shared for a few seconds by everything asking about the same bot. */
-function liveSnapshot(botId: string, url: string): Promise<SkribbySnapshot> {
+/**
+ * The live snapshot, shared for a few seconds by everything asking about the
+ * same bot. Each one actually read is offered to the operator capture
+ * (diagnostics/live-capture.ts), which keeps it only while its session is
+ * armed and never holds up this read.
+ */
+function liveSnapshot(botId: string, url: string, sessionId?: unknown): Promise<SkribbySnapshot> {
   const now = Date.now();
   const cached = snapshots.get(botId);
   if (cached && now - cached.at < SNAPSHOT_REUSE_MS) return cached.value;
@@ -449,6 +455,7 @@ function liveSnapshot(botId: string, url: string): Promise<SkribbySnapshot> {
   }
   const value = readSnapshot(url);
   snapshots.set(botId, { at: now, value });
+  value.then((snapshot) => tapLiveSnapshot(sessionId, snapshot.transcripts, snapshot.status), () => {});
   // A failure is not kept: the next reader connects again.
   value.catch(() => { if (snapshots.get(botId)?.value === value) snapshots.delete(botId); });
   return value;
@@ -539,7 +546,7 @@ export function skribbyAdapter(): BotAdapter {
   function snapshotOf(bot: SkribbyBot): Promise<SkribbySnapshot> | null {
     const url = bot.websocket_read_only_url;
     if (!LIVE.has(bot.status) || typeof url !== "string" || !/^wss?:\/\//.test(url)) return null;
-    return liveSnapshot(bot.id, url);
+    return liveSnapshot(bot.id, url, bot.custom_metadata?.wiss_session_id);
   }
 
   return {

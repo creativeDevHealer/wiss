@@ -482,6 +482,47 @@ async function ingestInput(
   }
 }
 
+/**
+ * Stretches of a stored recording as recogniser audio (mono 16 kHz FLAC), for
+ * the operator bake-off. ffmpeg reads the object where it is stored (a signed
+ * URL, or the local driver's file) and seeks to each window, so a long meeting
+ * is never held whole; a build that cannot read HTTPS gets a temporary copy,
+ * as processForIngestAt does.
+ */
+export async function extractWindowsAt(
+  location: string,
+  windows: { start_ms: number; end_ms: number }[],
+): Promise<Encoded[]> {
+  return withTemp(async (dir) => {
+    const cut = async (input: string) => {
+      const out: Encoded[] = [];
+      for (let i = 0; i < windows.length; i++) {
+        const from = Math.max(0, windows[i].start_ms) / 1000;
+        const length = Math.max(0.5, (windows[i].end_ms - windows[i].start_ms) / 1000);
+        const file = path.join(dir, `window-${i}.flac`);
+        await run(FFMPEG, [
+          ...QUIET, ...inputOptions(input), "-ss", String(from), "-t", String(length), "-i", input,
+          "-vn", "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", "-c:a", "flac", file,
+        ], 5 * 60_000);
+        out.push({ body: await readFile(file), mime: "audio/flac", ext: "flac" });
+      }
+      return out;
+    };
+    try {
+      return await cut(location);
+    } catch (err) {
+      const unreadableUrl = /^https?:\/\//.test(location) && err instanceof MediaError &&
+        /protocol not found|https.*(not|unsupported)|not on whitelist/i.test(err.message);
+      if (!unreadableUrl) throw err;
+      const res = await fetch(location, { signal: AbortSignal.timeout(200_000) });
+      if (!res.ok || !res.body) throw new MediaError("media_unreadable", `media download ${res.status}`);
+      const file = path.join(dir, "input");
+      await pipeline(Readable.fromWeb(res.body as NodeWebReadableStream<Uint8Array>), createWriteStream(file));
+      return cut(file);
+    }
+  });
+}
+
 /** FR-MTG-007: a real excerpt of the media, not a range over the full recording. */
 export async function extractClip(
   media: Buffer,
