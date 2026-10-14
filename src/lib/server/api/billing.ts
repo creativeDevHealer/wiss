@@ -453,6 +453,40 @@ export const POST_checkoutConsent = route(
   { idempotent: false },
 );
 
+/**
+ * POST /billing/sync — reads the workspace's live subscription from the
+ * provider and mirrors it now, as the reconcile sweep does, for this workspace
+ * only. The payment dialog calls it the moment a payment succeeds: the webhook
+ * waits on the job queue (40 s in production on 14 October), and every screen
+ * re-read the old plan in the meantime and kept it — a paid Pro trial showed
+ * Free. The webhook that lands later finds nothing left to change.
+ */
+export const POST_billingSync = route(async ({ principal }) => {
+  const unchanged = { synced: false, plan_code: principal.planCode };
+  const provider = psp();
+  if (!provider.configured) return unchanged;
+  // Tenant predicate: the caller's own workspace.
+  const customerId = await withService((db) => customerIdFor(db, principal.workspaceId));
+  if (!customerId) return unchanged;
+  const [id] = await provider.liveSubscriptionIds(customerId);
+  const sub = id ? await provider.getSubscription(id) : null;
+  // Only a subscription that names this workspace, or names none.
+  if (!sub || (sub.metadata.workspace_id && sub.metadata.workspace_id !== principal.workspaceId)) return unchanged;
+  // Tenant predicate: the caller's own workspace; the provider's subscription for its customer.
+  const r = await withServiceTx((db) => mirrorSubscription(db, principal.workspaceId, sub, new Date(), { force: true }));
+  if (r.planChanged) {
+    await audit({
+      actorUserId: principal.userId,
+      workspaceId: principal.workspaceId,
+      action: "billing.plan_changed",
+      metadata: { from: r.planFrom, to: r.planTo, source: "sync" },
+    });
+    // The webhook would have said it; applied here, it will find nothing to say.
+    await notifyBilling(principal.workspaceId, "billing.plan_changed", "billing.plan_changed.body");
+  }
+  return { synced: true, plan_code: r.planTo ?? principal.planCode };
+});
+
 /** Swaps the plan (and resizes or drops the seat item) on the running subscription. */
 async function changePlan(
   workspaceId: string,

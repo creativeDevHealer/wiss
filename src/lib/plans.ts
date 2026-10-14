@@ -151,8 +151,8 @@ export function freePlanLines(plan: LivePlan, locale: Locale = "he"): string[] {
 
 /**
  * The plan's name in the interface. The trial row is the free tier, so it is
- * "Free" wherever a customer reads it; billing states the display_name itself
- * ("Trial", screenshot 37).
+ * "Free" wherever a customer reads it — the billing tab included: its raw
+ * display_name ("Trial") read as a running trial and contradicted /pricing.
  */
 export function planName(
   code: string | null | undefined,

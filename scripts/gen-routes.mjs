@@ -241,6 +241,8 @@ const ROUTES = {
   "billing/checkout/quote":            ["api/billing", { GET: "GET_checkoutQuote" }],
   // The pay press in the payment form, recorded as consent to the terms (§14).
   "billing/checkout/consent":          ["api/billing", { POST: "POST_checkoutConsent" }],
+  // The plan read back from the provider the moment a payment succeeds.
+  "billing/sync":                      ["api/billing", { POST: "POST_billingSync" }],
   "billing/seats":                     ["api/subscription", { POST: "POST_seats" }],
   "billing/auto-recharge":             ["api/subscription", { GET: "GET_autoRecharge", PUT: "PUT_autoRecharge" }],
   "billing/profile":                   ["api/subscription", { GET: "GET_profile", PUT: "PUT_profile" }],

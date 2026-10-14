@@ -28,16 +28,23 @@ export default function PricingPage() {
   const [cycle, setCycle] = useState<Cycle>("annual");
   const { trialEligible, hasLiveSubscription } = usePlanOffer(true);
   const [cancelled, setCancelled] = useState(false);
+  // Opened from the billing tab (?from=billing): back goes there, not home.
+  const [fromBilling, setFromBilling] = useState(false);
 
   useEffect(() => {
     try {
-      setCancelled(new URLSearchParams(window.location.search).get("checkout") === "cancelled");
+      const query = new URLSearchParams(window.location.search);
+      setCancelled(query.get("checkout") === "cancelled");
+      setFromBilling(query.get("from") === "billing");
     } catch {
       /* no query string access */
     }
   }, []);
 
   const current = signedIn ? user.plan : null;
+  const back = fromBilling
+    ? { href: "/settings?tab=billing", label: t("plat.common.backToBilling") }
+    : { href: "/dashboard", label: t("plat.common.backToDashboard") };
   const currentName = current ? planName(current, plans?.find((p) => p.code === current)?.display_name, t.locale) : null;
 
   return (
@@ -45,11 +52,11 @@ export default function PricingPage() {
       <div className="mx-auto max-w-[76rem] px-6 py-8">
         <div className="flex justify-start">
           <Link
-            href="/dashboard"
+            href={back.href}
             className="inline-flex items-center gap-1.5 rounded text-[0.875rem] text-[var(--ink-2)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
           >
             <ArrowLeft size={15} className="rtl:rotate-180" />
-            {t("plat.common.backToDashboard")}
+            {back.label}
           </Link>
         </div>
 
@@ -87,10 +94,10 @@ export default function PricingPage() {
 
           <div className="mt-10 flex justify-center pb-12">
             <Link
-              href="/dashboard"
+              href={back.href}
               className="rounded text-[0.875rem] text-[var(--muted)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
             >
-              {t("plat.common.backToDashboard")}
+              {back.label}
             </Link>
           </div>
         </main>

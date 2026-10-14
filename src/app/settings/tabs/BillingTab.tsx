@@ -30,6 +30,7 @@ import {
   type LivePlan,
 } from "@/lib/usePlans";
 import { openCheckout, useBillingChanged } from "@/lib/checkout";
+import { planName } from "@/lib/plans";
 import { useT, type Translator } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { api, ApiError, useStore } from "@/lib/store";
@@ -349,7 +350,7 @@ export function BillingTab() {
       ) : null}
 
       <div className="flex justify-end">
-        <ButtonLink href="/pricing">
+        <ButtonLink href="/pricing?from=billing">
           {t(live ? "plat.billing.subscription.changePlan" : "plat.billing.subscription.toPlans")}
         </ButtonLink>
       </div>
@@ -413,7 +414,7 @@ function SubscriptionCard({ state, plan }: { state: ReturnType<typeof useLoad<Su
           </h2>
           <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
             <span className="text-[1.5rem] font-extrabold leading-8 text-[var(--ink)]">
-              {plan ? <bdi>{plan.display_name}</bdi> : <Skeleton w={90} h={24} />}
+              {plan ? <bdi>{planName(plan.code, plan.display_name, t.locale)}</bdi> : <Skeleton w={90} h={24} />}
             </span>
             <span className="text-[0.875rem] text-[var(--muted)]">
               {perMonth !== null ? (
@@ -655,7 +656,7 @@ function IncludedCard({ plan }: { plan: LivePlan | null }) {
       action={
         plan ? (
           <span className="mt-1 text-[0.75rem] text-[var(--muted)]">
-            <bdi>{plan.display_name}</bdi>
+            <bdi>{planName(plan.code, plan.display_name, t.locale)}</bdi>
           </span>
         ) : null
       }

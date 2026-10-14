@@ -38,7 +38,12 @@ import { PlanCheckout } from "./PlanCheckout";
 
 type Paid = { for: CheckoutRequest | null; frame: string; title: string; body: string };
 
-/** Re-reads the plan, the quota and the billing screens now and while the webhook lands. */
+/**
+ * Re-reads the plan, the quota and the billing screens. The subscription is
+ * read back from the provider first (POST /billing/sync): the webhook waits on
+ * the job queue, and re-reading alone kept the old plan on screen. The later
+ * re-reads still cover a top-up, which only its webhook applies.
+ */
 function useSettle() {
   const { refresh } = useStore();
   return useCallback(() => {
@@ -47,8 +52,10 @@ function useSettle() {
       refreshQuotaStatus();
       announceBillingChanged();
     };
-    run();
-    for (const ms of [3000, 8000, 20000]) window.setTimeout(run, ms);
+    void api("/billing/sync", { method: "POST" })
+      .catch(() => {})
+      .then(run);
+    for (const ms of [3000, 8000, 20000, 45000, 75000]) window.setTimeout(run, ms);
   }, [refresh]);
 }
 
