@@ -241,6 +241,8 @@ const ROUTES = {
   "billing/checkout/quote":            ["api/billing", { GET: "GET_checkoutQuote" }],
   // The pay press in the payment form, recorded as consent to the terms (§14).
   "billing/checkout/consent":          ["api/billing", { POST: "POST_checkoutConsent" }],
+  // A plan switch: what it charges today and the card, before the CVC is asked.
+  "billing/switch/preview":            ["api/billing", { POST: "POST_switchPreview" }],
   // The plan read back from the provider the moment a payment succeeds.
   "billing/sync":                      ["api/billing", { POST: "POST_billingSync" }],
   "billing/seats":                     ["api/subscription", { POST: "POST_seats" }],

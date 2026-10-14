@@ -12,9 +12,11 @@ import { planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, formatHours, formatIsraelDate, formatSessionLength, usePlans, type Cycle } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
+import { payErrorText } from "@/lib/payment-errors";
 import { ApiError, api } from "@/lib/store";
 import { CheckoutFrame, PillButton, useFrameBusy } from "./CheckoutSheet";
-import { PaymentForm, TabsButton, TabsShell, type PaymentSession } from "./PaymentForm";
+import { PaymentForm, TabsButton, TabsShell, stripeFor, type PaymentSession } from "./PaymentForm";
+import { SavedCardCvc, type CvcHandle } from "./SavedCardCvc";
 
 /**
  * Buying a plan. Spec §14, FR-BIL-010, -011, -013, -014, -016.
@@ -243,9 +245,30 @@ function checkoutError(err: unknown): TKey {
             ? "plat.checkout.errorCurrentPlan"
             : reason === "subscription_exists"
               ? "plat.checkout.errorSubscriptionExists"
-              : reason === "card_declined"
-                ? "plat.checkout.errorCardDeclined"
+              : reason === "switch_unsupported"
+                ? "plat.checkout.errorSwitchUnsupported"
                 : "plat.checkout.errorGeneric";
+}
+
+/**
+ * A refusal from the server as a sentence: a card refused at the provider in
+ * the payment wording (payment-errors.ts, from the problem's psp_code and
+ * decline_code), anything else as checkoutError says.
+ */
+function serverErrorText(t: ReturnType<typeof useT>, err: unknown): string {
+  if (err instanceof ApiError) {
+    const meta = err.meta ?? {};
+    const declined = meta.code === "card_declined" || typeof meta.decline_code === "string";
+    if (declined) {
+      return payErrorText(t, {
+        type: "card_error",
+        code: (meta.psp_code as string | undefined) ?? "card_declined",
+        declineCode: (meta.decline_code as string | undefined) ?? null,
+        outcome: (meta.outcome as string | undefined) ?? null,
+      });
+    }
+  }
+  return t(checkoutError(err));
 }
 
 type CheckoutResponse = {
@@ -254,6 +277,17 @@ type CheckoutResponse = {
   client_secret?: string | null;
   publishable_key?: string | null;
   updated?: boolean;
+  /** A plan switch that waits on its payment: confirm it here. */
+  pending?: boolean;
+  payment?: {
+    client_secret: string | null;
+    payment_method: string | null;
+    intent_status: string | null;
+    hosted_invoice_url: string | null;
+    error_code: string | null;
+    decline_code: string | null;
+    outcome: string | null;
+  };
 };
 
 /**
@@ -263,7 +297,7 @@ type CheckoutResponse = {
 function postCheckout(
   code: string,
   interval: Cycle,
-  opts: { hosted?: boolean; accepted?: boolean; returnUrl?: string } = {},
+  opts: { hosted?: boolean; accepted?: boolean; returnUrl?: string; locale?: string } = {},
 ) {
   return api<CheckoutResponse>("/billing/checkout", {
     method: "POST",
@@ -274,11 +308,31 @@ function postCheckout(
       ...(opts.hosted ? { hosted: true } : {}),
       // Set on the session: confirm() may not pass its own (see lib/checkout).
       ...(opts.returnUrl ? { return_path: returnPathOf(opts.returnUrl) } : {}),
+      // The consent the press records is written in the language it was read in.
+      ...(opts.locale ? { locale: opts.locale } : {}),
     },
   });
 }
 
-/** A workspace already paying: the switch, charged to the saved card. */
+/** POST /billing/switch/preview: what the switch charges today, and the card. */
+interface SwitchPreview {
+  charge_agorot: number;
+  currency: string;
+  card: { brand: string | null; last4: string | null; exp_month: number | null; exp_year: number | null } | null;
+  publishable_key: string | null;
+}
+
+/**
+ * A workspace already paying: the switch, charged to the saved card.
+ *
+ * A switch that charges today asks for that card's CVC (SavedCardCvc). The
+ * press — the consent, with `accepted_terms` — asks the server for the switch,
+ * which the provider makes as a pending update: nothing changes until it is
+ * paid. If its attempt did not complete (Radar, the bank's 3-D Secure), the
+ * payment is confirmed here with the CVC and the bank's challenge; only once
+ * it succeeds is the plan read back (POST /billing/sync) and the switch said
+ * done. A switch that charges nothing today is a plain confirm.
+ */
 function SwitchPlan({
   quote: q,
   name,
@@ -294,10 +348,40 @@ function SwitchPlan({
 }) {
   const t = useT();
   const setFrameBusy = useFrameBusy();
+  const [preview, setPreview] = useState<SwitchPreview | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<TKey | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [cvcComplete, setCvcComplete] = useState(false);
+  const [cvcFailed, setCvcFailed] = useState(false);
+  const [hostedUrl, setHostedUrl] = useState<string | null>(null);
+  const cvcRef = useRef<CvcHandle | null>(null);
+  /** A switch already asked for and waiting on its payment: a retry confirms it again. */
+  const pendingRef = useRef<{ clientSecret: string; paymentMethod: string | null; publishableKey: string | null } | null>(null);
   const money = (agorot: number | null | undefined) => formatAgorot(agorot, t.locale);
   const cadence = t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly");
+  const locale = t.locale === "en" ? "en" : "he";
+
+  useEffect(() => {
+    let live = true;
+    api<SwitchPreview>("/billing/switch/preview", { method: "POST", json: { plan_code: code, interval } })
+      .then((p) => live && setPreview(p))
+      // Unknown: the press still switches safely (the server previews again
+      // and never applies unpaid); there is just no CVC to ask for up front.
+      .catch(() => live && setPreview(null));
+    return () => {
+      live = false;
+    };
+  }, [code, interval]);
+
+  const charge = preview?.charge_agorot ?? null;
+  const asksCvc = !!preview && preview.charge_agorot > 0 && !!preview.card && !!preview.publishable_key && !cvcFailed;
+
+  async function finish() {
+    // Read the paid switch back now rather than wait for the webhook.
+    await api("/billing/sync", { method: "POST" }).catch(() => {});
+    onDone({ kind: "changed", planName: name });
+  }
 
   // The press is the consent: its request carries the acceptance (§14).
   async function confirm() {
@@ -305,29 +389,83 @@ function SwitchPlan({
     setFrameBusy(true);
     setError(null);
     try {
-      const res = await postCheckout(code, interval, { accepted: true });
-      if (!res.updated) throw new Error("the plan was not switched");
-      onDone({ kind: "changed", planName: name });
+      let pending = pendingRef.current;
+      if (!pending) {
+        const res = await postCheckout(code, interval, { accepted: true, locale });
+        if (res.updated) {
+          await finish();
+          return;
+        }
+        if (!res.pending || !res.payment) throw new Error("the switch neither applied nor waits on a payment");
+        if (!res.payment.client_secret) {
+          // Nothing to confirm here: the provider's own invoice page takes it.
+          setHostedUrl(res.payment.hosted_invoice_url);
+          setError(serverErrorText(t, null));
+          return;
+        }
+        pending = {
+          clientSecret: res.payment.client_secret,
+          paymentMethod: res.payment.payment_method,
+          publishableKey: res.publishable_key ?? preview?.publishable_key ?? null,
+        };
+        pendingRef.current = pending;
+        setHostedUrl(res.payment.hosted_invoice_url);
+      }
+
+      const handle = cvcRef.current;
+      const stripe = handle?.stripe ?? (pending.publishableKey ? await stripeFor(pending.publishableKey, locale) : null);
+      if (!stripe) throw new Error("payment script unavailable");
+      setVerifying(true);
+      // With the card's CVC, and the bank's 3-D Secure challenge if it asks.
+      const result = await stripe.confirmCardPayment(pending.clientSecret, {
+        ...(pending.paymentMethod ? { payment_method: pending.paymentMethod } : {}),
+        ...(handle ? { payment_method_options: { card: { cvc: handle.cvc } } } : {}),
+      });
+      if (result.error) {
+        console.error("[checkout] switch payment refused", result.error);
+        setError(
+          payErrorText(t, {
+            type: result.error.type,
+            code: result.error.code,
+            declineCode: result.error.decline_code,
+            message: result.error.message,
+          }),
+        );
+        return;
+      }
+      const status = result.paymentIntent?.status;
+      if (status !== "succeeded" && status !== "processing") throw new Error(`payment ${status ?? "unknown"}`);
+      pendingRef.current = null;
+      await finish();
     } catch (err) {
-      setError(checkoutError(err));
-      setBusy(false);
+      setError(serverErrorText(t, err));
     } finally {
+      setBusy(false);
+      setVerifying(false);
       setFrameBusy(false);
     }
   }
 
+  const button = busy
+    ? t(verifying ? "plat.checkout.switchVerifying" : "plat.common.updating")
+    : t("plat.checkout.switchTo", { plan: name });
+
   return (
     <>
       <div className="rounded-2xl bg-[var(--sunken)] px-4 py-3 text-[0.84rem] leading-6 text-[var(--ink-2)]" aria-live="polite">
+        {preview === undefined ? (
+          <Skeleton w="60%" h={16} />
+        ) : charge !== null ? (
+          <p className="font-semibold text-[var(--ink)]">
+            {charge > 0
+              ? t.rich("plat.checkout.switchChargeToday", { amount: <bdi className="font-bold">{money(charge)}</bdi> })
+              : t("plat.checkout.switchNoCharge")}
+          </p>
+        ) : null}
         {q.ends_trial ? (
-          <>
-            <p className="font-semibold text-[var(--ink)]">{t("plat.checkout.endsTrialNotice")}</p>
-            <p className="mt-1">
-              {t("plat.checkout.chargedToday")}: <bdi className="font-bold text-[var(--ink)]">{money(q.charge_today_agorot ?? q.period_charge_agorot)}</bdi>
-            </p>
-          </>
+          <p className="mt-1">{t("plat.checkout.endsTrialNotice")}</p>
         ) : (
-          <p>{t.rich("plat.checkout.changeNotice", { amount: <bdi>{money(q.period_charge_agorot)}</bdi>, cadence })}</p>
+          <p className="mt-1">{t.rich("plat.checkout.changeNotice", { amount: <bdi>{money(q.period_charge_agorot)}</bdi>, cadence })}</p>
         )}
         {q.net_agorot !== null && q.vat_agorot !== null ? (
           <p className="mt-2 border-t border-[var(--line)] pt-2 text-[0.75rem] text-[var(--muted)]">
@@ -340,16 +478,56 @@ function SwitchPlan({
           </p>
         ) : null}
       </div>
-      {error ? (
+
+      {preview && preview.charge_agorot > 0 && !preview.card ? (
         <p role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] text-[var(--color-danger)]">
-          {t(error)}
+          {t("plat.checkout.switchNoCard")}
         </p>
       ) : null}
+
+      {asksCvc && preview?.card && preview.publishable_key ? (
+        <div className="mt-4">
+          <SavedCardCvc
+            publishableKey={preview.publishable_key}
+            card={preview.card}
+            disabled={busy}
+            onReady={(handle) => {
+              cvcRef.current = handle;
+            }}
+            onComplete={setCvcComplete}
+            onFailed={() => setCvcFailed(true)}
+          />
+          <p className="mt-2 text-[0.75rem] leading-5 text-[var(--muted)]">{t("plat.checkout.switchPaidOnly")}</p>
+        </div>
+      ) : null}
+      {cvcFailed ? (
+        <p className="mt-3 text-[0.8125rem] leading-5 text-[var(--ink-2)]">{t("plat.checkout.switchFormFailed")}</p>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
+          {error}
+        </p>
+      ) : null}
+      {error && hostedUrl ? (
+        <a
+          href={hostedUrl}
+          className="mt-2 inline-block text-[0.8125rem] font-medium text-[var(--accent-brand)] underline underline-offset-2"
+        >
+          {t("plat.checkout.switchOpenInvoice")}
+        </a>
+      ) : null}
+
       <div className="mt-4">
         <ConsentLine textKey="plat.checkout.consent.switch" plan={name} />
       </div>
-      <PillButton className="mt-2.5" busy={busy} disabled={busy} onClick={() => void confirm()}>
-        {busy ? t("plat.common.updating") : t("plat.checkout.switchTo", { plan: name })}
+      <PillButton
+        className="mt-2.5"
+        busy={busy}
+        disabled={busy || preview === undefined || (asksCvc && !cvcComplete) || (!!preview && preview.charge_agorot > 0 && !preview.card)}
+        onClick={() => void confirm()}
+      >
+        {button}
       </PillButton>
       <p className="mt-3 text-center text-[0.75rem] leading-5 text-[var(--muted)]">{t("plat.checkout.savedCardNote")}</p>
     </>

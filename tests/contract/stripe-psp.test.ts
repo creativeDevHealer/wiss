@@ -562,3 +562,171 @@ test("normalizeEvent reads the newer subscription shape: period end on items, ca
     providerType: "radar.early_fraud_warning.created",
   });
 });
+
+// ---------------------------------------------------------------------------
+// plan switches that charge: preview, pending update, the card
+// ---------------------------------------------------------------------------
+
+const PRORATION = 1792060200;
+
+test("previewSubscriptionChange previews the switch's invoice at a fixed proration date", async () => {
+  await withFetch(
+    [{ method: "POST", url: `${API}/invoices/create_preview`, response: { json: { object: "invoice", amount_due: 70800, currency: "ils" } } }],
+    async (mock) => {
+      const preview = await psp().previewSubscriptionChange({
+        subscriptionId: SUB,
+        items: [
+          { id: "si_base", priceId: "price_business" },
+          { id: "si_seat", deleted: true },
+        ],
+        endTrialNow: true,
+        prorationDate: PRORATION,
+      });
+      assert.deepEqual(preview, { amountDue: 70800, currency: "ils" });
+      assert.equal(mock.calls[0].headers["stripe-version"], "2024-06-20");
+      assert.deepEqual(Object.fromEntries(formBody(mock.calls[0])), {
+        subscription: SUB,
+        "subscription_details[proration_behavior]": "always_invoice",
+        "subscription_details[proration_date]": String(PRORATION),
+        "subscription_details[items][0][id]": "si_base",
+        "subscription_details[items][0][price]": "price_business",
+        "subscription_details[items][1][id]": "si_seat",
+        "subscription_details[items][1][deleted]": "true",
+        "subscription_details[trial_end]": "now",
+      });
+    },
+  );
+});
+
+/** A subscription answering a pending update whose attempt Radar blocked. */
+function pendingSubscription(overrides: Record<string, unknown> = {}) {
+  return {
+    ...(fixture("stripe", "subscription") as Record<string, unknown>),
+    default_payment_method: "pm_1Q2w3E4r5T6y7U8iSaved",
+    pending_update: { expires_at: 1792146600, subscription_items: [{ id: "si_base", price: "price_business" }] },
+    latest_invoice: {
+      id: "in_1Q2w3E4r5T6y7U8k",
+      object: "invoice",
+      status: "open",
+      hosted_invoice_url: "https://invoice.stripe.com/i/acct_1/test_inv",
+      payment_intent: {
+        id: "pi_3Q2w3E4r5T6y7U8k",
+        object: "payment_intent",
+        client_secret: "pi_3Q2w3E4r5T6y7U8k_secret_Abc",
+        status: "requires_payment_method",
+        payment_method: null,
+        last_payment_error: {
+          type: "card_error",
+          code: "card_declined",
+          decline_code: "fraudulent",
+          payment_method: { id: "pm_1Q2w3E4r5T6y7U8iSaved", object: "payment_method" },
+        },
+        latest_charge: { id: "ch_3Q2w3E4r5T6y7U8k", object: "charge", outcome: { type: "blocked", reason: "highest_risk_level" } },
+      },
+    },
+    ...overrides,
+  };
+}
+
+test("requestSubscriptionChange sends a pending update — no metadata, no deletions — and returns what the browser confirms", async () => {
+  await withFetch([{ method: "POST", url: `${API}/subscriptions/${SUB}`, response: { json: pendingSubscription() } }], async (mock) => {
+    const change = await psp().requestSubscriptionChange(
+      SUB,
+      { items: [{ id: "si_base", priceId: "price_business" }], endTrialNow: true, prorationDate: PRORATION },
+      `plan:${SUB}:business:annual:2026-10-15T09:30:00.000Z`,
+    );
+    const [call] = mock.calls;
+    assert.equal(call.headers["idempotency-key"], `plan:${SUB}:business:annual:2026-10-15T09:30:00.000Z`);
+    assert.deepEqual(Object.fromEntries(formBody(call)), {
+      payment_behavior: "pending_if_incomplete",
+      proration_behavior: "always_invoice",
+      proration_date: String(PRORATION),
+      "expand[0]": "latest_invoice.payment_intent.latest_charge",
+      "items[0][id]": "si_base",
+      "items[0][price]": "price_business",
+      trial_end: "now",
+    });
+    assert.equal(change.pending, true, "a populated pending_update: nothing is applied yet");
+    assert.deepEqual(change.payment, {
+      invoiceId: "in_1Q2w3E4r5T6y7U8k",
+      hostedInvoiceUrl: "https://invoice.stripe.com/i/acct_1/test_inv",
+      intentId: "pi_3Q2w3E4r5T6y7U8k",
+      clientSecret: "pi_3Q2w3E4r5T6y7U8k_secret_Abc",
+      intentStatus: "requires_payment_method",
+      paymentMethodId: "pm_1Q2w3E4r5T6y7U8iSaved",
+      errorCode: "card_declined",
+      declineCode: "fraudulent",
+      outcomeType: "blocked",
+    });
+  });
+});
+
+test("a switch whose attempt was paid comes back applied, not pending", async () => {
+  const paid = pendingSubscription({
+    pending_update: null,
+    latest_invoice: {
+      id: "in_paid",
+      object: "invoice",
+      status: "paid",
+      payment_intent: { id: "pi_paid", object: "payment_intent", status: "succeeded", client_secret: "pi_paid_secret_x", payment_method: "pm_card" },
+    },
+  });
+  await withFetch([{ method: "POST", url: `${API}/subscriptions/${SUB}`, response: { json: paid } }], async () => {
+    const change = await psp().requestSubscriptionChange(
+      SUB,
+      { items: [{ id: "si_base", priceId: "price_business" }], endTrialNow: false, prorationDate: PRORATION },
+      "key",
+    );
+    assert.equal(change.pending, false);
+    assert.equal(change.payment?.intentStatus, "succeeded");
+    assert.equal(change.payment?.declineCode, null);
+  });
+});
+
+test("subscriptionCard reads the subscription's own default card, else the customer's", async () => {
+  const card = { id: "pm_sub", object: "payment_method", card: { brand: "visa", last4: "2525", exp_month: 4, exp_year: 2029 } };
+  await withFetch(
+    [{ method: "GET", url: `${API}/subscriptions/${SUB}?expand[]=default_payment_method`, response: { json: { id: SUB, customer: CUS, default_payment_method: card } } }],
+    async () => {
+      assert.deepEqual(await psp().subscriptionCard(SUB), { id: "pm_sub", brand: "visa", last4: "2525", expMonth: 4, expYear: 2029 });
+    },
+  );
+  await withFetch(
+    [
+      { method: "GET", url: `${API}/subscriptions/${SUB}?expand[]=default_payment_method`, response: { json: { id: SUB, customer: CUS, default_payment_method: null } } },
+      { method: "GET", url: /\/customers\/cus_Qa1b2C3d4E5f6G\?expand/, response: { json: fixture("stripe", "customer-expanded") } },
+    ],
+    async (mock) => {
+      const fallback = await psp().subscriptionCard(SUB);
+      assert.equal(mock.calls.length, 2);
+      assert.ok(fallback?.id, "the customer's default card");
+    },
+  );
+});
+
+test("invoice.paid names the charged price; pending_update_applied is a subscription change", () => {
+  const event = psp().normalizeEvent("invoice.paid", { data: { object: {
+    id: "in_1",
+    object: "invoice",
+    customer: CUS,
+    subscription: SUB,
+    payment_intent: "pi_1",
+    amount_paid: 70000,
+    currency: "ils",
+    billing_reason: "subscription_update",
+    subscription_details: { metadata: { workspace_id: WS, plan_code: "pro" } },
+    lines: {
+      data: [
+        { amount: -800, description: "Unused time on Pro", price: { id: "price_pro" } },
+        { amount: 70800, description: "Remaining time on Business", price: { id: "price_business" } },
+      ],
+    },
+  } } });
+  assert.equal(event.type, "invoice.paid");
+  if (event.type === "invoice.paid") {
+    assert.equal(event.chargedPriceId, "price_business", "the plan paid for, not the metadata's old one");
+    assert.equal(event.metadata.plan_code, "pro");
+  }
+  const applied = psp().normalizeEvent("customer.subscription.pending_update_applied", { data: { object: fixture("stripe", "subscription") } });
+  assert.equal(applied.type, "subscription.changed");
+});

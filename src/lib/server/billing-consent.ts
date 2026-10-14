@@ -108,3 +108,49 @@ export async function recordTermsConsent(
   await write(entry);
   return { recorded: true, accepted_at: String(entry.metadata?.accepted_at) };
 }
+
+/** The line above the plan-switch button, naming it with the plan. */
+export const SWITCH_CONSENT_KEY = "plat.checkout.consent.switch";
+
+/** A plan's name as the interface shows it: the dictionary's, else the row's label. */
+export function shownPlanName(code: string, displayName: string, locale: Locale): string {
+  const key = `plat.plans.copy.${code}.name`;
+  const name = translate(locale, key);
+  return name === key ? displayName : name;
+}
+
+/**
+ * The audit row for a plan-switch press. The press sends the switch itself
+ * (POST /billing/checkout with `accepted_terms`), so this is written before
+ * the provider is asked for anything — and, being the record, strictly.
+ */
+export function switchConsentEntry(
+  who: { workspaceId: string; userId: string; ip: string | null; userAgent: string | null },
+  input: { subscriptionId: string; planCode: string; planName: string; interval: string; locale: Locale },
+  now: Date,
+): AuditEntry {
+  return {
+    workspaceId: who.workspaceId,
+    actorUserId: who.userId,
+    action: "billing.terms_accepted",
+    // The subscription id is longer than target_id (char(26)); it is in the metadata.
+    targetType: "subscription",
+    targetId: null,
+    ip: who.ip,
+    userAgent: who.userAgent,
+    metadata: {
+      subscription_id: input.subscriptionId,
+      plan_code: input.planCode,
+      interval: input.interval,
+      button: "switch",
+      text_key: SWITCH_CONSENT_KEY,
+      text: translate(input.locale, SWITCH_CONSENT_KEY, {
+        plan: input.planName,
+        terms: translate(input.locale, "plat.checkout.termsLink"),
+        privacy: translate(input.locale, "plat.checkout.privacyLink"),
+      }),
+      locale: input.locale,
+      accepted_at: now.toISOString(),
+    },
+  };
+}

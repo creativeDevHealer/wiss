@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { CreditCard, Lock } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { payErrorText } from "@/lib/payment-errors";
 import { formatAgorot } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import { PillButton, useFrameBusy } from "./CheckoutSheet";
@@ -67,7 +68,7 @@ export interface PaymentSession {
 
 /** Stripe.js in the interface language, loaded once per key and language. */
 const loaders = new Map<string, Promise<Stripe | null>>();
-function stripeFor(key: string, locale: "he" | "en"): Promise<Stripe | null> {
+export function stripeFor(key: string, locale: "he" | "en"): Promise<Stripe | null> {
   const id = `${key}:${locale}`;
   let loader = loaders.get(id);
   if (!loader) {
@@ -96,8 +97,8 @@ const sdks = new Map<string, Sdk>();
  * provider's frames can load it. An absolute URL: a relative one would resolve
  * against the frame's own origin.
  */
-const FONT_FAMILY = "Talent FS";
-const fonts = () => [
+export const FONT_FAMILY = "Talent FS";
+export const fonts = () => [
   { family: FONT_FAMILY, src: `url(${window.location.origin}/fonts/TalentFS-400.woff2)`, weight: "400", display: "swap" },
 ];
 
@@ -108,37 +109,7 @@ const fonts = () => [
  * fields that select in the brand colour, as in the reference.
  */
 function wissAppearance(): Appearance {
-  const probe = document.createElement("span");
-  probe.style.display = "none";
-  document.body.appendChild(probe);
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const color = (token: string) => {
-    probe.style.color = `var(${token})`;
-    const css = getComputedStyle(probe).color;
-    if (!ctx) return css;
-    ctx.clearRect(0, 0, 1, 1);
-    ctx.fillStyle = css;
-    ctx.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-    return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(2)})`;
-  };
-
-  const surface = color("--surface");
-  const field = color("--field-bg");
-  const ink = color("--ink");
-  const muted = color("--muted");
-  const faint = color("--faint");
-  const edge = color("--line-strong");
-  const line = color("--line");
-  const brand = color("--accent-brand");
-  const brandSoft = color("--color-brand-300");
-  const tint = color("--tint-brand");
-  const ring = color("--tint-brand-strong");
-  const danger = color("--color-danger");
-  const ok = color("--color-ok");
-  probe.remove();
+  const { surface, field, ink, muted, faint, edge, line, brand, brandSoft, tint, ring, danger, ok } = wissColors();
 
   return {
     theme: "stripe",
@@ -176,6 +147,46 @@ function wissAppearance(): Appearance {
       ".Error": { fontSize: "12px" },
     },
   };
+}
+
+/**
+ * The site's colour tokens as sRGB values, which every Stripe frame accepts:
+ * resolved by the browser (a token may be a color-mix) and read back through
+ * a one-pixel canvas.
+ */
+export function wissColors() {
+  const probe = document.createElement("span");
+  probe.style.display = "none";
+  document.body.appendChild(probe);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const color = (token: string) => {
+    probe.style.color = `var(${token})`;
+    const css = getComputedStyle(probe).color;
+    if (!ctx) return css;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = css;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(2)})`;
+  };
+
+  const surface = color("--surface");
+  const field = color("--field-bg");
+  const ink = color("--ink");
+  const muted = color("--muted");
+  const faint = color("--faint");
+  const edge = color("--line-strong");
+  const line = color("--line");
+  const brand = color("--accent-brand");
+  const brandSoft = color("--color-brand-300");
+  const tint = color("--tint-brand");
+  const ring = color("--tint-brand-strong");
+  const danger = color("--color-danger");
+  const ok = color("--color-ok");
+  probe.remove();
+  return { surface, field, ink, muted, faint, edge, line, brand, brandSoft, tint, ring, danger, ok };
 }
 
 /**
@@ -408,9 +419,21 @@ export function PaymentForm({
       onPaidRef.current();
       return;
     }
-    // Stripe's own sentence, already in the interface language.
+    // Ours where the reason tells the customer what to do (payment-errors.ts);
+    // otherwise Stripe's own sentence, already in the interface language.
     const generic = t("plat.checkout.payError.generic");
-    setError(result?.error.message || (thrown ? `${generic} (${thrown})` : generic));
+    const refused = result?.type === "error" ? result.error : null;
+    setError(
+      refused
+        ? payErrorText(t, {
+            code: refused.code,
+            declineCode: refused.code === "paymentFailed" ? refused.paymentFailed.declineCode : null,
+            message: refused.message,
+          })
+        : thrown
+          ? `${generic} (${thrown})`
+          : generic,
+    );
     setPaying(false);
   }
   // The wallet confirms through the element's own event, wired once.

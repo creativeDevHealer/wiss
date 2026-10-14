@@ -52,6 +52,35 @@ export interface PspPaymentMethod {
   expYear: number | null;
 }
 
+/**
+ * The payment a plan switch is waiting on: the invoice the pending update
+ * made, and its PaymentIntent, which the browser confirms with the card's
+ * re-entered CVC (and 3-D Secure when the bank asks).
+ */
+export interface PspSwitchPayment {
+  invoiceId: string | null;
+  /** The provider's own page for this invoice: where it can be paid without Stripe.js. */
+  hostedInvoiceUrl: string | null;
+  intentId: string | null;
+  clientSecret: string | null;
+  /** requires_payment_method | requires_action | requires_confirmation | processing | succeeded … */
+  intentStatus: string | null;
+  /** The card to confirm with: the one the attempt used, else the subscription's default. */
+  paymentMethodId: string | null;
+  /** Why the automatic attempt did not complete, as the provider put it. */
+  errorCode: string | null;
+  declineCode: string | null;
+  /** The charge's risk outcome: "blocked" when Radar stopped it. */
+  outcomeType: string | null;
+}
+
+export interface PspSubscriptionChange {
+  subscription: PspSubscription;
+  /** The change waits on its payment (a pending update): nothing is applied yet. */
+  pending: boolean;
+  payment: PspSwitchPayment | null;
+}
+
 export interface PspCheckout {
   id: string;
   /** The provider's hosted page; null for a checkout paid on this site. */
@@ -96,6 +125,12 @@ export type PspEvent =
       currency: string;
       billingReason: string | null;
       description: string | null;
+      /**
+       * The price of the first line that charges (a plan switch's invoice also
+       * credits the old price): names the plan paid for, which the invoice's
+       * subscription metadata may not (a pending update carries none).
+       */
+      chargedPriceId: string | null;
       metadata: Record<string, string>;
     }
   | {
@@ -224,6 +259,39 @@ export interface PaymentProvider {
   ): Promise<PspSubscription>;
   cancelSubscriptionNow(id: string, idempotencyKey: string): Promise<PspSubscription>;
 
+  /**
+   * What a plan switch charges today: the preview of the invoice the update
+   * would make (prorations, the trial ended now), at `prorationDate`, so the
+   * update itself prorates to the same second. Agorot.
+   */
+  previewSubscriptionChange(input: {
+    subscriptionId: string;
+    items: { id?: string; priceId?: string; quantity?: number; deleted?: boolean }[];
+    endTrialNow: boolean;
+    prorationDate: number;
+  }): Promise<{ amountDue: number; currency: string }>;
+
+  /**
+   * A plan switch that charges, as a pending update: the provider invoices it
+   * and the new items apply only once that invoice is paid. When its
+   * immediate attempt does not complete (a Radar block, the bank asking for
+   * 3-D Secure), the change stays pending and `payment` carries what the
+   * browser needs to finish it with the customer present. No metadata and no
+   * deleted items: a pending update accepts neither.
+   */
+  requestSubscriptionChange(
+    id: string,
+    input: {
+      items: { id: string; priceId?: string; quantity?: number }[];
+      endTrialNow: boolean;
+      prorationDate: number;
+    },
+    idempotencyKey: string,
+  ): Promise<PspSubscriptionChange>;
+
+  /** The card a subscription's invoices are charged to: its own default, else the customer's. */
+  subscriptionCard(subscriptionId: string): Promise<PspPaymentMethod | null>;
+
   /** The stored card an off-session charge would use, or null when there is none. */
   defaultPaymentMethod(customerId: string): Promise<PspPaymentMethod | null>;
   chargeOffSession(input: {
@@ -286,6 +354,20 @@ function toSubscription(o: Obj): PspSubscription {
       quantity: num(i.quantity) ?? 1,
     })),
   };
+}
+
+/**
+ * The price of an invoice's first line that charges: the line's price in the
+ * 2024 shape, or `pricing.price_details.price` in newer ones.
+ */
+function chargedPrice(lines: Obj[]): string | null {
+  for (const line of lines) {
+    if ((num(line.amount) ?? 0) <= 0) continue;
+    const pricing = ((line.pricing as Obj | undefined)?.price_details ?? {}) as Obj;
+    const price = idOf(line.price) ?? idOf(pricing.price);
+    if (price) return price;
+  }
+  return null;
 }
 
 /** Stripe's `t=…,v1=…` scheme over `${timestamp}.${body}`, with a replay window. */
@@ -352,6 +434,19 @@ function submitText(input: CheckoutPage & { submitMessage: string | null }): Rec
   return input.submitMessage && !input.embedded
     ? { "custom_text[submit][message]": input.submitMessage.slice(0, 1200) }
     : {};
+}
+
+/** A card PaymentMethod (expanded) as the interface's PspPaymentMethod. */
+function cardOf(pm: Obj | null | undefined): PspPaymentMethod | null {
+  if (!pm || typeof pm !== "object") return null;
+  const c = (pm.card ?? {}) as Obj;
+  return {
+    id: str(pm.id) ?? "",
+    brand: str(c.brand),
+    last4: str(c.last4),
+    expMonth: num(c.exp_month),
+    expYear: num(c.exp_year),
+  };
 }
 
 function stripeProvider(): PaymentProvider {
@@ -560,18 +655,71 @@ function stripeProvider(): PaymentProvider {
       );
     },
 
-    async defaultPaymentMethod(customerId) {
-      const card = (pm: Obj | null): PspPaymentMethod | null => {
-        if (!pm || typeof pm !== "object") return null;
-        const c = (pm.card ?? {}) as Obj;
-        return {
-          id: str(pm.id) ?? "",
-          brand: str(c.brand),
-          last4: str(c.last4),
-          expMonth: num(c.exp_month),
-          expYear: num(c.exp_year),
-        };
+    async previewSubscriptionChange(input) {
+      const form: Record<string, string> = {
+        subscription: input.subscriptionId,
+        "subscription_details[proration_behavior]": "always_invoice",
+        "subscription_details[proration_date]": String(input.prorationDate),
       };
+      input.items.forEach((item, i) => {
+        if (item.id) form[`subscription_details[items][${i}][id]`] = item.id;
+        if (item.priceId) form[`subscription_details[items][${i}][price]`] = item.priceId;
+        if (item.quantity !== undefined) form[`subscription_details[items][${i}][quantity]`] = String(item.quantity);
+        if (item.deleted) form[`subscription_details[items][${i}][deleted]`] = "true";
+      });
+      if (input.endTrialNow) form["subscription_details[trial_end]"] = "now";
+      const invoice = await stripe<Obj>("invoices/create_preview", { form });
+      return { amountDue: num(invoice.amount_due) ?? 0, currency: str(invoice.currency) ?? "ils" };
+    },
+
+    async requestSubscriptionChange(id, input, idempotencyKey) {
+      const form: Record<string, string> = {
+        payment_behavior: "pending_if_incomplete",
+        proration_behavior: "always_invoice",
+        proration_date: String(input.prorationDate),
+        // What the browser needs when the attempt does not complete, and why it did not.
+        "expand[0]": "latest_invoice.payment_intent.latest_charge",
+      };
+      input.items.forEach((item, i) => {
+        form[`items[${i}][id]`] = item.id;
+        if (item.priceId) form[`items[${i}][price]`] = item.priceId;
+        if (item.quantity !== undefined) form[`items[${i}][quantity]`] = String(item.quantity);
+      });
+      if (input.endTrialNow) form.trial_end = "now";
+      const o = await stripe<Obj>(`subscriptions/${encodeURIComponent(id)}`, { form, idempotencyKey });
+      const pending = !!o.pending_update && typeof o.pending_update === "object";
+      const invoice = o.latest_invoice && typeof o.latest_invoice === "object" ? (o.latest_invoice as Obj) : null;
+      const intent = invoice?.payment_intent && typeof invoice.payment_intent === "object" ? (invoice.payment_intent as Obj) : null;
+      const error = (intent?.last_payment_error ?? null) as Obj | null;
+      const charge = intent?.latest_charge && typeof intent.latest_charge === "object" ? (intent.latest_charge as Obj) : null;
+      const payment: PspSwitchPayment | null = invoice
+        ? {
+            invoiceId: str(invoice.id),
+            hostedInvoiceUrl: str(invoice.hosted_invoice_url),
+            intentId: str(intent?.id),
+            clientSecret: str(intent?.client_secret),
+            intentStatus: str(intent?.status),
+            paymentMethodId: idOf(intent?.payment_method) ?? idOf(error?.payment_method) ?? idOf(o.default_payment_method),
+            errorCode: str(error?.code),
+            declineCode: str(error?.decline_code),
+            outcomeType: str(((charge?.outcome ?? {}) as Obj).type),
+          }
+        : null;
+      return { subscription: toSubscription(o), pending, payment };
+    },
+
+    async subscriptionCard(subscriptionId) {
+      const sub = await stripe<Obj>(
+        `subscriptions/${encodeURIComponent(subscriptionId)}?expand[]=default_payment_method`,
+      );
+      const own = cardOf(sub.default_payment_method as Obj | null);
+      if (own?.id) return own;
+      const customer = idOf(sub.customer);
+      return customer ? this.defaultPaymentMethod(customer) : null;
+    },
+
+    async defaultPaymentMethod(customerId) {
+      const card = cardOf;
       const customer = await stripe<Obj>(
         `customers/${encodeURIComponent(customerId)}?expand[]=invoice_settings.default_payment_method`,
       );
@@ -649,6 +797,7 @@ function stripeProvider(): PaymentProvider {
           };
         case "customer.subscription.created":
         case "customer.subscription.updated":
+        case "customer.subscription.pending_update_applied":
           return { type: "subscription.changed", subscription: toSubscription(o) };
         case "customer.subscription.deleted":
           return { type: "subscription.deleted", subscription: toSubscription(o) };
@@ -672,6 +821,7 @@ function stripeProvider(): PaymentProvider {
             currency: str(o.currency) ?? "ils",
             billingReason: str(o.billing_reason),
             description: str(lines[0]?.description),
+            chargedPriceId: chargedPrice(lines),
             metadata: {
               ...meta(parent.metadata),
               ...meta((o.subscription_details as Obj | undefined)?.metadata),
@@ -743,6 +893,9 @@ function unimplementedProvider(name: string): PaymentProvider {
     listSubscriptions: refuse,
     updateSubscription: refuse,
     cancelSubscriptionNow: refuse,
+    previewSubscriptionChange: refuse,
+    requestSubscriptionChange: refuse,
+    subscriptionCard: refuse,
     defaultPaymentMethod: refuse,
     chargeOffSession: refuse,
     refund: refuse,

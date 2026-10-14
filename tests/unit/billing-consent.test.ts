@@ -112,3 +112,19 @@ test("a client return_path is used only when it stays on this site", async () =>
   assert.equal(returnPath({ return_path: `/${"a".repeat(300)}` }), null, "too long");
   assert.equal(returnPath({}), null);
 });
+
+test("a plan-switch press is recorded with the switch's own line, naming the plan, and no oversized target id", async () => {
+  const { switchConsentEntry, shownPlanName } = await import("../../src/lib/server/billing-consent");
+  const entry = switchConsentEntry(
+    WHO,
+    { subscriptionId: "sub_1Q2w3E4r5T6y7U8iLongerThanTwentySix", planCode: "business", planName: shownPlanName("business", "Business", "he"), interval: "annual", locale: "he" },
+    NOW,
+  );
+  assert.equal(entry.action, "billing.terms_accepted");
+  assert.equal(entry.targetId, null, "target_id is char(26); the subscription id is in the metadata");
+  assert.equal(entry.metadata?.subscription_id, "sub_1Q2w3E4r5T6y7U8iLongerThanTwentySix");
+  assert.equal(entry.metadata?.button, "switch");
+  assert.equal(entry.metadata?.text_key, "plat.checkout.consent.switch");
+  assert.equal(entry.metadata?.text, "בלחיצה על „מעבר לביזנס” אני מאשר/ת את תנאי השימוש ואת מדיניות הפרטיות.");
+  assert.equal(entry.metadata?.accepted_at, "2026-10-15T09:30:00.000Z");
+});

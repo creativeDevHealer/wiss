@@ -5,7 +5,15 @@ import { route, publicRoute, readJson, field, clientIp } from "../http";
 import { problem } from "../problem";
 import { requireAdmin } from "../auth";
 import { audit } from "../audit";
-import { consentEntry, recordTermsConsent, termsRequiredAtCheckout } from "../billing-consent";
+import {
+  consentEntry,
+  recordTermsConsent,
+  shownPlanName,
+  switchConsentEntry,
+  termsRequiredAtCheckout,
+} from "../billing-consent";
+import { log } from "../log";
+import { resolveMirroredPlan } from "../plan-resolution";
 import { ensureGrant, listPublicPlans, readQuota, topUp, type Plan } from "../quota";
 import { env } from "../env";
 import { enqueueNow, QUEUES } from "../jobs";
@@ -378,7 +386,18 @@ export const POST_checkout = route(
     };
 
     if (q.mode === "change" && q.subscription?.psp_subscription_id) {
-      return changePlan(principal.workspaceId, principal.userId, q, priceId, metadata);
+      return changePlan(
+        {
+          workspaceId: principal.workspaceId,
+          userId: principal.userId,
+          ip: clientIp(request),
+          userAgent: request.headers.get("user-agent"),
+        },
+        q,
+        priceId,
+        metadata,
+        body.locale === "en" ? "en" : "he",
+      );
     }
 
     // One customer per workspace, created before the first checkout, so that a
@@ -487,14 +506,18 @@ export const POST_billingSync = route(async ({ principal }) => {
   return { synced: true, plan_code: r.planTo ?? principal.planCode };
 });
 
-/** Swaps the plan (and resizes or drops the seat item) on the running subscription. */
-async function changePlan(
+type SwitchItem = { id?: string; priceId?: string; quantity?: number; deleted?: boolean };
+
+/**
+ * The items a plan switch sets on the running subscription — the plan's
+ * price, and the extra seats kept, resized or dropped — after checking the
+ * new plan holds everyone who has a seat.
+ */
+async function planSwitch(
   workspaceId: string,
-  userId: string,
   q: Quote,
   priceId: string,
-  metadata: Record<string, string>,
-) {
+): Promise<{ remote: PspSubscription; items: SwitchItem[]; dropsItems: boolean }> {
   const provider = psp();
   const remote = await provider.getSubscription(q.subscription!.psp_subscription_id!);
   if (!remote || !isLive(remote.status)) {
@@ -526,7 +549,7 @@ async function changePlan(
   }
 
   const base = classified.base ?? remote.items[0];
-  const items: { id?: string; priceId?: string; quantity?: number; deleted?: boolean }[] = [{ id: base.id, priceId }];
+  const items: SwitchItem[] = [{ id: base.id, priceId }];
   if (classified.seat) {
     items.push(
       keepSeats > 0
@@ -534,27 +557,169 @@ async function changePlan(
         : { id: classified.seat.id, deleted: true },
     );
   }
+  return { remote, items, dropsItems: items.some((i) => i.deleted) };
+}
 
-  const updated = await provider.updateSubscription(
-    remote.id,
-    // Paid or nothing: Stripe's default lets the change through with its invoice
-    // unpaid (past_due), which granted the new plan on a declined card. A
-    // declined card now fails the request (PspError, code card_declined) and
-    // the subscription — trial included — stays as it was.
-    { items, metadata, proration: "always_invoice", endTrialNow: q.endsTrial, paymentBehavior: "error_if_incomplete" },
-    // The acceptance time is in the metadata sent, so it keys the request too.
-    `plan:${remote.id}:${q.plan.code}:${q.interval}:${metadata.terms_accepted_at}`,
+/**
+ * POST /billing/switch/preview {plan_code, interval} — before a workspace that
+ * already pays switches: what the switch charges today (the provider's own
+ * preview of the invoice it would make) and the card it would be charged to,
+ * so the dialog asks for that card's CVC exactly when money is taken.
+ */
+export const POST_switchPreview = route(
+  async ({ principal, request }) => {
+    requireAdmin(principal);
+    const body = await readJson(request);
+    const planCode = field.string(body, "plan_code", { max: 40 });
+    const interval = field.enum(body, "interval", ["monthly", "annual"] as const, "monthly");
+    const q = await buildQuote(principal.workspaceId, planCode, interval);
+    if (q.mode !== "change" || !q.subscription?.psp_subscription_id || q.blocked) {
+      throw problem.conflict("This is not a switch of a running subscription.", { code: "not_a_switch" });
+    }
+    const priceId = await ensurePlanPrice(q.plan, interval);
+    if (!priceId) {
+      throw problem.conflict(`Plan ${planCode} has no ${interval} price configured at the payment provider.`, {
+        code: "psp_price_missing",
+      });
+    }
+    const provider = psp();
+    const { remote, items } = await planSwitch(principal.workspaceId, q, priceId);
+    const [preview, card] = await Promise.all([
+      provider.previewSubscriptionChange({
+        subscriptionId: remote.id,
+        items,
+        endTrialNow: q.endsTrial,
+        prorationDate: Math.floor(Date.now() / 1000),
+      }),
+      provider.subscriptionCard(remote.id),
+    ]);
+    return {
+      charge_agorot: preview.amountDue,
+      currency: preview.currency,
+      card: card ? { brand: card.brand, last4: card.last4, exp_month: card.expMonth, exp_year: card.expYear } : null,
+      // Public by design: the dialog builds the CVC field with it.
+      publishable_key: env.pspPublishableKey ?? null,
+    };
+  },
+  { idempotent: false },
+);
+
+/**
+ * Switches the plan on the running subscription. The press that calls this is
+ * the consent (§14): it is recorded first, strictly.
+ *
+ * Paid or nothing — the plan never changes before its money is collected:
+ *
+ * - A switch that charges nothing today (a downgrade that only credits) is
+ *   applied at once.
+ * - A switch that charges is made as a pending update (pending_if_incomplete):
+ *   the provider invoices it and the new items apply only when that invoice
+ *   is paid. Its immediate attempt is on-session, at this press. When it does
+ *   not complete — Radar blocked it (the 14 October switch), or the bank asks
+ *   for 3-D Secure — nothing changes, and the answer carries the invoice's
+ *   PaymentIntent for the browser to confirm with the card's re-entered CVC
+ *   and the bank's challenge. Paid there, the update applies and POST
+ *   /billing/sync mirrors it.
+ *
+ * A pending update takes no metadata, so the mirror reads the plan from the
+ * billed price (plan-resolution.ts), never from metadata that would still name
+ * the old plan.
+ */
+async function changePlan(
+  who: { workspaceId: string; userId: string; ip: string | null; userAgent: string | null },
+  q: Quote,
+  priceId: string,
+  metadata: Record<string, string>,
+  locale: "he" | "en",
+) {
+  const { workspaceId, userId } = who;
+  const provider = psp();
+  const { remote, items, dropsItems } = await planSwitch(workspaceId, q, priceId);
+
+  // The press is the consent: no record, no switch.
+  const acceptedAt = new Date();
+  await recordTermsConsent(
+    switchConsentEntry(
+      who,
+      {
+        subscriptionId: remote.id,
+        planCode: q.plan.code,
+        planName: shownPlanName(q.plan.code, q.plan.display_name, locale),
+        interval: q.interval,
+        locale,
+      },
+      acceptedAt,
+    ),
   );
-  // Tenant predicate: the caller's workspace (admin only); the provider has confirmed the change.
-  const mirrored = await withServiceTx((db) => mirrorSubscription(db, workspaceId, updated, new Date(), { force: true }));
-  await audit({
-    actorUserId: userId,
-    workspaceId,
-    action: "billing.plan_changed",
-    metadata: { from: q.subscription!.plan_code, to: q.plan.code, interval: q.interval, source: "change" },
-  });
-  if (mirrored.planChanged) await notifyBilling(workspaceId, "billing.plan_changed", "billing.plan_changed.body");
-  return { updated: true, plan_code: q.plan.code, interval: q.interval };
+
+  const prorationDate = Math.floor(acceptedAt.getTime() / 1000);
+  let due: number | null = null;
+  try {
+    due = (await provider.previewSubscriptionChange({ subscriptionId: remote.id, items, endTrialNow: q.endsTrial, prorationDate }))
+      .amountDue;
+  } catch (err) {
+    // Unknown is treated as a charge: the pending path never grants unpaid.
+    log.warn("plan switch preview failed", { workspace_id: workspaceId, err: err instanceof Error ? err.message : String(err) });
+  }
+
+  const applied = async (updated: PspSubscription) => {
+    // Tenant predicate: the caller's workspace (admin only); the provider has confirmed the change.
+    const mirrored = await withServiceTx((db) => mirrorSubscription(db, workspaceId, updated, new Date(), { force: true }));
+    await audit({
+      actorUserId: userId,
+      workspaceId,
+      action: "billing.plan_changed",
+      metadata: { from: q.subscription!.plan_code, to: q.plan.code, interval: q.interval, source: "change" },
+    });
+    if (mirrored.planChanged) await notifyBilling(workspaceId, "billing.plan_changed", "billing.plan_changed.body");
+    return { updated: true, plan_code: q.plan.code, interval: q.interval };
+  };
+
+  if (due === 0) {
+    // Nothing to collect today. error_if_incomplete still guards it: should
+    // the invoice need paying after all, the request fails and nothing changes.
+    const updated = await provider.updateSubscription(
+      remote.id,
+      { items, metadata, proration: "always_invoice", endTrialNow: q.endsTrial, paymentBehavior: "error_if_incomplete" },
+      `plan:${remote.id}:${q.plan.code}:${q.interval}:${acceptedAt.toISOString()}`,
+    );
+    return applied(updated);
+  }
+
+  if (dropsItems) {
+    // A pending update cannot remove an item, and this one charges.
+    throw problem.conflict("This switch has to be made by support.", { code: "switch_unsupported" });
+  }
+  const change = await provider.requestSubscriptionChange(
+    remote.id,
+    {
+      items: items.map((i) => ({ id: i.id!, priceId: i.priceId, quantity: i.quantity })),
+      endTrialNow: q.endsTrial,
+      prorationDate,
+    },
+    `plan:${remote.id}:${q.plan.code}:${q.interval}:${acceptedAt.toISOString()}`,
+  );
+  if (!change.pending) return applied(change.subscription);
+
+  const pay = change.payment;
+  return {
+    pending: true,
+    plan_code: q.plan.code,
+    interval: q.interval,
+    // Public by design: the browser confirms the payment with it.
+    publishable_key: env.pspPublishableKey ?? null,
+    payment: {
+      client_secret: pay?.clientSecret ?? null,
+      payment_method: pay?.paymentMethodId ?? null,
+      intent_status: pay?.intentStatus ?? null,
+      hosted_invoice_url: pay?.hostedInvoiceUrl ?? null,
+      // Why the automatic attempt did not complete, for the wording if the
+      // confirmation fails the same way.
+      error_code: pay?.errorCode ?? null,
+      decline_code: pay?.declineCode ?? null,
+      outcome: pay?.outcomeType ?? null,
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -734,7 +899,9 @@ export async function mirrorSubscription(
   if (!opts.force && existing && existing.updated_at.getTime() >= occurredAt.getTime()) return skipped;
 
   const items = await classifyItems(db, sub.items);
-  const planCode = sub.metadata.plan_code ?? items.base?.planCode ?? existing?.plan_code ?? null;
+  // The billed price first: a paid switch's metadata still names the old plan.
+  const resolved = resolveMirroredPlan({ billed: items.base, metadata: sub.metadata, existing: existing ?? null });
+  const planCode = resolved.planCode;
   const plan = planCode
     ? await db.maybe<{ code: string }>("select code from app.plans where code = $1", [planCode])
     : null;
@@ -742,7 +909,7 @@ export async function mirrorSubscription(
     console.error("[billing] subscription names no known plan", { workspaceId, subscription: sub.id });
     return skipped;
   }
-  const interval = sub.metadata.interval ?? items.base?.interval ?? existing?.interval ?? "monthly";
+  const interval = resolved.interval;
   const extraSeats = items.seat?.quantity ?? 0;
   const periodEnd = sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd * 1000) : existing?.current_period_end ?? null;
   const trialEnd = sub.trialEnd ? new Date(sub.trialEnd * 1000) : null;
@@ -1077,16 +1244,24 @@ async function applyEvent(
 
     case "invoice.paid": {
       if (event.amountPaid <= 0 || !event.paymentRef) return "zero_invoice";
-      const ctx = await db.maybe<{ display_name: string; interval: string | null }>(
-        `select p.display_name, s.interval
+      // The plan paid for is the charged price's; a switch's invoice still
+      // carries the old plan in its subscription metadata (a pending update
+      // takes none), so the metadata only stands in for a price not known here.
+      const ctx = await db.maybe<{ display_name: string; interval: string | null; priced_interval: string | null }>(
+        `select p.display_name, s.interval,
+                case when $3::text is null then null
+                     when p.psp_price_annual = $3 then 'annual'
+                     when p.psp_price_monthly = $3 then 'monthly' end as priced_interval
            from app.workspaces w
-           join app.plans p on p.code = coalesce($2, w.plan_code)
+           join app.plans p on p.code = coalesce(
+             (select code from app.plans where $3::text is not null and $3 in (psp_price_monthly, psp_price_annual) limit 1),
+             $2, w.plan_code)
            left join app.subscriptions s on s.workspace_id = w.id
           where w.id = $1`,
-        [workspaceId, event.metadata.plan_code ?? null],
+        [workspaceId, event.metadata.plan_code ?? null, event.chargedPriceId],
       );
       const name = ctx?.display_name ?? "";
-      const interval = INTERVAL_LABEL[event.metadata.interval ?? ctx?.interval ?? "monthly"] ?? "";
+      const interval = INTERVAL_LABEL[ctx?.priced_interval ?? event.metadata.interval ?? ctx?.interval ?? "monthly"] ?? "";
       const description =
         event.billingReason === "subscription_update"
           ? `עדכון מנוי ${name} (חיוב יחסי)`
