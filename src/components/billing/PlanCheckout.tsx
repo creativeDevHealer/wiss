@@ -268,7 +268,12 @@ function serverErrorText(t: ReturnType<typeof useT>, err: unknown): string {
       });
     }
   }
-  return t(checkoutError(err));
+  const key = checkoutError(err);
+  // A refusal with no sentence of its own names its code, so the next one is
+  // diagnosable from a screenshot instead of a guess (a 409 read only as
+  // "couldn't open the payment page" on 14 October).
+  const reason = err instanceof ApiError ? ((err.meta?.code as string | undefined) ?? err.code) : null;
+  return key === "plat.checkout.errorGeneric" && reason ? `${t(key)} (${reason})` : t(key);
 }
 
 type CheckoutResponse = {
