@@ -252,6 +252,8 @@ const ROUTES = {
   "jobs/replay":                       ["api/ops", { POST: "POST_jobsReplay" }],
   // §4.5: re-encrypt stored secrets under the active KMS key. Bearer CRON_SECRET.
   "ops/rotate-keys":                   ["api/ops", { POST: "POST_rotateKeys" }],
+  // One summary template to any number, to test WhatsApp delivery. Bearer CRON_SECRET.
+  "ops/whatsapp-test":                 ["api/ops", { POST: "POST_whatsappTest" }],
   // §22.3: the caller's workspace feature flags.
   "flags":                             ["api/ops", { GET: "GET_flags" }],
   // NFR-047 media retention (C11) and NFR-044 consent records.

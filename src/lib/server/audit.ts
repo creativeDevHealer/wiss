@@ -91,6 +91,8 @@ export const AUDIT_ACTIONS = [
   "job.replayed",
   /** Stored secrets were re-encrypted under a new key (§4.5). */
   "keys.rotated",
+  /** An operator sent the summary template to a number of their choosing, to test WhatsApp delivery. */
+  "whatsapp.test_sent",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

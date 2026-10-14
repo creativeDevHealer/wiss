@@ -19,6 +19,7 @@
  *   node scripts/ops.mjs flag <workspace-id> <flag> on|off|default [--note "<why>"] [--yes]
  *   node scripts/ops.mjs retention <workspace-id>
  *   node scripts/ops.mjs rotate-keys [--yes]
+ *   node scripts/ops.mjs whatsapp-test <+phone> [--yes]
  *
  * Replay and key rotation go through the running app (POST /api/v1/jobs/replay,
  * POST /api/v1/ops/rotate-keys, Bearer CRON_SECRET) rather than writing
@@ -305,6 +306,14 @@ const commands = {
     if (!confirmOrExplain("re-encrypt every stored secret not yet under the active KMS key (runs as a job; safe to repeat)")) return;
     await app("/ops/rotate-keys");
     console.log("Queued. The job's report is in the worker output and the audit log (keys.rotated).");
+  },
+
+  // --- WhatsApp delivery test -------------------------------------------------
+  async "whatsapp-test"() {
+    const [to] = positional;
+    if (!to) throw new Error("usage: whatsapp-test <+phone> [--yes]");
+    if (!confirmOrExplain(`send the meeting_summary WhatsApp template, filled with test text, to ${to}`)) return;
+    await app("/ops/whatsapp-test", { to });
   },
 };
 

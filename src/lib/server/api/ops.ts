@@ -12,6 +12,8 @@ import { flagsFor } from "../flags";
 import { audit } from "../audit";
 import { errorFields, log, redactString } from "../log";
 import { problem, problemResponse } from "../problem";
+import { DeliveryError, whatsapp } from "../adapters/delivery";
+import { maskPhone, toE164 } from "@/lib/phone";
 
 /** Health, the job runner, dead letters, key rotation, flags, and local media serving. §17, §19, §22 */
 
@@ -212,6 +214,71 @@ export async function POST_rotateKeys(request: Request): Promise<Response> {
     key: idempotencyKey(QUEUES.kmsRotate, [minute]),
   });
   return NextResponse.json({ queued, kms: kmsStatus() }, { status: 202 });
+}
+
+/**
+ * POST /ops/whatsapp-test {to} — sends the summary template, filled with test
+ * text, to any number, through the same adapter and credentials as a real
+ * summary. Answers with Meta's (or Twilio's) message id, or with the provider's
+ * refusal, so an operator sees why delivery fails without a meeting or a
+ * consent row. Nothing is written to app.deliveries.
+ */
+export async function POST_whatsappTest(request: Request): Promise<Response> {
+  const denied = cronGuard(request);
+  if (denied) return denied;
+  const path = new URL(request.url).pathname;
+
+  let body: { to?: unknown };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return problemResponse(problem.validation("Body is not valid JSON."), path);
+  }
+  const to = typeof body.to === "string" ? toE164(body.to) : null;
+  if (!to) {
+    return problemResponse(problem.validation("to must be a phone number, e.g. +972501234567.", { field: "to" }), path);
+  }
+
+  const adapter = whatsapp();
+  const at = new Date().toISOString();
+  try {
+    const sent = await adapter.sendTemplate({
+      to,
+      template: "meeting_summary",
+      variables: [
+        "Wiss test message",
+        "5 min",
+        "WhatsApp delivery test · no action needed",
+        "0",
+        `${env.appUrl}/meetings`,
+      ],
+      idempotencyKey: `whatsapp-test:${to}:${at}`,
+    });
+    await audit({ action: "whatsapp.test_sent", targetType: "phone", targetId: maskPhone(to), metadata: { provider: adapter.name, ok: true } });
+    log.info("whatsapp test sent", { provider: adapter.name, to: maskPhone(to) });
+    return NextResponse.json({ sent: true, provider: adapter.name, to: maskPhone(to), message_id: sent.messageId });
+  } catch (err) {
+    if (!(err instanceof DeliveryError)) throw err;
+    await audit({
+      action: "whatsapp.test_sent",
+      targetType: "phone",
+      targetId: maskPhone(to),
+      metadata: { provider: adapter.name, ok: false, error: err.code },
+    });
+    log.warn("whatsapp test refused", { provider: adapter.name, to: maskPhone(to), code: err.code });
+    // 502: the request was fine; the provider refused it. The detail is the provider's own reason.
+    return NextResponse.json(
+      {
+        sent: false,
+        provider: adapter.name,
+        to: maskPhone(to),
+        error: err.code,
+        retryable: err.retryable,
+        detail: redactString(err.message),
+      },
+      { status: err.code === "not_configured" ? 503 : 502 },
+    );
+  }
 }
 
 /** GET /flags — the caller's workspace's feature flags (§22.3), RLS-bound to their memberships. */
