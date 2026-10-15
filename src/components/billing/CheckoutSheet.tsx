@@ -87,7 +87,7 @@ export function CheckoutFrame({
         tabIndex={-1}
         data-checkout-frame=""
         className={`flex w-full flex-col overflow-hidden bg-[var(--surface)] shadow-[var(--shadow-pop)] outline-none animate-pop-in sm:max-h-[min(92dvh,56rem)] sm:max-w-[460px] sm:rounded-3xl ${
-          fullOnMobile ? "h-dvh sm:h-auto" : "max-h-[92dvh] rounded-t-3xl"
+          fullOnMobile ? "h-full sm:h-auto" : "max-h-[92dvh] rounded-t-3xl"
         }`}
       >
         <span tabIndex={0} data-focus-guard aria-hidden="true" onFocus={() => focusIn("last")} />
