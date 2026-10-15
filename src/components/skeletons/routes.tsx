@@ -37,7 +37,7 @@ export function MeetingsRouteLoading() {
   const t = useT();
   return (
     <>
-      <PageHeader title={t("plat.skeletons.meetingsTitle")} />
+      <PageHeader title={t("plat.skeletons.meetingsTitle")} showBack={false} />
       <main id="main" className="mx-auto max-w-5xl px-6 py-8">
         <MeetingsPageSkeleton />
       </main>
@@ -79,7 +79,7 @@ export function SettingsRouteLoading() {
   const t = useT();
   return (
     <>
-      <PageHeader title={t("plat.skeletons.settingsTitle")} />
+      <PageHeader title={t("plat.skeletons.settingsTitle")} showBack={false} />
       <SettingsTabsSkeleton />
       <main id="main" className="mx-auto max-w-3xl space-y-5 px-6 py-8">
         <SettingsSkeleton />
@@ -92,7 +92,7 @@ export function AssistantRouteLoading() {
   const t = useT();
   return (
     <>
-      <PageHeader title={brand.name} subtitle={t("plat.skeletons.assistantSubtitle")} />
+      <PageHeader title={brand.name} subtitle={t("plat.skeletons.assistantSubtitle")} showBack={false} />
       <main id="main" className="mx-auto max-w-[62rem] px-6 py-8">
         <AssistantSkeleton />
       </main>
@@ -127,6 +127,7 @@ export function UploadRouteLoading() {
         title={t("plat.skeletons.uploadTitle")}
         subtitle={t("plat.skeletons.uploadSubtitle")}
         width="narrow"
+        showBack={false}
       />
       <main id="main" className="mx-auto max-w-[39rem] px-6 py-9">
         <UploadPageSkeleton />

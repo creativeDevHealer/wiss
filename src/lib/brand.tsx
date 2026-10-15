@@ -14,10 +14,9 @@ export const brand = {
 } as const;
 
 /**
- * The two source lockups were supplied at different scales (the dark wordmark
- * was ~6% larger relative to the mark). They are normalised in
- * `public/brand/` onto one 542×215 canvas with the hexagon aligned, so
- * switching theme swaps the artwork without shifting the layout.
+ * Both lockups use the same 542×215 canvas, with the dark wordmark normalised
+ * to the light variant and the hexagon aligned so switching themes only
+ * changes the artwork's color.
  */
 const LOCKUP_ASPECT = 542 / 215;
 

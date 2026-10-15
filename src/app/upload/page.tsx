@@ -352,7 +352,7 @@ export default function UploadPage() {
 
   return (
     <>
-      <PageHeader title={t("cap.upload.title")} subtitle={t("cap.upload.subtitle")} width="narrow" />
+      <PageHeader title={t("cap.upload.title")} subtitle={t("cap.upload.subtitle")} width="narrow" showBack={false} />
 
       <main id="main" className="mx-auto max-w-[42rem] px-6 pb-12 pt-12">
         <div

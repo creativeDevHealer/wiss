@@ -50,6 +50,13 @@ export class BotError extends Error {
     this.failureCode = code;
     this.retryable = retryable;
   }
+
+}
+
+/** The meeting bot is recognisable to participants as the owner's notetaker. */
+export function botDisplayNameFor(ownerName: string | null | undefined): string {
+  const name = ownerName?.trim();
+  return name ? `${name} - Wiss Notetaker - recording` : env.botDisplayName;
 }
 
 export interface BotDispatchInput {

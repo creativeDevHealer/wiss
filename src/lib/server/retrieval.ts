@@ -634,7 +634,7 @@ const ULID_OR_LABEL = /\[([0-9A-HJKMNP-TV-Z]{26}|K\d{1,2})\]/g;
 /** Answer text with inline citation markers removed; the interface shows them as chips. */
 export function stripMarkers(text: string): string {
   return text
-    .replace(/\s*\[([0-9A-HJKMNP-TV-Z]{26}|K\d{1,2})\]/g, "")
+    .replace(/\s*\[(?:[0-9A-HJKMNP-TV-Z]{26}|K\d{1,2})(?:\s*,\s*(?:[0-9A-HJKMNP-TV-Z]{26}|K\d{1,2}))*\]/g, "")
     .replace(/[ \t]+\n/g, "\n")
     .trim();
 }

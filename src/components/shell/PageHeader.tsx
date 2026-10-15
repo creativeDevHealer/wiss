@@ -28,6 +28,7 @@ export function PageHeader({
   action,
   backHref = "/dashboard",
   backLabel,
+  showBack = true,
 }: {
   title: ReactNode;
   subtitle?: string;
@@ -35,6 +36,7 @@ export function PageHeader({
   action?: ReactNode;
   backHref?: string;
   backLabel?: string;
+  showBack?: boolean;
 }) {
   const t = useT();
   const inApp = useContext(AppChromeContext) === "app";
@@ -57,14 +59,16 @@ export function PageHeader({
                 <Menu size={18} />
               </button>
             ) : null}
-            <Link
-              href={backHref}
-              aria-label={label}
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--on-clouds-chip)] text-[var(--ink-2)] backdrop-blur transition hover:bg-[var(--on-clouds-chip-hover)] print:hidden"
-            >
-              {/* Iconsax draws this arrow small inside its box; 22 matches the reference. */}
-              <ArrowLeft size={22} className="rtl:rotate-180" />
-            </Link>
+            {showBack ? (
+              <Link
+                href={backHref}
+                aria-label={label}
+                className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--on-clouds-chip)] text-[var(--ink-2)] backdrop-blur transition hover:bg-[var(--on-clouds-chip-hover)] print:hidden"
+              >
+                {/* Iconsax draws this arrow small inside its box; 22 matches the reference. */}
+                <ArrowLeft size={22} className="rtl:rotate-180" />
+              </Link>
+            ) : null}
             <div>
               <h1 className="text-[1.375rem] font-extrabold leading-7 tracking-tight text-[var(--ink)]">
                 {title}

@@ -57,7 +57,7 @@ function SettingsInner() {
     <>
       {/* The reference header: "הגדרות חשבון" over the content column. The
           sidebar keeps its short "הגדרות" (settings.title). */}
-      <PageHeader title={t("settings.pageTitle")} width="narrow" />
+      <PageHeader title={t("settings.pageTitle")} width="narrow" showBack={false} />
 
       {/* FR-SET-001: every tab is independently addressable by URL. */}
       <nav
