@@ -398,6 +398,10 @@ Code paths exist for all of these; set them and the capability turns on
 | Observability | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`; alert rules in `ops/alerts.yml` |
 | Legal pages | `LEGAL_ENTITY_*`, `PRIVACY_CONTACT_EMAIL`, `ACCESSIBILITY_COORDINATOR_*`, `HOSTING_PROVIDER`/`HOSTING_REGION`, `SUBPROCESSOR_REGIONS` |
 
+WhatsApp meeting summaries are sent in Hebrew, regardless of the account
+language. When a meeting is in English, the title and key points are translated
+to Hebrew before sending. Meta must have an approved Hebrew summary template.
+
 ## Deploying to Vercel
 
 The repository is ready for Vercel with the project's **Root Directory set to

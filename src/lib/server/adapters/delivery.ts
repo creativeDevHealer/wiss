@@ -512,6 +512,8 @@ export interface WhatsappTemplateMessage {
   /** E.164. Never logged. [FR-DLV-024] */
   to: string;
   template: WhatsappTemplate;
+  /** Uses the approved template translation for this message. */
+  language?: Locale;
   /** Positional template variables, {{1}}…{{n}}. */
   variables: string[];
   idempotencyKey: string;
@@ -590,7 +592,7 @@ function metaAdapter(): WhatsappAdapter {
           type: "template",
           template: {
             name: env.whatsappTemplateSummary,
-            language: { code: env.whatsappTemplateLanguage },
+            language: { code: input.language ?? env.whatsappTemplateLanguage },
             components: [
               {
                 type: "body",

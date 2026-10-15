@@ -14,6 +14,7 @@ import type { Locale } from "@/lib/i18n/config";
 import { translate, type Vars } from "@/lib/i18n/translate";
 import { sectionLabel } from "../exportDocx";
 import { templateSections } from "../prompts";
+import { localizeWhatsappSummary } from "../whatsapp-summary";
 import type { Handler, HandlerMap, Payload } from "./types";
 
 /**
@@ -26,8 +27,8 @@ import type { Handler, HandlerMap, Payload } from "./types";
  * out settles `failed` or `suppressed` with a code, never silently "sent".
  *
  * Language (C22): account mail and event emails are written in the
- * recipient's users.ui_locale; summaries (email and WhatsApp) follow the
- * meeting's language, as they always have. The words are in cap.mail.
+ * recipient's users.ui_locale. Email summaries retain the meeting's language;
+ * WhatsApp summaries are always Hebrew. The words are in cap.mail.
  */
 
 const E164 = /^\+[1-9]\d{7,14}$/;
@@ -325,7 +326,8 @@ const deliverWhatsapp: Handler = async (payload) => {
       stale: boolean;
     }>(
       `select d.recipient, d.recipient_enc, d.session_id, d.workspace_id, d.status::text as status,
-              s.owner_user_id, w.deliveries_paused_at is not null as paused,
+              s.owner_user_id,
+              w.deliveries_paused_at is not null as paused,
               d.created_at < now() - interval '48 hours' as stale
          from app.deliveries d
          join app.sessions s on s.id = d.session_id
@@ -405,17 +407,26 @@ const deliverWhatsapp: Handler = async (payload) => {
     return { suppressed: "session_gone" };
   }
 
-  // The summary's language, like the email: Hebrew unless the meeting is English.
-  const summaryLocale: Locale = content.session.language === "en" ? "en" : "he";
+  const summaryLocale: Locale = "he";
+  const meetingLocale: Locale = content.session.language === "en" ? "en" : "he";
   try {
+    const summary = await localizeWhatsappSummary(
+      {
+        title: content.session.title || mail(summaryLocale, "whatsappFallbackTitle"),
+        keyPoints: blockTexts(content.summary?.key_points).slice(0, 3),
+      },
+      meetingLocale,
+      summaryLocale,
+    );
     // A pre-approved template with five variables, never free text. §13.4, FR-DLV-023
     const sent = await whatsapp().sendTemplate({
       to: phone,
       template: "meeting_summary",
+      language: summaryLocale,
       variables: [
-        content.session.title || mail(summaryLocale, "whatsappFallbackTitle"),
+        summary.title,
         formatDuration(content.session.duration_seconds ?? 0, summaryLocale) || "-",
-        blockTexts(content.summary?.key_points).slice(0, 3).join(" · ") || "-",
+        summary.keyPoints.join(" · ") || "-",
         String(content.actionCount),
         `${env.appUrl}/meetings/${delivery.session_id}`,
       ],

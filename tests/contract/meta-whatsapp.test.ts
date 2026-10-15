@@ -99,6 +99,16 @@ test("posts an approved template message with the bearer token and sanitised pos
   });
 });
 
+test("uses the explicitly selected Hebrew template language", async () => {
+  await withFetch([{ method: "POST", url: ENDPOINT, response: { json: fixture("meta", "message-sent") } }], async (mock) => {
+    await whatsapp().sendTemplate({ ...MESSAGE, language: "he" });
+    assert.equal(
+      jsonBody<{ template: { language: { code: string } } }>(mock.calls[0]).template.language.code,
+      "he",
+    );
+  });
+});
+
 test("maps messages[0].id onto messageId", async () => {
   await withFetch([{ method: "POST", url: ENDPOINT, response: { json: fixture("meta", "message-sent") } }], async () => {
     assert.deepEqual(await whatsapp().sendTemplate(MESSAGE), {
