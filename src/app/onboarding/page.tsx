@@ -699,7 +699,7 @@ function OnboardingFlow({
               />
             ) : null}
             <PlatformButton
-              icon={<OutlookMark size={24} />}
+              icon={<OutlookMark size={28} />}
               label={t("onboarding.connect.outlook")}
               connected={connected("microsoft")}
               busy={connecting === "microsoft"}

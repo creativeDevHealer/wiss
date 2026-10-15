@@ -54,7 +54,7 @@ export function OnboardingLayout({
 }) {
   const t = useT();
   return (
-    <main id="main" className="flex min-h-dvh">
+    <main id="main" className="flex min-h-dvh flex-col lg:flex-row">
       <div className="flex flex-1 items-center justify-center bg-[var(--page)] px-6 py-12">
         <div className="w-full max-w-[24.5rem]">
           <ProgressRail step={step} total={total} />
@@ -90,7 +90,7 @@ export function OnboardingLayout({
         className={
           artDecorative
             ? "bg-clouds relative hidden flex-1 items-center justify-center overflow-hidden lg:flex"
-            : "bg-clouds relative flex flex-1 items-center justify-center overflow-hidden"
+            : "bg-clouds relative flex w-full flex-none items-center justify-center py-8 lg:w-auto lg:flex-1 lg:overflow-hidden lg:py-0"
         }
       >
         {art}

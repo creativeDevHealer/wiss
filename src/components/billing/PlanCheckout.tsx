@@ -1,13 +1,12 @@
 "use client";
 
-import type { StripeCheckoutSession } from "@stripe/stripe-js";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { closeCheckout, returnPathOf } from "@/lib/checkout";
 import { planName } from "@/lib/plans";
-import { formatAgorot, formatIsraelDate, type Cycle } from "@/lib/usePlans";
+import { formatAgorot, type Cycle } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { payErrorText } from "@/lib/payment-errors";
@@ -200,7 +199,14 @@ export function PlanCheckout({
   const trial = !!quote.trial_end;
   return frame(
     trial ? t("plat.checkout.trialTitle") : t("plat.checkout.planTitle", { plan: name }),
-    <NewSubscription quote={quote} name={name} code={code} interval={interval} returnUrl={returnUrl} onDone={onDone} />,
+    <NewSubscription
+      quote={quote}
+      name={name}
+      code={code}
+      interval={interval}
+      returnUrl={returnUrl}
+      onDone={onDone}
+    />,
     trial
       ? t("plat.checkout.trialSubtitle")
       : t("plat.checkout.chargedTodayLine", {
@@ -561,7 +567,6 @@ function NewSubscription({
   onDone: (done: PlanCheckoutDone) => void;
 }) {
   const t = useT();
-  const [live, setLive] = useState<StripeCheckoutSession | null>(null);
   const [opening, setOpening] = useState(true);
   const [error, setError] = useState<TKey | null>(null);
   /** The server would not open the form here (no publishable key): the hosted page is the way. */
@@ -575,7 +580,6 @@ function NewSubscription({
   const trial = !!q.trial_end;
   const dueToday = q.charge_today_agorot ?? q.period_charge_agorot;
   const money = (agorot: number | null | undefined) => formatAgorot(agorot, t.locale) ?? "";
-  const { days, period, perMonth } = liveFigures(q, live);
 
   // The form loads as the dialog opens; nothing is accepted by opening it.
   useEffect(() => {
@@ -640,31 +644,12 @@ function NewSubscription({
     });
   }
 
-  // FR-BIL-016 / §14: the price and the date it is first charged, before the card.
-  const annual = q.interval === "annual";
-  const date = (iso: string) => formatIsraelDate(iso, t.locale);
-  const priceLine = trial
-    ? t.rich(annual ? "plat.checkout.priceTrialAnnual" : "plat.checkout.priceTrialMonthly", {
-        days: <bdi>{days ?? q.trial_days}</bdi>,
-        total: <bdi>{money(period)}</bdi>,
-        perMonth: <bdi>{money(perMonth)}</bdi>,
-        date: <bdi>{date(q.first_charge_at)}</bdi>,
-      })
-    : t.rich(annual ? "plat.checkout.priceAnnual" : "plat.checkout.priceMonthly", {
-        total: <bdi>{money(period)}</bdi>,
-        perMonth: <bdi>{money(perMonth)}</bdi>,
-        date: <bdi>{date(q.renews_at)}</bdi>,
-      });
   const promises: TKey[] = trial
     ? ["plat.checkout.promise.noChargeTrial", "plat.checkout.promise.reminder", "plat.checkout.promise.cancel", "plat.checkout.promise.secure"]
     : ["plat.checkout.promise.invoice", "plat.checkout.promise.cancel", "plat.checkout.promise.refund", "plat.checkout.promise.secure"];
 
   return (
     <div>
-      <p className="mb-4 rounded-xl bg-[var(--sunken)] px-3.5 py-2.5 text-[0.84rem] leading-6 text-[var(--ink-2)]" data-price-line="">
-        {priceLine}
-      </p>
-
       {session ? (
         <PaymentForm
           layout="accordion"
@@ -674,7 +659,6 @@ function NewSubscription({
           consent={<ConsentLine textKey={consentKey} />}
           fallbackConsent={hostedConsent}
           beforeConfirm={recordConsent}
-          onSession={(s) => setLive(s)}
           onPaid={() => onDone({ kind: "paid", planName: name })}
           onFallback={() => void hostedPage()}
         />
@@ -728,26 +712,6 @@ function NewSubscription({
       </ul>
     </div>
   );
-}
-
-/**
- * The live figures once the session has loaded — the year's (or month's)
- * charge is its next invoice, what the provider will take — the quote's until
- * then. Agorot.
- */
-function liveFigures(q: Quote, live: StripeCheckoutSession | null) {
-  const recurring = live?.recurring;
-  const divisor = live?.minorUnitsAmountDivisor || 100;
-  const liveNext =
-    recurring && live?.currency.toLowerCase() === "ils" && recurring.dueNext.total.minorUnitsAmount > 0
-      ? Math.round((recurring.dueNext.total.minorUnitsAmount * 100) / divisor)
-      : null;
-  const period = liveNext ?? q.period_charge_agorot;
-  const perMonth = period === null ? q.per_month_agorot : q.interval === "annual" ? Math.round(period / 12) : period;
-  // The plan's own trial length, not the session's: the session is created
-  // with an exact trial_end, and Stripe's trialPeriodDays counts the whole
-  // days left after it — a 7-day trial read "6 days" while onboarding said 7.
-  return { days: q.trial_days ?? recurring?.trial?.trialPeriodDays ?? null, period, perMonth };
 }
 
 /** A brand disc with a white tick. */

@@ -331,9 +331,9 @@ export const en: Mirror<typeof he> = {
     about: {
       title: "Let me get to know you",
       sub: "The better the Whisperer knows you, the more precise its suggestions during the call. You can skip this and fill it in later in settings.",
-      label: "In one sentence, what is your company or business?",
+      label: "In one sentence, what do you do?",
       optional: "(optional)",
-      placeholder: "For example: a SaaS platform for managing tasks for product teams",
+      placeholder: "For example: I lead a product team building project-management software",
       skip: "Skip",
     },
     trial: {
