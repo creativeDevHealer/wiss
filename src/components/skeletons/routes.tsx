@@ -126,7 +126,7 @@ export function UploadRouteLoading() {
       <PageHeader
         title={t("plat.skeletons.uploadTitle")}
         subtitle={t("plat.skeletons.uploadSubtitle")}
-        width="narrow"
+        width="wide"
         showBack={false}
       />
       <main id="main" className="mx-auto max-w-[39rem] px-6 py-9">
