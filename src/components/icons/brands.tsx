@@ -118,9 +118,9 @@ export function TeamsMark({ size = 18 }: { size?: number }) {
   );
 }
 
-/** Outlook: the official mark (public/outlook.png, 100 px, transparent background). */
+/** Outlook Calendar mark. */
 export function OutlookMark({ size = 18 }: { size?: number }) {
-  return <img src="/outlook.png" width={size} height={size} alt="" aria-hidden="true" className="shrink-0" />;
+  return <img src="/outlook-calendar.svg" width={size} height={size} alt="" aria-hidden="true" className="shrink-0" />;
 }
 
 export function GmailMark({ size = 18 }: { size?: number }) {
