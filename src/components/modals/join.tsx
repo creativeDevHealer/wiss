@@ -246,6 +246,7 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
             <LanguagePicker
               value={lang}
               label={t("cap.join.langLabel")}
+              showPolicy={false}
               onChange={(l) => {
                 setLangTouched(true);
                 setLang(l);
@@ -276,8 +277,6 @@ export function JoinByLinkModal({ open, onClose }: { open: boolean; onClose: () 
               </span>
             </div>
 
-            {/* Who sees the bot and the waiting room: kept, in the smallest type, under the reference's last line. */}
-            <p className="-mt-2 text-[0.6875rem] leading-4 text-[var(--faint)]">{t("cap.join.botNote")}</p>
           </div>
         ) : (
           <div className="space-y-4">

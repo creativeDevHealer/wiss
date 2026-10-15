@@ -20,7 +20,7 @@ import {
   type AsrResult,
   type AsrSegment,
 } from "../adapters/asr";
-import { bot, type ProviderParticipant, type ProviderSegment } from "../adapters/bot";
+import { bot, botDisplayNameFor, type ProviderParticipant, type ProviderSegment } from "../adapters/bot";
 import { looksLikeBot } from "../adapters/attendee";
 import { detectSilences, MediaError, toCanonical } from "../media";
 import { env } from "../env";
@@ -80,6 +80,7 @@ type TranscribeSession = SessionRow & {
   features: Record<string, boolean> | null;
   speaker_id: boolean | null;
   auto_summarise: boolean | null;
+  owner_display_name: string | null;
 };
 
 type Recognised = { result: AsrResult; fallbackFrom: string | null } | { failure: FailureCode; detail: string };
@@ -141,10 +142,11 @@ const transcribe: Handler = async (payload, job) => {
   // Tenant predicate: the session's primary key from the job payload.
   const session = await withService((db) =>
     db.maybe<TranscribeSession>(
-      `select s.*, p.features, pr.speaker_id, pr.auto_summarise
+      `select s.*, p.features, pr.speaker_id, pr.auto_summarise, u.display_name as owner_display_name
          from app.sessions s
          join app.workspaces w on w.id = s.workspace_id
          join app.plans p on p.code = w.plan_code
+         join app.users u on u.id = s.owner_user_id
          left join app.user_preferences pr on pr.user_id = s.owner_user_id
         where s.id = $1`,
       [sessionId],
@@ -288,7 +290,7 @@ const transcribe: Handler = async (payload, job) => {
   }
 
   if (diarize && session.source === "bot" && snapshot?.participants?.length) {
-    const named = assignSingleParticipant(result.segments, snapshot.participants, env.botDisplayName);
+    const named = assignSingleParticipant(result.segments, snapshot.participants, botDisplayNameFor(session.owner_display_name));
     if (named.mapped) {
       result = { ...result, segments: named.segments, diarized: true };
       provenance.speaker_attribution = "single_provider_participant";

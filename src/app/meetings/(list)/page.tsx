@@ -504,7 +504,7 @@ export default function MeetingsPage() {
 
   return (
     <>
-      <PageHeader title={t("mtg.list.title")} showBack={false} />
+      <PageHeader title={t("mtg.list.title")} width="wide" showBack={false} />
 
       <main id="main" className="mx-auto max-w-5xl px-6 py-8">
         <section className="surface p-6">

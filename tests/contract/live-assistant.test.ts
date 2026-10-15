@@ -368,7 +368,9 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
   for (const [announce, video] of [[true, true], [true, false], [false, true], [false, false]]) {
     await withDatabase((sql, params) => {
-      if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching", features: { ...row.features, video } }];
+      if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
+        ...row, status: "dispatching", owner_display_name: "Adir Cohen", features: { ...row.features, video },
+      }];
       if (sql.includes("announce_on_join")) {
         assert.deepEqual(params, [OWNER]);
         return [{ announce, ui_locale: "en" }];
@@ -381,7 +383,9 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
       ], async (mock) => {
         await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
         const body = jsonBody(mock.calls[0]);
+        assert.equal(body.bot_name, "Adir Cohen - Wiss Notetaker - recording");
         assert.ok(String(body.bot_message).includes(INVITE));
+        if (announce) assert.ok(String(body.bot_message).includes("Adir Cohen - Wiss Notetaker - recording is recording"));
         assert.equal(String(body.bot_message).includes("recording and transcribing"), announce);
         assert.equal(body.video_required, video);
         assert.equal(mock.calls.length, 1);

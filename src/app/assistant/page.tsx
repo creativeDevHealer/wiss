@@ -238,7 +238,7 @@ export default function AssistantPage() {
   if (!detail || !form) {
     return (
       <>
-        <PageHeader title={brand.name} subtitle={t("cap.assistant.tagline")} width="narrow" showBack={false} />
+        <PageHeader title={brand.name} subtitle={t("cap.assistant.tagline")} width="wide" showBack={false} />
         <main id="main" className="mx-auto max-w-5xl px-6 py-8">
           <div role="alert" className="surface p-6 text-[0.9rem] text-[var(--ink-2)]">
             <p>{t("cap.assistant.loadFailed")}</p>
@@ -256,7 +256,7 @@ export default function AssistantPage() {
   return (
     <>
       {/* The reference screen tops the wide two-column page with the narrow band, like record and upload. */}
-      <PageHeader title={brand.name} subtitle={t("cap.assistant.subtitle")} width="narrow" showBack={false} />
+      <PageHeader title={brand.name} subtitle={t("cap.assistant.subtitle")} width="wide" showBack={false} />
 
       <main id="main" className="mx-auto max-w-5xl px-6 py-8">
         <div className="flex flex-col-reverse gap-8 lg:flex-row">

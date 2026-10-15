@@ -4,7 +4,7 @@ import { enqueue, enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { failSession, transition, type SessionRow } from "../sessions";
 import { availableForSession } from "../quota";
 import { BUCKETS, copyObject, getObject, getVerified, hashObject, objectLocation, ObjectTooLargeError, objectKey, putObject, putObjectStream, removeObjects } from "../storage";
-import { bot, BotError, type BotState, type RecordingFetch } from "../adapters/bot";
+import { bot, botDisplayNameFor, BotError, type BotState, type RecordingFetch } from "../adapters/bot";
 import { looksLikeBot } from "../adapters/attendee";
 import { MediaError, processForIngest, processForIngestAt, type Encoded, type MediaProbe, type SourcePlayback } from "../media";
 import { notify } from "../notify";
@@ -31,7 +31,11 @@ import type { Handler, HandlerMap } from "./types";
  * duplicated event is a no-op rather than a regression (§7.1, [ADR-08]).
  */
 
-type SessionWithPlan = SessionRow & { plan_cap: number; features: Record<string, boolean> | null };
+type SessionWithPlan = SessionRow & {
+  plan_cap: number;
+  features: Record<string, boolean> | null;
+  owner_display_name?: string | null;
+};
 
 const IN_MEETING = ["joining", "waiting_room", "capturing"] as const;
 /** Ingest reads a recording into memory only below this; above it, from storage. */
@@ -46,10 +50,11 @@ const dispatchBot: Handler = async (payload) => {
   const session = await withService((db) =>
     // Tenant predicate: the primary key. §5.3 rule 3.
     db.maybe<SessionWithPlan>(
-      `select s.*, p.max_session_seconds as plan_cap, p.features
+      `select s.*, p.max_session_seconds as plan_cap, p.features, u.display_name as owner_display_name
          from app.sessions s
          join app.workspaces w on w.id = s.workspace_id
          join app.plans p on p.code = w.plan_code
+         join app.users u on u.id = s.owner_user_id
         where s.id = $1`, [sessionId]),
   );
   if (!session) return { skipped: "session_gone" };
@@ -81,10 +86,10 @@ const dispatchBot: Handler = async (payload) => {
     // in the adapter, so the retry finds the bot the first attempt created.
     dispatched = await bot().dispatch({
       joinUrl: session.join_url,
-      displayName: env.botDisplayName,
+      displayName: botDisplayNameFor(session.owner_display_name),
       sessionId,
       language: session.language,
-      joinMessage: await joinMessageForSession(session),
+      joinMessage: await joinMessageForSession(session, session.owner_display_name),
       recordVideo: !!session.features?.video,
       // A calendar meeting's start; a link sent by hand joins at once.
       startsAt: session.calendar_event_id && session.scheduled_at ? new Date(session.scheduled_at).toISOString() : null,
@@ -159,14 +164,14 @@ export function botJoinMessage(input: {
   return parts.join(" \n\n") || null;
 }
 
-async function joinMessageForSession(session: SessionRow): Promise<string | null> {
+async function joinMessageForSession(session: SessionRow, ownerName?: string | null): Promise<string | null> {
   // The chat line is addressed to the people in the meeting in the owner's
   // interface language (Hebrew unless they chose English), not the transcript
   // language: a Hebrew team recording an English call still reads Hebrew.
   const pref = await withService((db) =>
     // Tenant predicate: the session owner's own user and preferences rows.
-    db.maybe<{ announce: boolean | null; ui_locale: string | null }>(
-      `select p.announce_on_join as announce, u.ui_locale
+    db.maybe<{ announce: boolean | null; ui_locale: string | null; display_name: string | null }>(
+      `select p.announce_on_join as announce, u.ui_locale, u.display_name
          from app.users u
          left join app.user_preferences p on p.user_id = u.id
         where u.id = $1`,
@@ -176,7 +181,7 @@ async function joinMessageForSession(session: SessionRow): Promise<string | null
   return botJoinMessage({
     sessionId: session.id,
     language: pref?.ui_locale === "en" ? "en" : "he",
-    displayName: env.botDisplayName,
+    displayName: botDisplayNameFor(ownerName ?? pref?.display_name),
     appUrl: env.appUrl,
     announceRecording: pref?.announce !== false,
   });
