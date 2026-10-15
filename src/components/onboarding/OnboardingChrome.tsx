@@ -6,11 +6,11 @@ import { ArrowLeft } from "@/components/icons";
 import { useT } from "@/lib/i18n/client";
 
 /**
- * Nine steps, as on the reference screens (FR-ONB-002: every step after the
- * first has a back control; position is shown as n / total). The last step is
- * the Pro trial, with Basic offered beside it at equal weight (FR-ONB-013).
+ * Eight steps, matching the current flow: name, defaults, role, connect,
+ * delivery, source, about, and the Pro trial. The last step is the Pro trial,
+ * with Basic offered beside it at equal weight (FR-ONB-013).
  */
-export const TOTAL_STEPS = 9;
+export const TOTAL_STEPS = 8;
 
 export function ProgressRail({ step, total = TOTAL_STEPS }: { step: number; total?: number }) {
   const t = useT();
@@ -87,7 +87,11 @@ export function OnboardingLayout({
 
       <aside
         aria-hidden={artDecorative ? true : undefined}
-        className="bg-clouds relative hidden flex-1 items-center justify-center overflow-hidden lg:flex"
+        className={
+          artDecorative
+            ? "bg-clouds relative hidden flex-1 items-center justify-center overflow-hidden lg:flex"
+            : "bg-clouds relative flex flex-1 items-center justify-center overflow-hidden"
+        }
       >
         {art}
       </aside>

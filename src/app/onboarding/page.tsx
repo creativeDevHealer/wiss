@@ -8,7 +8,7 @@ import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/compo
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
 import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
-import { GCalMark, GoogleG, OutlookMark, ZoomMark } from "@/components/icons/brands";
+import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { checkoutTarget, openCheckout, showPaidNotice } from "@/lib/checkout";
@@ -21,8 +21,8 @@ import type { TKey } from "@/lib/i18n/translate";
 /**
  * First run. FR-ONB-001–014.
  *
- * Nine steps, on the screens and in the order of the reference design: name,
- * meeting defaults, role, platforms, delivery, how you heard of us, calendar,
+ * Eight steps, on the screens and in the order of the reference design: name,
+ * meeting defaults, role, calendar connections, delivery, how you heard of us,
  * a line about the business, and the Pro trial. Underneath the design:
  *
  *   - Resumable (FR-ONB-008): the step and the answers are saved server-side
@@ -45,10 +45,10 @@ import type { TKey } from "@/lib/i18n/translate";
  *     paid. Basic is a full button beside it, not a link (FR-ONB-013).
  */
 
-const STEPS = ["name", "defaults", "role", "connect", "delivery", "source", "calendar", "about", "trial"] as const;
+const STEPS = ["name", "defaults", "role", "connect", "delivery", "source", "about", "trial"] as const;
 type StepKey = (typeof STEPS)[number];
 
-/** One scene per step, as in the reference; the calendar and "about" steps reuse two. */
+/** One scene per step, as in the reference; the "about" step reuses the assistant image. */
 const ART: Record<Exclude<StepKey, "trial">, string> = {
   name: "/onboarding/step1.webp",
   defaults: "/onboarding/step2.webp",
@@ -56,7 +56,6 @@ const ART: Record<Exclude<StepKey, "trial">, string> = {
   connect: "/landing/step-calendar.webp",
   delivery: "/landing/feature-assistant.webp",
   source: "/onboarding/step6.webp",
-  calendar: "/onboarding/step7.webp",
   about: "/landing/feature-assistant.webp",
 };
 
@@ -561,7 +560,6 @@ function OnboardingFlow({
 
   const back = index > 0 ? () => go(index - 1) : undefined;
   const forward = () => go(index + 1);
-  const calendarConnected = connected("google_calendar") || connected("microsoft");
 
   return (
     <OnboardingLayout
@@ -683,7 +681,7 @@ function OnboardingFlow({
           <div className="mx-auto max-w-[20rem] space-y-3">
             {/* The calendar connection is what finds Meet (and other) links, so it is named for the calendar. */}
             <PlatformButton
-              icon={<GCalMark size={26} />}
+              icon={<GCalMark size={24} />}
               label={t("onboarding.connect.googleCalendar")}
               connected={connected("google_calendar")}
               busy={connecting === "google_calendar"}
@@ -854,45 +852,6 @@ function OnboardingFlow({
               {t("onboarding.source.skip")}
             </TextButton>
           </div>
-        </div>
-      )}
-
-      {step === "calendar" && (
-        <div className="space-y-5 text-center">
-          <div className="flex justify-center">
-            <GCalMark size={60} />
-          </div>
-          <Heading focus={moved} title={t("onboarding.calendar.title")} sub={t("onboarding.calendar.sub")} />
-          <div className="mx-auto max-w-[20rem] pt-3">
-            {/* Already connected from the platforms step: carry on rather than start OAuth again. */}
-            <Button
-              block
-              className="min-h-11"
-              disabled={connecting !== null}
-              iconEnd={
-                calendarConnected ? (
-                  <Check size={17} variant="Bold" />
-                ) : (
-                  <span className="inline-flex brightness-0 invert">
-                    <GoogleG size={18} />
-                  </span>
-                )
-              }
-              onClick={calendarConnected ? forward : () => void connect("google_calendar")}
-            >
-              {calendarConnected
-                ? t("onboarding.calendar.connectedCta")
-                : connecting === "google_calendar"
-                  ? t("onboarding.connect.connecting")
-                  : t("onboarding.calendar.cta")}
-            </Button>
-          </div>
-          {connectError ? (
-            <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
-              {connectError}
-            </p>
-          ) : null}
-          {!calendarConnected ? <TextButton onClick={forward}>{t("onboarding.calendar.later")}</TextButton> : null}
         </div>
       )}
 

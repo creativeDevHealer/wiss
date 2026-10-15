@@ -277,7 +277,7 @@ export const en: Mirror<typeof he> = {
       },
     },
     connect: {
-      title: "Connect your platforms",
+      title: "Connect your calendars",
       sub: "{brand} will join your meetings automatically",
       googleCalendar: "Google Calendar",
       zoom: "Zoom",
@@ -331,7 +331,7 @@ export const en: Mirror<typeof he> = {
     about: {
       title: "Let me get to know you",
       sub: "The better the Whisperer knows you, the more precise its suggestions during the call. You can skip this and fill it in later in settings.",
-      label: "In one sentence, what is your product or service?",
+      label: "In one sentence, what is your company or business?",
       optional: "(optional)",
       placeholder: "For example: a SaaS platform for managing tasks for product teams",
       skip: "Skip",
@@ -342,8 +342,8 @@ export const en: Mirror<typeof he> = {
       features: {
         assistant: "The AI Whisperer during the meeting",
         video: "Audio recording, up to two hours",
-        team: "Up to 3 team members",
-        hours: "20 transcription hours a month",
+        team: "Shared summaries with your team",
+        hours: "Search every meeting in one place",
       },
       start: "Start the free trial",
       basic: "Continue with Basic, 5 meetings a month free",
