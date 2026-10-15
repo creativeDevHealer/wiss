@@ -120,7 +120,22 @@ export function TeamsMark({ size = 18 }: { size?: number }) {
 
 /** Outlook Calendar mark. */
 export function OutlookMark({ size = 18 }: { size?: number }) {
-  return <img src="/outlook-calendar.svg" width={size} height={size} alt="" aria-hidden="true" className="shrink-0" />;
+  return (
+    <span
+      aria-hidden="true"
+      className="relative inline-flex shrink-0 items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      <img
+        src="/outlook-calendar.svg"
+        width={size}
+        height={size}
+        alt=""
+        className="max-w-none shrink-0"
+        style={{ transform: "scale(1.22)" }}
+      />
+    </span>
+  );
 }
 
 export function GmailMark({ size = 18 }: { size?: number }) {

@@ -61,7 +61,7 @@ export function UtilityRail({
   }[] = [
     { kind: "zoom", label: t("cap.rail.zoom"), icon: <ZoomMark size={20} />, modal: "zoom" },
     { kind: "google_calendar", label: t("cap.rail.gcal"), icon: <GCalMark size={20} />, modal: "gcal" },
-    { kind: "microsoft", label: t("cap.rail.outlook"), icon: <OutlookMark size={24} />, modal: "microsoft" },
+    { kind: "microsoft", label: t("cap.rail.outlook"), icon: <OutlookMark size={20} />, modal: "microsoft" },
     { kind: "whatsapp", label: t("cap.rail.whatsapp"), icon: <WhatsAppMark size={20} />, modal: "whatsapp" },
   ];
 

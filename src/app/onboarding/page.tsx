@@ -288,7 +288,7 @@ function PlatformButton({
           : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)] disabled:opacity-70"
       }`}
     >
-      {icon}
+      <span className="grid size-6 shrink-0 place-items-center">{icon}</span>
       <bdi className="flex-1 text-start">{label}</bdi>
       {connected ? (
         <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium">
@@ -699,7 +699,7 @@ function OnboardingFlow({
               />
             ) : null}
             <PlatformButton
-              icon={<OutlookMark size={28} />}
+              icon={<OutlookMark size={24} />}
               label={t("onboarding.connect.outlook")}
               connected={connected("microsoft")}
               busy={connecting === "microsoft"}
