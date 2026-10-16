@@ -241,10 +241,8 @@ const transcribe: Handler = async (payload, job) => {
       if (recognised.fallbackFrom) provenance.fallback_from = recognised.fallbackFrom;
 
       // §9.3 provider attribution: the bot knows who spoke, and what they said.
-      // By words first — the hosted provider's times lag the speech by up to a
-      // minute (assignSpeakersByText) — and by the clock only when the words
-      // could not be aligned, as with a provider whose times are exact and
-      // whose transcript differs too much from the recogniser's to match.
+      // Lagging provider timestamps cannot identify speakers when word
+      // alignment fails. Keep recogniser labels for those unmatched segments.
       // A provider that times each line from the speaker's own audio (Attendee)
       // is matched by time; one whose times lag is matched by words.
       const exactTimes = !!snapshot && !!session.external_bot_id &&
@@ -256,10 +254,9 @@ const transcribe: Handler = async (payload, job) => {
           if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
           provenance.speaker_attribution = named.mapped > 0 ? "provider_time" : result.diarized ? "recogniser" : "none";
         } else {
-          const byText = assignSpeakersByText(result.segments, lines);
-          const named = byText.mapped >= 3 ? byText : assignSpeakersByOverlap(result.segments, lines);
+          const named = assignSpeakersByText(result.segments, lines);
           if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
-          provenance.speaker_attribution = named.mapped > 0 ? (byText.mapped >= 3 ? "provider_text" : "provider") : result.diarized ? "recogniser" : "none";
+          provenance.speaker_attribution = named.mapped > 0 ? "provider_text" : result.diarized ? "recogniser" : "none";
         }
       } else {
         provenance.speaker_attribution = result.diarized ? "recogniser" : "none";

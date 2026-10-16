@@ -2,6 +2,7 @@ import { chromium, expect, test, type BrowserContext, type Page } from "@playwri
 import AxeBuilder from "@axe-core/playwright";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { LiveNotesSnapshot } from "../../src/lib/live-notes";
 
 const id = "assistant-ui-test";
 const path = `/live/${id}/float`;
@@ -388,3 +389,75 @@ test("expired API authentication in the blocked launcher preserves automatic lau
   await expect(page).toHaveURL(new RegExp("/login\\?next="));
   expect(new URL(page.url()).searchParams.get("next")).toBe(path);
 });
+
+for (const locale of ["en", "he"]) {
+  for (const width of [1440, 390]) {
+    test(`live meeting notes update and survive completion ${locale} ${width}px`, async ({ context, page }) => {
+      await setup(context, locale);
+      await page.setViewportSize({ width, height: 1000 });
+      await page.clock.install();
+      let status = "capturing";
+      let notes: LiveNotesSnapshot | null = null;
+      let source = [segment];
+      let generations = 0;
+      let fail = false;
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await context.route(`**/api/v1/sessions/${id}/**`, async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith("/assistant")) return route.fulfill({ json: { ...info, status } });
+        if (url.pathname.endsWith("/live")) return route.fulfill({ json: { status, replace: true, segments: source } });
+        if (url.pathname.endsWith("/notes")) return route.fulfill({ json: { notes, updating: false } });
+        if (url.pathname.endsWith("/events") && route.request().postDataJSON().t === "live_notes") {
+          generations++;
+          if (fail) return route.fulfill({ status: 503, json: { code: "unavailable" } });
+          notes = {
+            summary: locale === "he" ? "הצוות דן בהשקת המוצר ובתוכנית הבדיקות." : "The team discussed the product launch and testing plan.",
+            key_points: ["The launch scope includes reporting and exports."],
+            decisions: generations > 1 ? ["Launch is scheduled for Friday."] : [],
+            action_items: [{ text: "Prepare the test plan.", owner: null, due: "Thursday" }],
+            open_questions: ["Who will approve the release?"],
+            as_of_ms: source.at(-1)!.end_ms, revision: generations, updated_at: new Date().toISOString(),
+          };
+          return route.fulfill({ json: { notes, updating: false } });
+        }
+        return route.fallback();
+      });
+      await page.goto(`/live/${id}`);
+      await expect(page.getByText("The launch scope includes reporting and exports.")).toBeVisible();
+      await expect(page.getByText(locale === "en" ? "Owner unconfirmed" : "ללא אחראי מאומת", { exact: false })).toBeVisible();
+      expect(generations).toBe(1);
+      await page.clock.fastForward(35_000);
+      expect(generations).toBe(1);
+      source = [...source, { ...segment, start_ms: 5000, end_ms: 8000, text: "We agree to launch on Friday." }];
+      await page.clock.fastForward(35_000);
+      await expect(page.getByText("Launch is scheduled for Friday.")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const mark = page.locator('main img[src*="mark.webp"]');
+      await expect.poll(() => mark.first().evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      await page.screenshot({ path: test.info().outputPath(`live-notes-${locale}-${width}.png`), fullPage: true });
+      if (locale === "en" && width === 1440) {
+        const accessibility = await new AxeBuilder({ page }).include("main").analyze();
+        expect(accessibility.violations).toEqual([]);
+        fail = true;
+        source = [...source, { ...segment, start_ms: 9000, end_ms: 12000, text: "Let's review the plan." }];
+        await page.clock.fastForward(35_000);
+        await expect(page.getByRole("alert").filter({ hasText: "Notes couldn't update" })).toBeVisible();
+        await expect(page.getByText("Launch is scheduled for Friday.")).toBeVisible();
+      }
+      status = "captured";
+      await page.clock.fastForward(12_000);
+      await expect(page.getByText(locale === "en" ? "Preparing the final transcript and summary" : "מכין את התמלול והסיכום הסופיים")).toBeVisible();
+      const atEnd = generations;
+      await page.clock.fastForward(40_000);
+      expect(generations).toBe(atEnd);
+      await expect(page.getByText("Launch is scheduled for Friday.")).toBeVisible();
+      status = "ready";
+      await page.clock.fastForward(12_000);
+      await expect(page.getByText(locale === "en" ? "Meeting ready" : "הפגישה מוכנה")).toBeVisible();
+      await page.reload();
+      await expect(page.getByText("Launch is scheduled for Friday.")).toBeVisible();
+      expect(errors).toEqual([]);
+    });
+  }
+}

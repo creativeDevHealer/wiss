@@ -10,7 +10,7 @@ import { BrandMark, brand } from "@/lib/brand";
 import { formatClock } from "@/lib/format";
 import { useT, type Translator } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
-import { ApiError, api, useStore } from "@/lib/store";
+import { ApiError, api } from "@/lib/store";
 import type { LiveLine, LiveState } from "@/lib/useLiveTranscript";
 import styles from "./LiveAssistant.module.css";
 
@@ -521,14 +521,14 @@ export function LiveAssistant({
               onClick={() => void toggleMute()}
               aria-pressed={muted}
               aria-label={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.mute")}
-              className={`${floating ? "grid size-8 place-items-center rounded-md" : "rounded-full px-2.5 py-0.5"} shrink-0 border text-[0.6875rem] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+              className={`grid size-8 place-items-center rounded-md shrink-0 border text-[0.6875rem] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
                 muted
                   ? "border-[var(--color-warn)] bg-[var(--color-warn-soft)] text-[var(--ink)]"
                   : "border-[var(--line-strong)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
               }`}
               title={t(muted ? "cap.liveAssistant.unmute" : "cap.liveAssistant.muteTitle")}
             >
-              {floating ? muted ? <Play size={14} /> : <Pause size={14} /> : muted ? t("cap.liveAssistant.unmute") : t("cap.liveAssistant.mute")}
+              {muted ? <Play size={14} /> : <Pause size={14} />}
             </button>
           ) : null}
           {onPopOut ? (
@@ -607,11 +607,11 @@ export function LiveAssistant({
           <>
             {/* Three tabs over one result: what to answer, what to ask, the
                 summary so far. Choosing one shows its result in the same place. */}
-            <div role="group" aria-label={t("cap.liveAssistant.outputAria")} className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--sunken)] p-1">
+            <div role="group" aria-label={t("cap.liveAssistant.outputAria")} className="grid grid-cols-3 gap-1 rounded-md bg-[var(--sunken)] p-1">
               {([
-                ["answer", <Sparkles key="i" size={13} />, floating ? "cap.liveAssistant.compactAnswer" : "cap.liveAssistant.whatToAnswer"],
-                ["ask", <MessageSquare key="i" size={13} />, floating ? "cap.liveAssistant.compactAsk" : "cap.liveAssistant.whatToAsk"],
-                ["recap", <Sync key="i" size={13} />, floating ? "cap.liveAssistant.compactRecap" : "cap.liveAssistant.recapCta"],
+                ["answer", <Sparkles key="i" size={13} />, floating ? "cap.liveAssistant.compactAnswer" : "cap.liveAssistant.tabAnswer"],
+                ["ask", <MessageSquare key="i" size={13} />, floating ? "cap.liveAssistant.compactAsk" : "cap.liveAssistant.tabAsk"],
+                ["recap", <Sync key="i" size={13} />, "cap.liveAssistant.compactRecap"],
               ] as const).map(([key, icon, label]) => {
                 const selected = tab === key;
                 const recapLocked = key === "recap" && !info.entitled.live_interim;
@@ -623,14 +623,14 @@ export function LiveAssistant({
                     onClick={() => choose(key)}
                     disabled={busy !== null || recapLocked || (lines.length === 0 && !unseen[key])}
                     title={recapLocked ? t("cap.liveAssistant.recapNotInPlan") : undefined}
-                    className={`relative flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[0.75rem] font-bold leading-4 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:cursor-not-allowed ${
+                    className={`relative flex min-h-12 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[0.75rem] font-bold leading-4 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] disabled:cursor-not-allowed ${
                       selected
                         ? "bg-[var(--surface)] text-[var(--accent-brand-strong)] shadow-[var(--shadow-lift)] ring-1 ring-[var(--line)] disabled:opacity-100"
                         : "text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-50"
                     }`}
                   >
                     {busy === key ? <Spinner size={12} /> : <span aria-hidden className="shrink-0">{icon}</span>}
-                    <span className="min-w-0 truncate">{t(label)}</span>
+                    <span className="min-w-0 break-words text-center">{t(label)}</span>
                     {unseen[key] && !selected ? (
                       <span className="absolute end-1 top-1 size-2 rounded-full bg-[var(--color-warn)]">
                         <span className="sr-only">{t("cap.liveAssistant.newResult")}</span>
@@ -644,7 +644,7 @@ export function LiveAssistant({
             <div
               aria-live="polite"
               aria-busy={busy === tab}
-              className="mt-2 flex min-h-[8.5rem] flex-col rounded-xl border border-[var(--color-brand-300)] bg-[var(--tint-brand)] p-3"
+              className="mt-2 flex min-h-[8.5rem] flex-col border-s-2 border-[var(--line-strong)] px-3 py-2"
             >
               {renderResult()}
             </div>
@@ -843,11 +843,6 @@ function BlockedView({ blocked, sessionId }: { blocked: Exclude<Blocked, null>; 
  * `compact` is the strip under the small window's result: a one-line heading
  * and the last lines, like captions, made taller on request.
  */
-/** A display name for comparison: case, spacing and a platform's "(Guest)" suffix aside. */
-function nameKey(name: string | null | undefined): string {
-  return (name ?? "").normalize("NFKC").replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
-}
-
 export function LiveTranscriptPanel({
   lines,
   liveState,
@@ -864,29 +859,32 @@ export function LiveTranscriptPanel({
   onToggleTall?: () => void;
 }) {
   const t = useT();
-  const { user } = useStore();
-  const end = useRef<HTMLLIElement>(null);
+  const container = useRef<HTMLElement>(null);
+  const follow = useRef(true);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
+    if (container.current && follow.current) container.current.scrollTop = container.current.scrollHeight;
   }, [lines.length, lines.at(-1)?.id, lines.at(-1)?.text, tall]);
 
   const text = compact ? "text-[0.75rem] leading-5" : "text-[0.8125rem] leading-6";
-  // The owner's own lines read "You". A voice nobody could be matched to keeps
-  // an anonymous label ("S2"): said as "Speaker 2", never shown as a name.
-  const self = nameKey(user.displayName);
+  // Preserve provider names without asserting that a matching display name
+  // proves the speaker is the signed-in user.
   const speakerShown = (speaker: string) => {
     const anonymous = /^S(\d+)$/.exec(speaker);
     if (anonymous) return t("cap.liveAssistant.transcript.speaker", { n: anonymous[1] });
-    return self && nameKey(speaker) === self ? t("cap.liveAssistant.transcript.you") : speaker;
+    return speaker;
   };
-  // Each voice keeps one colour, in order of first appearance, as in the
-  // transcript of record.
   const colours = new Map<string, string>();
   for (const l of lines) {
-    if (l.speaker && !colours.has(l.speaker)) colours.set(l.speaker, SPEAKER_COLOURS[colours.size % SPEAKER_COLOURS.length]);
+    if (l.speaker && !colours.has(l.speaker)) {
+      const hash = Array.from(l.speaker).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0);
+      colours.set(l.speaker, SPEAKER_COLOURS[hash % SPEAKER_COLOURS.length]);
+    }
   }
   return (
-    <section aria-label={t("cap.common.liveTranscript")} className={`min-h-0 min-w-0 overflow-y-auto scroll-thin break-words ${className}`}>
+    <section ref={container} onScroll={() => {
+      const el = container.current;
+      if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    }} aria-label={t("cap.common.liveTranscript")} className={`min-h-0 min-w-0 overflow-y-auto scroll-thin break-words ${className}`}>
       {compact ? (
         <div className="sticky top-0 z-10 flex items-center gap-2 bg-[var(--surface)] px-3 pb-1 pt-1.5">
           <h3 className="text-[0.6875rem] font-bold uppercase text-[var(--muted)]" title={t("cap.liveAssistant.transcript.provisional")}>
@@ -917,12 +915,13 @@ export function LiveTranscriptPanel({
         <p className="px-3 pb-3 text-[0.75rem] text-[var(--muted)]">{t("cap.liveAssistant.transcript.notInPlan")}</p>
       ) : liveState === "unavailable" ? (
         <p className="px-3 pb-3 text-[0.75rem] text-[var(--muted)]">{t("cap.liveAssistant.transcript.unavailable")}</p>
-      ) : lines.length === 0 ? (
+      ) : lines.length === 0 && liveState !== "off" ? (
         <p role="status" className="flex items-center gap-2 px-3 pb-3 text-[0.75rem] text-[var(--muted)]">
           <Spinner size={12} /> {t("cap.liveAssistant.transcript.listening")}
         </p>
       ) : (
-        <ol role="log" aria-label={t("cap.liveAssistant.transcript.linesAria")} className={`${compact ? "space-y-0.5 pb-2" : "space-y-1.5 pb-3"} px-3`}>
+        <div role="log" aria-label={t("cap.liveAssistant.transcript.linesAria")}>
+        <ol className={`${compact ? "space-y-0.5 pb-2" : "space-y-1.5 pb-3"} px-3`}>
           {lines.slice(-60).map((l) => (
             <li key={l.id} className={`${text} text-[var(--ink)]`} dir="auto">
               {compact ? null : (
@@ -938,8 +937,8 @@ export function LiveTranscriptPanel({
               {l.text}
             </li>
           ))}
-          <li ref={end} aria-hidden className="h-0" />
         </ol>
+        </div>
       )}
     </section>
   );

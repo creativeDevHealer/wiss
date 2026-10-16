@@ -103,6 +103,24 @@ test("late phrases and revisions are returned as a scoped snapshot, not lost beh
   assert.equal(snapshot.startedAt, "2026-09-23T00:00:00.000Z");
 });
 
+test("a provider correction replaces speaker and timing even when the words are unchanged", async () => {
+  let stored: unknown[] = [];
+  const db = {
+    async maybe() { return session; },
+    async query(sql: string, params: unknown[]) {
+      assert.match(sql, /speaker = excluded.speaker/);
+      assert.match(sql, /start_ms = excluded.start_ms, end_ms = excluded.end_ms/);
+      assert.match(sql, /is distinct from \(excluded.text, excluded.speaker, excluded.start_ms, excluded.end_ms\)/);
+      stored = params;
+      return { rows: [], rowCount: 1 };
+    },
+  } as unknown as Db;
+  const corrected = { ...phrase(), speaker: "Bob", endMs: 3100 };
+  assert.equal(await storeLivePhrase(db, SESSION, corrected), true);
+  assert.equal(stored[6], "Bob");
+  assert.equal(stored[5], 3100);
+});
+
 test("live webhook refuses unauthenticated, oversized and malformed bodies without a database", async () => {
   const send = (url: string, body: string) => POST_meetstreamTranscript(new Request(url, { method: "POST", body }));
   assert.equal((await send(URL_BASE, JSON.stringify(payload))).status, 401);

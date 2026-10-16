@@ -16,7 +16,7 @@ import { useMeetingDetail } from "@/components/meetings/useMeetingDetail";
 import { StageProgress } from "@/components/meetings/StageProgress";
 import { MediaPlayer, type PlayerHandle } from "@/components/meetings/MediaPlayer";
 import { TranscriptPane } from "@/components/meetings/TranscriptPane";
-import { LiveNotes, LiveQuestions } from "@/components/meetings/LiveNotes";
+import { LiveMeetingNotes } from "@/components/meetings/LiveMeetingNotes";
 import { liveUtterances } from "@/components/meetings/transcriptBlocks";
 import { useSessionLiveTranscript } from "@/lib/useLiveTranscript";
 import { SummaryPanel } from "@/components/meetings/SummaryPanel";
@@ -718,8 +718,8 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                   the summary of record replaces them once the recording is processed. */}
               {tab === "summary" && showLive && ws.canWrite ? (
                 <div className="space-y-5">
-                  <LiveNotes sessionId={ws.id} lines={live.lines} live={capturing} />
-                  <LiveQuestions utterances={liveLines} participants={ws.participants} onCite={cite} />
+                  <LiveMeetingNotes sessionId={ws.id} lines={live.lines} active={capturing}
+                    liveState={live.state === "error" ? "unavailable" : capturing ? "listening" : "off"} />
                 </div>
               ) : null}
               {tab === "summary" && !(showLive && ws.canWrite) && (

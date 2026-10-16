@@ -38,8 +38,11 @@ export async function storeLivePhrases(db: Db, sessionId: string, phrases: Meets
          (session_id, workspace_id, bot_id, event_key, start_ms, end_ms, speaker, text)
        values ($1,$2,$3,$4,$5,$6,$7,$8)
        on conflict (session_id, bot_id, event_key) do update
-         set text = excluded.text, updated_at = now()
-         where live_transcript_segments.text is distinct from excluded.text`,
+         set text = excluded.text, speaker = excluded.speaker,
+             start_ms = excluded.start_ms, end_ms = excluded.end_ms, updated_at = now()
+         where (live_transcript_segments.text, live_transcript_segments.speaker,
+                live_transcript_segments.start_ms, live_transcript_segments.end_ms)
+           is distinct from (excluded.text, excluded.speaker, excluded.start_ms, excluded.end_ms)`,
       [session.id, session.workspace_id, phrase.botId, phrase.key, start, end, phrase.speaker, normaliseForStorage(phrase.text)],
     );
     stored++;

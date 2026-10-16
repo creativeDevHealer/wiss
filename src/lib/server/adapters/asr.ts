@@ -259,12 +259,8 @@ function overlap(a: { start_ms: number; end_ms: number }, b: { start_ms: number;
  * within NEIGHBOUR_MS, is theirs — one voice on both sides of a two-second
  * gap is not a guess.
  *
- * What is still unnamed after that takes the nearest named speech in time,
- * whichever side it is on (nearestName). That one is a guess, and the product
- * makes it on purpose: the owner asked (22 September 2026) that no line and no
- * share of the talk time be left "not attributed" — a name that is sometimes
- * wrong reads as a transcript, a grey bucket reads as a defect. A meeting the
- * provider named nobody in has nothing to guess from and stays as it is.
+ * Otherwise keep the original speaker label, or no label. Proximity alone
+ * cannot identify a voice, especially across a turn change or a long silence.
  */
 const NEIGHBOUR_MS = 2_500;
 
@@ -284,30 +280,15 @@ function neighbourName(
     }
   }
   if (before && after) return before.speaker === after.speaker ? before.speaker : null;
-  return (before ?? after)?.speaker ?? null;
-}
-
-/** The speaker of the nearest named speech in time, on either side, at any distance. */
-function nearestName(
-  seg: { start_ms: number; end_ms: number },
-  named: { start_ms: number; end_ms: number; speaker: string | null }[],
-): string | null {
-  let best: { gap: number; speaker: string } | null = null;
-  for (const n of named) {
-    if (!n.speaker) continue;
-    const gap = n.end_ms <= seg.start_ms ? seg.start_ms - n.end_ms : n.start_ms >= seg.end_ms ? n.start_ms - seg.end_ms : 0;
-    // A tie goes to the earlier speech: a turn continuing is likelier than a new one.
-    if (!best || gap < best.gap) best = { gap, speaker: n.speaker };
-  }
-  return best?.speaker ?? null;
+  return null;
 }
 
 /**
- * Every unnamed segment named from the named ones, nearest first; see the rule
+ * Fill only a short gap surrounded by the same named speaker; see the rule
  * above. `also` is named speech on the same clock as the segments — the
  * provider's own lines where its times are exact, nothing where they lag.
  */
-function fillFromNearest(
+function fillFromNeighbours(
   segments: AsrSegment[],
   also: { start_ms: number; end_ms: number; speaker: string | null }[] = [],
 ): { segments: AsrSegment[]; filled: number } {
@@ -320,8 +301,8 @@ function fillFromNearest(
   if (!anchors.length) return { segments, filled: 0 };
   let filled = 0;
   const out = segments.map((seg) => {
-    if (seg.speaker_label && !isAnonymous(seg.speaker_label)) return seg;
-    const name = neighbourName(seg, anchors) ?? nearestName(seg, anchors);
+    if (seg.speaker_label || anchors.some(n => overlap(seg, n) > 0)) return seg;
+    const name = neighbourName(seg, anchors);
     if (!name) return seg;
     filled++;
     return { ...seg, speaker_label: name };
@@ -362,7 +343,8 @@ export function assignSpeakersByOverlap(
         bestOverlap = o;
       }
     }
-    return best;
+    const total = [...byName.values()].reduce((sum, ms) => sum + ms, 0);
+    return bestOverlap >= (seg.end_ms - seg.start_ms) * 0.5 && bestOverlap >= total * 0.6 ? best : null;
   });
 
   const labelName = new Map<string, string>();
@@ -381,7 +363,7 @@ export function assignSpeakersByOverlap(
     }
     return seg;
   });
-  const filled = fillFromNearest(labelled, withNames);
+  const filled = fillFromNeighbours(labelled, withNames);
   return { segments: filled.segments, mapped: mapped + filled.filled };
 }
 
@@ -400,7 +382,7 @@ export function assignSpeakersByOverlap(
  * words, and the segment takes the line's speaker. A segment several lines
  * match takes the speaker holding a clear majority of them, or nobody. What no
  * line matches is named from its neighbours on the rules assignSpeakersByOverlap
- * states: one person's speech on both sides of a short gap, else the nearest.
+ * states: one person's speech on both sides of a short gap, else unidentified.
  */
 export function assignSpeakersByText(
   segments: AsrSegment[],
@@ -429,7 +411,7 @@ export function assignSpeakersByText(
   });
 
   // The rest, from their own neighbours — whose times are the recogniser's, and right.
-  const filled = fillFromNearest(labelled);
+  const filled = fillFromNeighbours(labelled);
   return { segments: filled.segments, mapped: mapped + filled.filled };
 }
 
@@ -495,8 +477,8 @@ const COVERAGE_MS = 4_000;
  *   is kept as the record of that stretch. In such a gap the recogniser's text
  *   is used and the provider's unmatched lines are not, so nothing is said twice.
  *
- * Speakers on the recogniser's filler lines come from the nearest named line
- * (fillFromNearest). Returns null when too little aligned for any of this to be
+ * Speakers on filler lines are retained, or inferred only between matching
+ * nearby turns (fillFromNeighbours). Returns null when too little aligned to be
  * trusted; the caller then keeps the recogniser's transcript.
  */
 export function mergeProviderTranscript(
@@ -564,7 +546,7 @@ export function mergeProviderTranscript(
   for (const f of fillers) out.push({ ...f, speaker_label: f.speaker_label && !isAnonymous(f.speaker_label) ? f.speaker_label : null });
   out.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
 
-  const named = fillFromNearest(out);
+  const named = fillFromNeighbours(out);
   return { segments: named.segments, matched: aligned.size, filled: fillers.length };
 }
 
@@ -595,7 +577,7 @@ export function mergeTimedProviderTranscript(
     })),
     ...fillers.map((f) => ({ ...f, speaker_label: f.speaker_label && !isAnonymous(f.speaker_label) ? f.speaker_label : null })),
   ].sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
-  const named = fillFromNearest(out);
+  const named = fillFromNeighbours(out);
   return { segments: named.segments, matched: usable.length, filled: fillers.length };
 }
 

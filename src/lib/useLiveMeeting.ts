@@ -117,12 +117,15 @@ export function useLiveMeeting(id: string, returnTo: string) {
         }
         setLiveState("listening");
       } catch (err) {
-        if (stopped || !(err instanceof ApiError)) return;
+        if (stopped) return;
+        if (!(err instanceof ApiError)) { setLiveState("unavailable"); return; }
         if (err.code === "plan_required") {
           stopped = true;
           setLiveState("not_in_plan");
         } else if (err.status === 404 || err.status === 405 || err.code === "not_configured") {
           stopped = true;
+          setLiveState("unavailable");
+        } else if (err.status !== 409) {
           setLiveState("unavailable");
         }
         // 409 (not capturing yet) and transient failures: keep polling.

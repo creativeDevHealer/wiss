@@ -11,6 +11,9 @@ import { applyBotState, botJoinMessage, captureHandlers } from "../../src/lib/se
 import { policyFor, QUEUES, type JobRow } from "../../src/lib/server/jobs";
 import { handleFeedback, handleHelpNow, handleInterim, handleMute, handleSpeaking, handleWindow, loadContext } from "../../src/lib/server/realtime/pipeline";
 import { openAssistantStream } from "../../src/lib/server/realtime/sse";
+import { getLiveNotes, updateLiveNotes } from "../../src/lib/server/realtime/live-notes";
+import { llm, type LlmMessage } from "../../src/lib/server/adapters/llm";
+import type { LiveNotesSnapshot } from "../../src/lib/live-notes";
 import { jsonBody, withFetch } from "./harness";
 
 const OWNER = "01H00000000000000000000001";
@@ -832,8 +835,83 @@ test("an admin cannot bypass owner checks through SSE, feedback, mute, speech or
       await assert.rejects(handleWindow(admin, SESSION, { segments: [] }), refused);
       await assert.rejects(handleHelpNow(admin, SESSION, { segments: [] }), refused);
       await assert.rejects(handleInterim(admin, SESSION, { segments: [] }), refused);
+      await assert.rejects(getLiveNotes(admin, SESSION), refused);
+      await assert.rejects(updateLiveNotes(admin, SESSION, []), refused);
     });
   });
+});
+
+test("live drafts persist, deduplicate generation across tabs and recover from a failed update", async (t) => {
+  let record: { notes: LiveNotesSnapshot | null; source_hashes: Record<string, string>; revision: number; updating: boolean } | null = null;
+  let lease: string | null = null;
+  const phrases = [{ id: "phrase-1", start_ms: 1000, end_ms: 4000, text: "Alice will send the proposal tomorrow.", speaker: "Bob" }];
+  const content = { summary: "The proposal is due tomorrow.", key_points: ["Prepare the proposal."], decisions: [], action_items: [{ text: "Send the proposal.", owner: "Alice", due: "tomorrow" }], open_questions: [] };
+  let pending: (() => void) | undefined;
+  let fail = false;
+  let invalid = false;
+  const generation = t.mock.method(llm(), "structured", async (messages: LlmMessage[]) => {
+    const input = JSON.parse(messages[1].content);
+    assert.equal(input.transcript[0].speaker, undefined);
+    assert.equal(input.transcript[0].text, phrases[0].text, "use the stored feed, not the caller's transcript");
+    if (fail) throw new Error("Provider unavailable");
+    if (invalid) return { value: { ...content, decisions: "invalid" }, model: "test", inputTokens: 0, outputTokens: 0 };
+    await new Promise<void>(resolve => { pending = resolve; });
+    return { value: content, model: "test", inputTokens: 0, outputTokens: 0 };
+  });
+  await withDatabase((sql, params) => {
+    if (sql.includes("from app.live_notes")) return record ? [record] : [];
+    if (sql.includes("from app.live_transcript_segments")) return [...phrases].reverse();
+    if (sql.startsWith("insert into app.live_notes")) {
+      if (record?.updating) return [];
+      lease = String(params[2]);
+      record ??= { notes: null, source_hashes: {}, revision: 0, updating: false };
+      record.updating = true;
+      assert.match(sql, /attempted_at < now\(\) - interval '30 seconds'/);
+      assert.match(sql, /live_notes.revision = \$4/);
+      return [{ session_id: SESSION }];
+    }
+    if (sql.startsWith("update app.live_notes set notes")) {
+      assert.equal(params[1], lease);
+      record!.notes = JSON.parse(String(params[2]));
+      Object.assign(record!.source_hashes, JSON.parse(String(params[3])));
+      record!.revision++;
+      record!.updating = false;
+      lease = null;
+      return [];
+    }
+    if (sql.startsWith("update app.live_notes set lease_token")) {
+      if (params[1] === lease) { record!.updating = false; lease = null; }
+      return [];
+    }
+    return assistantRows(sql);
+  }, async () => {
+    assert.deepEqual(await getLiveNotes(principal(OWNER), SESSION), { notes: null, updating: false });
+    const first = updateLiveNotes(principal(OWNER), SESSION, []);
+    while (!pending) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(await updateLiveNotes(principal(OWNER), SESSION, []), { notes: null, updating: true, pending: true });
+    pending();
+    const saved = await first;
+    assert.equal(saved.notes?.revision, 1);
+    assert.deepEqual((await getLiveNotes(principal(OWNER), SESSION)).notes, saved.notes, "reload restores the saved draft");
+    await updateLiveNotes(principal(OWNER), SESSION, []);
+    assert.equal(generation.mock.callCount(), 1, "unchanged speech skips the model");
+    phrases[0].text = "Alice will not send the proposal tomorrow.";
+    fail = true;
+    await assert.rejects(updateLiveNotes(principal(OWNER), SESSION, []), /Provider unavailable/);
+    assert.deepEqual(await getLiveNotes(principal(OWNER), SESSION), { notes: saved.notes, updating: false }, "failure retains the last draft and releases the lease");
+    fail = false;
+    invalid = true;
+    await assert.rejects(updateLiveNotes(principal(OWNER), SESSION, []), /expected array/);
+    assert.deepEqual(await getLiveNotes(principal(OWNER), SESSION), { notes: saved.notes, updating: false }, "malformed model output never replaces good notes");
+  });
+});
+
+test("live draft generation respects entitlements and stops when recording ends", async () => {
+  for (const overrides of [{ features: { live_interim: false } }, { status: "captured" }, { saving_recording: true }]) {
+    await withDatabase(sql => sql.includes("from app.sessions") ? [{ ...row, status: "capturing", can_write: true, ...overrides }] : assistantRows(sql), async () => {
+      await assert.rejects(updateLiveNotes(principal(OWNER), SESSION, []), err => err instanceof ProblemError && [402, 403, 409].includes(err.status));
+    });
+  }
 });
 
 test("a missing session and somebody else's session give the same not-found result", async () => {

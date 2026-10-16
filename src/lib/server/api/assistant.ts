@@ -29,6 +29,7 @@ import { publish, runtime } from "../realtime/hub";
 import { slidingWindow } from "../realtime/limits";
 import { log } from "../log";
 import { HELP_INTENTS } from "../realtime/prompts";
+import { getLiveNotes, updateLiveNotes } from "../realtime/live-notes";
 
 /**
  * Real-time assistant: configuration, knowledge base and the live channel.
@@ -319,7 +320,9 @@ export const GET_assistantStream = route(async ({ principal, params, request }) 
   openAssistantStream(principal, params.id, request),
 );
 
-const EVENT_TYPES = ["window", "help_now", "summarise_now", "feedback", "mute_suggestions", "speaking", "window_diag"] as const;
+export const GET_liveNotes = route(async ({ principal, params }) => getLiveNotes(principal, params.id));
+
+const EVENT_TYPES = ["window", "help_now", "summarise_now", "live_notes", "feedback", "mute_suggestions", "speaking", "window_diag"] as const;
 
 /**
  * POST /sessions/:id/assistant/events — client → server, one message per
@@ -333,6 +336,10 @@ export const POST_assistantEvent = route(async ({ principal, params, request }) 
   const sessionId = params.id;
 
   switch (t) {
+    case "live_notes": {
+      slidingWindow(`live-notes:${principal.userId}`, 6, 60);
+      return updateLiveNotes(principal, sessionId, parseSegments(body.segments));
+    }
     case "window": {
       const outcome = await handleWindow(principal, sessionId, {
         segments: parseSegments(body.segments),

@@ -197,6 +197,17 @@ export const captureHe = {
   },
   live: {
     title: "פגישה חיה",
+    notes: {
+      title: "רשימות הפגישה", draft: "טיוטה חיה", writing: "כותב רשימות...", listening: "מקשיב",
+      waiting: "ממתין לתוכן מהשיחה", firstDraft: "כותב את הנקודות הראשונות...", saved: "טיוטה שמורה",
+      unavailable: "התמלול החי אינו זמין", notInPlan: "רשימות חיות אינן כלולות בחבילה הנוכחית.",
+      error: "הרשימות לא התעדכנו. הטיוטה האחרונה נשמרה; ננסה שוב.",
+      summary: "סיכום עד כה", keyPoints: "נקודות מרכזיות", decisions: "החלטות", actions: "משימות", questions: "שאלות פתוחות",
+      noSummary: "עדיין אין מספיק תוכן לסיכום.", noPoints: "עדיין אין נקודות מרכזיות.", noDecisions: "עדיין לא התקבלו החלטות.",
+      noActions: "עדיין לא סוכמו משימות.", noQuestions: "אין כרגע שאלות פתוחות.", noDraft: "אין טיוטה שמורה.",
+      unassigned: "ללא אחראי מאומת", asOf: "מעודכן עד {time} בפגישה", finalizing: "מכין את התמלול והסיכום הסופיים",
+      ready: "הפגישה מוכנה", failed: "עיבוד הפגישה דורש בדיקה", cancelled: "הפגישה בוטלה",
+    },
     status: {
       scheduled: { label: "מתוזמנת", detail: "הבוט יצטרף כשהפגישה תתחיל." },
       dispatching: { label: "הבוט בדרך", detail: "הבוט נשלח לפגישה ויצטרף בעוד רגע." },
@@ -445,6 +456,8 @@ export const captureHe = {
     windowBlockedHint: "הדפדפן חסם את החלון הצף. כדי שייפתח אוטומטית בכל פעם, יש לאשר חלונות קופצים לאתר הזה (סמל החלון החסום בשורת הכתובת ← \"לאפשר תמיד\"). אם כבר אישרתם, תוסף לחסימת פרסומות או חלונות קופצים חוסם אותו: הוסיפו את האתר לרשימת ההיתרים של התוסף. בינתיים אפשר ללחוץ על \"פתיחה בחלון קטן\".",
     focusWindow: "מעבר לחלון העוזר",
     compactAnswer: "מה לענות?",
+    tabAnswer: "תשובה",
+    tabAsk: "שאלה",
     compactAsk: "שאלת המשך",
     compactRecap: "סיכום",
     backToPage: "החזרת העוזר לדף",
@@ -475,7 +488,7 @@ export const captureHe = {
       ended: "הפגישה הסתיימה. התמלול והסיכום המלאים נוצרים מההקלטה.",
     },
     transcript: {
-      provisional: "טקסט זמני, ייתכנו בו טעויות. התמלול הסופי ייווצר מההקלטה המלאה.",
+      provisional: "הטקסט ושמות הדוברים זמניים ועשויים להשתנות. התמלול הסופי ייווצר מההקלטה המלאה.",
       expand: "הגדלת התמלול",
       shrink: "הקטנת התמלול",
       notInPlan: "תמלול חי אינו כלול בחבילה הנוכחית. התמלול המלא יופיע בסיום.",
@@ -1444,6 +1457,17 @@ export const captureEn: Mirror<typeof captureHe> = {
   },
   live: {
     title: "Live meeting",
+    notes: {
+      title: "Meeting notes", draft: "Live draft", writing: "Writing notes...", listening: "Listening",
+      waiting: "Waiting for the conversation", firstDraft: "Writing the first key points...", saved: "Draft saved",
+      unavailable: "Live transcript unavailable", notInPlan: "Live notes aren't included in your current plan.",
+      error: "Notes couldn't update. The last draft is kept; we'll retry.",
+      summary: "Summary so far", keyPoints: "Key points", decisions: "Decisions", actions: "Action items", questions: "Open questions",
+      noSummary: "Not enough discussion for a summary yet.", noPoints: "No key points yet.", noDecisions: "No decisions confirmed yet.",
+      noActions: "No commitments captured yet.", noQuestions: "No open questions so far.", noDraft: "No saved draft.",
+      unassigned: "Owner unconfirmed", asOf: "Through {time} of the meeting", finalizing: "Preparing the final transcript and summary",
+      ready: "Meeting ready", failed: "Meeting processing needs attention", cancelled: "Meeting cancelled",
+    },
     status: {
       scheduled: { label: "Scheduled", detail: "The notetaker will join when the meeting starts." },
       dispatching: { label: "Notetaker on its way", detail: "The notetaker has been sent and will join in a moment." },
@@ -1691,6 +1715,8 @@ export const captureEn: Mirror<typeof captureHe> = {
     windowBlockedHint: "Your browser blocked the floating window. To have it open automatically every time, allow pop-ups for this site (the blocked-window icon in the address bar → \"Always allow\"). If pop-ups are already allowed, an ad or pop-up blocker extension is stopping it: add this site to that extension's allow list. For now, click \"Open in a small window\".",
     focusWindow: "Focus assistant window",
     compactAnswer: "What should I say?",
+    tabAnswer: "Reply",
+    tabAsk: "Question",
     compactAsk: "Follow-up",
     compactRecap: "Recap",
     backToPage: "Bring the assistant back to the page",
@@ -1721,7 +1747,7 @@ export const captureEn: Mirror<typeof captureHe> = {
       ended: "The meeting has ended. The full transcript and summary are being made from the recording.",
     },
     transcript: {
-      provisional: "Provisional text; it may contain mistakes. The final transcript is made from the full recording.",
+      provisional: "Text and speaker names are provisional and may change. The final transcript uses the full recording.",
       expand: "Make the transcript taller",
       shrink: "Make the transcript shorter",
       notInPlan: "The live transcript isn't included in your current plan. The full transcript will appear at the end.",

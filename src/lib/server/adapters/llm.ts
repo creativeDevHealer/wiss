@@ -464,6 +464,15 @@ function stubAdapter(): LlmAdapter {
       const lines = liveLines(whole, /\nConversation so far:/);
       return { points: lines.slice(0, 3).map((l) => l.slice(0, 160)) } as T;
     }
+    if (schema.name === "live_meeting_notes") {
+      const input = JSON.parse(messages.find(m => m.role === "user")?.content ?? "{}");
+      const points: string[] = (input.transcript ?? []).map((line: { text: string }) => line.text.slice(0, 600));
+      return {
+        summary: points.slice(0, 2).join(" ").slice(0, 1600),
+        key_points: [...new Set<string>([...(input.previous?.key_points ?? []), ...points])].slice(-16),
+        decisions: [], action_items: [], open_questions: [],
+      } as T;
+    }
     if (schema.name === "ask_scope") {
       // scheduleAsk.ts: a question about the calendar, or about the meetings.
       // The day is read from the prompt so the answer is exact, not "now".

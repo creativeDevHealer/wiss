@@ -198,6 +198,7 @@ const ROUTES = {
   "sessions/[id]/assistant":           ["api/assistant", { GET: "GET_sessionAssistant", PATCH: "PATCH_sessionAssistant" }],
   "sessions/[id]/assistant/stream":    ["api/assistant", { GET: "GET_assistantStream" }],
   "sessions/[id]/assistant/events":    ["api/assistant", { POST: "POST_assistantEvent" }],
+  "sessions/[id]/assistant/notes":     ["api/assistant", { GET: "GET_liveNotes" }],
   "assistant/preview":                 ["api/assistant", { POST: "POST_preview" }],
   // Recipients, the one-time confirmation and sending, FR-DLV-001–004, C20.
   "sessions/[id]/recipients":          ["api/delivery", { GET: "GET_recipients", PUT: "PUT_recipients" }],
@@ -296,6 +297,7 @@ for (const [route, [module, methods]] of Object.entries(ROUTES)) {
     "jobs/run": 300,
     "sessions/[id]/events": 300,
     "sessions/[id]/assistant/stream": 300,
+    "sessions/[id]/assistant/events": 180,
     "sessions/[id]/chat": 300,
     "ask": 300,
     // Reads up to thousands of stored snapshots; scores every pair of engines.

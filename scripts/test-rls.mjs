@@ -112,6 +112,8 @@ async function seed() {
          values ($1,$2,1,$3,'test','v1')`,
         [s, w, `${label} overview`],
       );
+      await c.query("insert into app.live_notes (session_id, workspace_id, notes) values ($1,$2,$3::jsonb)",
+        [s, w, JSON.stringify({ summary: `${label} private live notes` })]);
       // A deterministic unit vector per tenant, so nearest-neighbour ordering is
       // predictable without depending on a real embedding model.
       const vec = `[${Array.from({ length: 1536 }, (_, i) => (i === 0 ? 1 : 0)).join(",")}]`;
@@ -146,12 +148,18 @@ try {
   await asUser(A.user, async (c) => {
     const r = await c.query("select id from app.sessions where id = $1", [A.session]);
     check("owner reads their own session (A1)", r.rowCount === 1);
+    const notes = await c.query("select notes from app.live_notes where session_id = $1", [A.session]);
+    check("owner reads their own live notes", notes.rowCount === 1);
+    const changed = await c.query("update app.live_notes set revision = revision + 1 where session_id = $1", [A.session]);
+    check("owner can update their live draft", changed.rowCount === 1);
   });
 
   // 2 — the core isolation guarantee.
   await asUser(B.user, async (c) => {
     const r = await c.query("select id from app.sessions where id = $1", [A.session]);
     check("a stranger cannot read another tenant's session", r.rowCount === 0);
+    const notes = await c.query("select notes from app.live_notes where session_id = $1", [A.session]);
+    check("live notes are isolated across tenants", notes.rowCount === 0);
   });
 
   // 3 — an unfiltered scan returns only the caller's rows. This is the query an
@@ -256,6 +264,9 @@ try {
     const write = await c.query("update app.sessions set title = 'x' where id = $1", [A.session]);
     check("an explicit share grants read (A4)", read.rowCount === 1);
     check("an explicit share does not grant write", write.rowCount === 0);
+    const notes = await c.query("select notes from app.live_notes where session_id = $1", [A.session]);
+    const changed = await c.query("update app.live_notes set revision = 99 where session_id = $1", [A.session]);
+    check("a shared meeting does not expose its owner's live notes", notes.rowCount === 0 && changed.rowCount === 0);
   });
 
   // 11 — an expired share stops granting.

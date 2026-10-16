@@ -6,5 +6,7 @@ import { POST_assistantEvent } from "@/lib/server/api/assistant";
 export const runtime = "nodejs";
 // Every endpoint reads request-scoped identity, so none of them are static.
 export const dynamic = "force-dynamic";
+// Live-note generation can wait up to the model adapter's 120-second timeout.
+export const maxDuration = 180;
 
 export { POST_assistantEvent as POST };

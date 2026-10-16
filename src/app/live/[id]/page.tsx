@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { Expand, Sparkles } from "@/components/icons";
 import { LiveAssistant, LiveTranscriptPanel } from "@/components/record/LiveAssistant";
 import { StopBotButton } from "@/components/meetings/StopBotButton";
+import { LiveMeetingNotes } from "@/components/meetings/LiveMeetingNotes";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { ASSISTANT_WINDOW_SIZE, openAssistantWindow } from "@/lib/assistant-window";
@@ -138,7 +139,7 @@ export default function LivePage() {
   return (
     <>
       <PageHeader title={info.title || t("cap.live.title")} subtitle={status?.label} />
-      <main id="main" className="mx-auto max-w-5xl px-6 py-6">
+      <main id="main" className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
         <div aria-live="polite" className="mb-4">
           {status ? (
             // A div, not a p: the stop button brings its confirmation dialog with it.
@@ -154,8 +155,8 @@ export default function LivePage() {
               ) : null}
             </div>
           ) : (
-            <div className="surface flex flex-wrap items-center gap-3 p-4 text-[0.875rem] text-[var(--ink-2)]">
-              <p className="min-w-0 flex-1">{t("cap.live.ended")}</p>
+            <div className="flex flex-wrap items-center gap-3 border-y border-[var(--line)] py-4 text-[0.875rem] text-[var(--ink-2)]">
+              <p className="min-w-0 flex-1">{t(info.status === "ready" ? "cap.live.notes.ready" : info.status === "failed" ? "cap.live.notes.failed" : info.status === "cancelled" ? "cap.live.notes.cancelled" : "cap.live.notes.finalizing")}</p>
               <ButtonLink href={`/meetings/${id}`} size="sm">
                 {t("cap.common.toMeeting")}
               </ButtonLink>
@@ -163,15 +164,15 @@ export default function LivePage() {
           )}
         </div>
 
-        {live ? (
-          usable && panelOpen && !floatingNow ? (
-            <div ref={dock} />
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
-              <div className="surface max-h-[38rem] overflow-hidden">
-                <LiveTranscriptPanel lines={lines} liveState={liveState} className="h-full" />
-              </div>
-              <aside className="surface h-fit space-y-3 p-4 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
+        <div className="grid min-w-0 gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,23rem)]">
+          <LiveMeetingNotes sessionId={id} lines={lines} active={live && !saving}
+            entitled={info.can_write && info.entitled.live_interim} liveState={liveState} />
+          <div className="min-w-0 space-y-6 xl:border-s xl:border-[var(--line)] xl:ps-6">
+            <LiveTranscriptPanel lines={lines} liveState={live ? liveState : "off"} className="h-[26rem] border-b border-[var(--line)]" />
+            {live && !saving ? usable && panelOpen && !floatingNow ? (
+              <div ref={dock} />
+            ) : (
+              <aside className="space-y-3 py-4 text-[0.8125rem] leading-5 text-[var(--ink-2)]">
                 <p className="flex items-center gap-2 font-bold text-[var(--ink)]">
                   <Sparkles size={15} className="text-[var(--accent-brand)]" /> {t("cap.common.assistantTitle")}
                 </p>
@@ -206,21 +207,21 @@ export default function LivePage() {
                   </>
                 )}
               </aside>
-            </div>
-          )
-        ) : null}
+            ) : null}
+          </div>
+        </div>
       </main>
 
       {/* The one assistant, docked or floating. The popup runs its own, so
           this one stops while the popup is open. */}
-      {host && usable && (floating.win || (panelOpen && !popup))
+      {host && usable && !saving && (floating.win || (panelOpen && !popup))
         ? createPortal(
             <LiveAssistant
               sessionId={id}
               lines={lines}
               liveState={liveState}
               floating={!!floating.win}
-              showTranscript
+              showTranscript={!!floating.win}
               onClose={floating.win ? bringBack : () => setPanelOpen(false)}
               onPopOut={floating.win ? undefined : () => void popOut()}
             />,

@@ -2,7 +2,7 @@
  * FR-ASR-012: recognised segments take the provider's speaker names — by the
  * words they share (the hosted provider's times lag), by overlap where the
  * clock is exact, by neighbourhood for a short gap between one person's turns,
- * and, last, from the nearest named speech: every line is named when any is.
+ * leaving ambiguous and distant speech unidentified.
  */
 // Configuration before the modules read it — must stay the first import.
 import "./env/schedule-ask";
@@ -69,26 +69,26 @@ test("a pause between two of the same person's turns is theirs", () => {
   assert.equal(segments[0].speaker_label, "Adir Cohen");
 });
 
-test("a gap between two different people goes to the nearer of them", () => {
+test("a gap between two different people stays unidentified", () => {
   const { segments, mapped } = assignSpeakersByOverlap(
     [seg(10_000, 11_000, "check, see my screen.")],
     [named(2_000, 9_000, "Adir Cohen"), named(11_500, 20_000, "Aiden Lee")],
   );
-  assert.equal(mapped, 1);
-  assert.equal(segments[0].speaker_label, "Aiden Lee");
+  assert.equal(mapped, 0);
+  assert.equal(segments[0].speaker_label, null);
 });
 
-test("across a long silence the nearest named speech still names the line; a tie goes to the earlier turn", () => {
+test("long silences and equidistant speakers do not invent attribution", () => {
   const { segments } = assignSpeakersByOverlap(
     [seg(10_000, 11_000, "hmm")],
     [named(0, 4_000, "Adir Cohen"), named(30_000, 40_000, "Aiden Lee")],
   );
-  assert.equal(segments[0].speaker_label, "Adir Cohen");
+  assert.equal(segments[0].speaker_label, null);
   const { segments: tie } = assignSpeakersByOverlap(
     [seg(10_000, 11_000, "hmm")],
     [named(0, 8_000, "Adir Cohen"), named(13_000, 20_000, "Aiden Lee")],
   );
-  assert.equal(tie[0].speaker_label, "Adir Cohen");
+  assert.equal(tie[0].speaker_label, null);
 });
 
 test("with no named speech at all there is nothing to name from", () => {
@@ -97,9 +97,9 @@ test("with no named speech at all there is nothing to name from", () => {
   assert.equal(segments[0].speaker_label, null);
 });
 
-test("with a neighbour on one side only, that side's speaker is taken", () => {
+test("a neighbour on one side alone cannot identify the speaker", () => {
   const { segments } = assignSpeakersByOverlap([seg(9_500, 10_500, "okay")], [named(2_000, 9_000, "Aiden Lee")]);
-  assert.equal(segments[0].speaker_label, "Aiden Lee");
+  assert.equal(segments[0].speaker_label, null);
 });
 
 // ---------------------------------------------------------------------------
@@ -128,7 +128,7 @@ test("a segment takes the speaker of the provider line that says the same words,
   );
 });
 
-test("a segment two people's lines both match takes the majority; with none, the nearest neighbour", () => {
+test("a segment with matches from two people needs a clear majority", () => {
   const { segments } = assignSpeakersByText(
     [seg(0, 6000, "you will check okay anyway I will send the link")],
     [line(0, "Adir Cohen", "you will check"), line(3000, "Aiden Lee", "okay anyway I will send the link")],
@@ -139,8 +139,7 @@ test("a segment two people's lines both match takes the majority; with none, the
     [seg(0, 6000, "you will check now okay anyway I will send"), seg(6500, 9000, "and the credentials for my account")],
     [line(0, "Adir Cohen", "you will check now"), line(3000, "Aiden Lee", "okay anyway I will send"), line(6000, "Aiden Lee", "and the credentials for my account")],
   );
-  // No majority for the first segment, so it is named from the nearest named line: the second.
-  assert.deepEqual(even.map((s) => s.speaker_label), ["Aiden Lee", "Aiden Lee"]);
+  assert.deepEqual(even.map((s) => s.speaker_label), [null, "Aiden Lee"]);
 });
 
 test("unmatched segments between one person's matched lines take that person", () => {
@@ -199,7 +198,7 @@ test("two live lines spoken in one recogniser segment share its span by length, 
   assert.equal(b.end_ms, 10_000);
 });
 
-test("a stretch the live transcript dropped is kept from the recogniser, named from the nearest live line", () => {
+test("a stretch the live transcript dropped keeps recogniser text without guessing a speaker", () => {
   const merged = mergeProviderTranscript(
     [
       seg(0, 3000, "let me share my screen now"),
@@ -220,7 +219,7 @@ test("a stretch the live transcript dropped is kept from the recogniser, named f
   const texts = merged.segments.map((s) => s.text);
   assert.ok(texts.includes("by the way it is working in hebrew also"));
   assert.ok(texts.includes("and it joins automatically yes"));
-  assert.equal(merged.segments.find((s) => s.text.startsWith("by the way"))!.speaker_label, "Adir Cohen");
+  assert.equal(merged.segments.find((s) => s.text.startsWith("by the way"))!.speaker_label, null);
   // The unmatched live line after the last match still has a place and a name.
   const tail = merged.segments.at(-1)!;
   assert.equal(tail.text, "and send you the link");
@@ -305,9 +304,24 @@ test("the live transcript as the record, exactly timed: its lines stand, and onl
   const extra = seg(70_000, 74_000, "One more thing about the pricing page");
   const merged = mergeTimedProviderTranscript(assignSpeakersByOverlap([...recogniser, extra], attendee).segments, attendee)!;
   assert.deepEqual(merged.segments.map((s) => [s.start_ms, s.speaker_label]), [
-    [0, "Aiden Lee"], [2_000, "Ron Ashri"], [30_000, "Aiden Lee"], [33_000, "Ron Ashri"], [70_000, "Ron Ashri"],
+    [0, "Aiden Lee"], [2_000, "Ron Ashri"], [30_000, "Aiden Lee"], [33_000, "Ron Ashri"], [70_000, null],
   ]);
   assert.equal(merged.segments[1].text, attendee[1].text);
   assert.deepEqual([merged.matched, merged.filled], [4, 1]);
   assert.equal(mergeTimedProviderTranscript(recogniser, attendee.slice(0, 2)), null, "too little to be the record");
+});
+
+test("overlapping speakers require a majority and meaningful coverage", () => {
+  for (const voices of [
+    [named(0, 2000, "Alice"), named(2000, 4000, "Bob")],
+    [named(0, 500, "Alice")],
+  ]) {
+    const result = assignSpeakersByOverlap([seg(0, 4000, "Speech with uncertain attribution")], voices);
+    assert.equal(result.segments[0].speaker_label, null);
+  }
+});
+
+test("nearby named speech cannot overwrite a distinct diarized voice", () => {
+  const result = assignSpeakersByOverlap([{ ...seg(3000, 4000, "A different voice"), speaker_label: "S2" }], [named(0, 2500, "Alice"), named(4500, 6000, "Alice")]);
+  assert.equal(result.segments[0].speaker_label, "S2");
 });
