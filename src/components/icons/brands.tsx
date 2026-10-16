@@ -131,8 +131,7 @@ export function OutlookMark({ size = 18 }: { size?: number }) {
         width={size}
         height={size}
         alt=""
-        className="max-w-none shrink-0"
-        style={{ transform: "scale(1.22)" }}
+        className="block size-full shrink-0 object-contain"
       />
     </span>
   );
