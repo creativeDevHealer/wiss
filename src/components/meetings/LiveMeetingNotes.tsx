@@ -61,7 +61,7 @@ export function LiveMeetingNotesView({ notesState, active, entitled = true, live
         {notes ? <>
           <div className={styles.overview}>
             <h3>{t("cap.live.notes.summary")}</h3>
-            <p key={notes.summary} className={styles.arrival} dir="auto">{notes.summary || t("cap.live.notes.noSummary")}</p>
+            <p key={notes.summary} className={styles.arrival}><bdi>{notes.summary || t("cap.live.notes.noSummary")}</bdi></p>
             <span className={styles.timestamp}>{t("cap.live.notes.asOf", { time: formatClock(notes.as_of_ms) })}</span>
           </div>
           <NotesList title={t("cap.live.notes.keyPoints")} items={notes.key_points} empty={t("cap.live.notes.noPoints")} />
@@ -74,7 +74,7 @@ export function LiveMeetingNotesView({ notesState, active, entitled = true, live
             {notes.action_items.length ? <ul className={styles.actions}>
               {notes.action_items.map((action, i) => <li key={`${i}-${action.text}`} className={styles.arrival}>
                 <span className={styles.actionMarker} aria-hidden />
-                <div><p dir="auto">{action.text}</p><span className={styles.meta} dir="auto">{action.owner || t("cap.live.notes.unassigned")}{action.due ? ` / ${action.due}` : ""}</span></div>
+                <div><p><bdi>{action.text}</bdi></p><span className={styles.meta}><bdi>{action.owner || t("cap.live.notes.unassigned")}{action.due ? ` / ${action.due}` : ""}</bdi></span></div>
               </li>)}
             </ul> : <p className={styles.placeholder}>{t("cap.live.notes.noActions")}</p>}
           </section>
@@ -90,7 +90,7 @@ export function LiveMeetingNotesView({ notesState, active, entitled = true, live
 function NotesList({ title, items, empty }: { title: string; items: string[]; empty: string }) {
   return <section className={styles.section}>
     <h3>{title} <span>{items.length}</span></h3>
-    {items.length ? <ul role="list" className={styles.list}>{items.map((item, i) => <li key={`${i}-${item}`} className={styles.arrival} dir="auto">{item}</li>)}</ul>
+    {items.length ? <ul role="list" className={styles.list}>{items.map((item, i) => <li key={`${i}-${item}`} className={styles.arrival}><bdi>{item}</bdi></li>)}</ul>
       : <p className={styles.placeholder}>{empty}</p>}
   </section>;
 }

@@ -74,7 +74,7 @@ await new Promise(r => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ channel: "chromium", headless: true });
 try {
-  for (const shared of [false, true]) for (const [locale, width] of [["en", 1440], ["he", 390]]) {
+  for (const shared of [false, true]) for (const [locale, width] of [["en", 1440], ["en", 390], ["he", 1440], ["he", 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -102,7 +102,11 @@ try {
     await expect(panel.locator('button[type="submit"]:visible')).toBeDisabled();
     await page.evaluate(() => {
       window.flow.segments=[{id:'phrase-one',start_ms:0,end_ms:10000,text:'Dana will send the proposal on Monday.',speaker:'Dana'}];
-      window.flow.notes={summary:'The proposal was discussed.',key_points:[],decisions:[],open_questions:[],action_items:[{text:'Draft: send proposal Monday',owner:'Dana',due:'Monday'}],as_of_ms:10000,updated_at:new Date().toISOString(),revision:1};
+      window.flow.notes={summary:'The proposal was discussed.',key_points:[
+        'Audio connectivity was checked; greetings and brief acknowledgments were exchanged.',
+        '\u05d4\u05e6\u05e2\u05ea \u05d4\u05de\u05d7\u05d9\u05e8 \u05e0\u05e9\u05dc\u05d7\u05d4 \u05dc\u05d3\u05e0\u05d4.',
+        'Budget: $1,250 (\u05d3\u05e0\u05d4), due Monday.'
+      ],decisions:['Keep the pilot on schedule.'],open_questions:['Who will validate the proposal?'],action_items:[{text:'Draft: send proposal Monday',owner:'Dana',due:'Monday'}],as_of_ms:10000,updated_at:new Date().toISOString(),revision:1};
     });
     await page.clock.runFor(12500);
     await panel.getByRole("textbox").fill("What is the next step?");
@@ -145,6 +149,40 @@ try {
     else assert.ok(calls.filter(c=>c.path.endsWith('/assistant/events')).length>=2,"generation continues outside Summary");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({path:`${output}/${shared?'reader':'owner'}-${locale}-${width}-tasks.png`,fullPage:true,animations:'disabled'});
+
+    await page.locator("#tab-summary").click();
+    const noteItems = panel.locator('.notes .list li');
+    await expect(noteItems).toHaveCount(5);
+    // Text direction must not flip the list marker or its alignment in the UI.
+    const alignment = await noteItems.evaluateAll(items => items.map(item => {
+      const text = item.querySelector('bdi');
+      const range = document.createRange(); range.selectNodeContents(text ?? item);
+      const rect = item.getBoundingClientRect();
+      const textRect = range.getBoundingClientRect();
+      const style = getComputedStyle(item), marker = getComputedStyle(item, '::before');
+      const rtl = document.documentElement.dir === 'rtl';
+      return {direction:style.direction,textDirection:text ? getComputedStyle(text).direction : null,
+        markerInset:rtl ? marker.right : marker.left,
+        textEdgeGap:rtl ? rect.right - parseFloat(style.paddingRight) - textRect.right : textRect.left - rect.left - parseFloat(style.paddingLeft)};
+    }));
+    for (const item of alignment) {
+      assert.equal(item.direction, locale === 'he' ? 'rtl' : 'ltr');
+      assert.equal(item.markerInset, '2px');
+      assert.ok(Math.abs(item.textEdgeGap) < 1, JSON.stringify(item));
+    }
+    assert.deepEqual(alignment.map(item => item.textDirection), ['ltr','rtl','ltr','ltr','ltr']);
+    const proseAlignment = await panel.locator('.notes .overview p, .notes .actions p, .notes .actions .meta').evaluateAll(items => items.map(item => {
+      const range = document.createRange(); range.selectNodeContents(item.querySelector('bdi') ?? item);
+      const rect = item.getBoundingClientRect(), textRect = range.getBoundingClientRect();
+      return {direction:getComputedStyle(item).direction,
+        gap:document.documentElement.dir === 'rtl' ? rect.right - textRect.right : textRect.left - rect.left};
+    }));
+    for (const item of proseAlignment) {
+      assert.equal(item.direction, locale === 'he' ? 'rtl' : 'ltr');
+      assert.ok(Math.abs(item.gap) < 1, JSON.stringify(item));
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.screenshot({path:`${output}/${shared?'reader':'owner'}-${locale}-${width}-notes.png`,fullPage:true,animations:'disabled'});
 
     await page.locator("#tab-ask").click();
     await expect(panel.getByText("Live answer about the proposal.", {exact:true})).toBeVisible();
