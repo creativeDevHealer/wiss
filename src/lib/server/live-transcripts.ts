@@ -4,6 +4,7 @@ import { decodeBotId, type ProviderTranscript } from "./adapters/bot";
 import type { MeetstreamLivePhrase } from "./adapters/meetstream-live";
 import { normaliseForStorage } from "./hebrew";
 import type { SessionRow } from "./sessions";
+import { liveInsights } from "../live-insights";
 
 export interface StoredLiveSegment {
   id: string;
@@ -50,7 +51,7 @@ export async function storeLivePhrases(db: Db, sessionId: string, phrases: Meets
   return stored;
 }
 
-export async function readLiveSegments(db: Db, session: SessionRow, limit = 400): Promise<StoredLiveSegment[]> {
+export async function readLiveSegments(db: Db, session: SessionRow, limit: number | null = 400): Promise<StoredLiveSegment[]> {
   const botId = session.external_bot_id ? decodeBotId(session.external_bot_id)?.meetingId : null;
   if (!botId) return [];
   const result = await db.query<StoredLiveSegment>(
@@ -60,6 +61,15 @@ export async function readLiveSegments(db: Db, session: SessionRow, limit = 400)
     [session.id, session.workspace_id, botId, limit],
   );
   return result.rows.reverse();
+}
+
+/** Full-meeting totals must not shrink as the bounded caption preview rolls forward. */
+export async function readLiveFeed(db: Db, session: SessionRow, includeInsights: boolean) {
+  const segments = await readLiveSegments(db, session, includeInsights ? null : 400);
+  return {
+    segments: segments.slice(-400),
+    ...(includeInsights ? { insights: liveInsights(segments, session) } : {}),
+  };
 }
 
 /** The full committed feed also supplies speaker attribution for batch transcription. */

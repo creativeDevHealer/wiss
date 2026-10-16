@@ -782,6 +782,7 @@ export const meetingsHe = {
     talkTime: "זמן דיבור לפי דובר",
     wpm: "{n} מילים/דקה",
     live: "חי",
+    reconnecting: "מתחבר מחדש",
   },
 
   // /meetings/:id/print
@@ -1637,6 +1638,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     talkTime: "Talk time by speaker",
     wpm: "{n} wpm",
     live: "Live",
+    reconnecting: "Reconnecting",
   },
 
   print: {

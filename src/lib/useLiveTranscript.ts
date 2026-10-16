@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/store";
+import { liveElapsedMs, type LiveInsights } from "./live-insights";
 
 /**
  * Live partial transcript during a browser recording. FR-CAP-024, FR-RTA-001.
@@ -135,7 +136,18 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
   const [lines, setLines] = useState<LiveLine[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [state, setState] = useState<SessionLiveState>("idle");
+  const [insights, setInsights] = useState<LiveInsights | null>(null);
+  const [receivedAt, setReceivedAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   const afterRef = useRef(0);
+  const ticking = enabled && !!insights?.running;
+
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
 
   useEffect(() => {
     if (!sessionId || !enabled) {
@@ -146,6 +158,9 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
     let timer: number | undefined;
     afterRef.current = 0;
     setLines([]);
+    setStatus(null);
+    setInsights(null);
+    setReceivedAt(0);
     setState("loading");
 
     async function poll() {
@@ -153,11 +168,16 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
         const res = await api<{
           status: string;
           replace?: boolean;
+          insights?: LiveInsights;
           segments: { id?: string; start_ms: number; end_ms: number; text: string; speaker: string | null }[];
-        }>(`/sessions/${sessionId}/live?after_ms=${Math.max(0, afterRef.current - 30_000)}`);
+        }>(`/sessions/${sessionId}/live?after_ms=${Math.max(0, afterRef.current - 30_000)}&insights=1`);
         if (cancelled) return;
         setStatus(res.status);
         setState("live");
+        if (res.insights) {
+          setInsights(res.insights);
+          setReceivedAt(Date.now());
+        }
         if (res.replace) {
           // A bot meeting's feed is the whole recent transcript each time, with
           // late and corrected lines in place: shown as sent.
@@ -170,8 +190,8 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
           setLines((prev) => {
             const byId = new Map(prev.map((l) => [l.id, l]));
             for (const s of res.segments) {
-              const id = `live-${s.start_ms}`;
-              byId.set(id, { id, startMs: s.start_ms, text: s.text, speaker: s.speaker });
+              const id = s.id ?? `live-${s.start_ms}`;
+              byId.set(id, { id, startMs: s.start_ms, endMs: s.end_ms, text: s.text, speaker: s.speaker });
             }
             return [...byId.values()].sort((a, b) => a.startMs - b.startMs).slice(-300);
           });
@@ -191,5 +211,5 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
     };
   }, [sessionId, enabled, intervalMs]);
 
-  return { lines, status, state };
+  return { lines, status, state, insights, elapsedMs: insights ? liveElapsedMs(insights, receivedAt, now, ticking) : 0 };
 }

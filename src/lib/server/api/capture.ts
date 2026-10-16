@@ -1,5 +1,6 @@
 import "server-only";
-import { readLiveSegments } from "../live-transcripts";
+import { readLiveFeed } from "../live-transcripts";
+import { liveInsights } from "../../live-insights";
 import { withUser, withServiceTx, type Db } from "../db";
 import { route, readJson, field, clientIp } from "../http";
 import { problem, ProblemError } from "../problem";
@@ -593,6 +594,7 @@ const liveHolder = globalThis as {
 const browserLive = (liveHolder.__wissLive ??= new Map());
 const botLive = (liveHolder.__wissBotLive ??= new Map());
 const LIVE_KEEP = 400;
+const LIVE_HISTORY_KEEP = 100_000;
 const LIVE_TTL_MS = 3 * 3600_000;
 
 function prune(store: Map<string, { at: number }>) {
@@ -603,7 +605,7 @@ function prune(store: Map<string, { at: number }>) {
 
 function rememberBrowserSegments(sessionId: string, segments: LiveSegment[]) {
   const entry = browserLive.get(sessionId) ?? { at: Date.now(), segments: [] };
-  entry.segments = [...entry.segments, ...segments].sort((a, b) => a.start_ms - b.start_ms).slice(-LIVE_KEEP);
+  entry.segments = [...entry.segments, ...segments].sort((a, b) => a.start_ms - b.start_ms).slice(-LIVE_HISTORY_KEEP);
   entry.at = Date.now();
   browserLive.set(sessionId, entry);
   prune(browserLive);
@@ -616,7 +618,7 @@ async function botSegments(session: SessionRow): Promise<LiveSegment[]> {
   if (cached && Date.now() - cached.at < 3000) return cached.segments;
   try {
     const transcript = await bot(session.external_bot_id).transcript(session.external_bot_id!);
-    const segments = transcript.segments.slice(-LIVE_KEEP).map((s) => ({
+    const segments = transcript.segments.slice(-LIVE_HISTORY_KEEP).map((s) => ({
       start_ms: s.start_ms,
       end_ms: s.end_ms,
       text: normaliseForStorage(s.text),
@@ -635,19 +637,22 @@ async function botSegments(session: SessionRow): Promise<LiveSegment[]> {
 export const GET_live = route(async ({ principal, params, url }) => {
   const raw = Number(url.searchParams.get("after_ms") ?? 0);
   const after = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+  const includeInsights = url.searchParams.get("insights") === "1";
   const session = await withUser(principal.userId, (db) => readOwnedSession(db, params.id, principal.userId));
 
   if (session.source === "bot" && session.live_transcript_enabled) {
-    const segments = await withUser(principal.userId, db => readLiveSegments(db, session));
+    const feed = await withUser(principal.userId, db => readLiveFeed(db, session, includeInsights));
     // A bounded snapshot includes late, out-of-order phrases and corrections;
     // a timestamp watermark would permanently skip those updates.
-    return { status: session.status, source: session.source, live_available: true, replace: true, segments };
+    return { status: session.status, source: session.source, live_available: true, replace: true, ...feed };
   }
 
   let segments: LiveSegment[] = [];
   if (session.source === "bot") {
     if (session.external_bot_id && ["joining", "waiting_room", "capturing"].includes(session.status)) {
       segments = await botSegments(session);
+    } else {
+      segments = botLive.get(session.id)?.segments ?? [];
     }
   } else if (session.source === "browser") {
     segments = browserLive.get(session.id)?.segments ?? [];
@@ -656,7 +661,8 @@ export const GET_live = route(async ({ principal, params, url }) => {
     status: session.status,
     source: session.source,
     live_available: session.source !== "bot" || bot(session.external_bot_id).supportsLiveTranscript,
-    segments: segments.filter((s) => s.end_ms > after),
+    segments: segments.filter((s) => s.end_ms > after).slice(-LIVE_KEEP),
+    ...(includeInsights ? { insights: liveInsights(segments, session) } : {}),
   };
 });
 

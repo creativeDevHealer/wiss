@@ -195,9 +195,11 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   // the questions read them exactly as they will read the transcript of record.
   const liveLines = useMemo(() => liveUtterances(live.lines, ws.participants), [live.lines, ws.participants]);
   const lines = showLive ? liveLines : ws.utterances;
+  const insightsLive = showLive && capturing && (live.status === null || ["joining", "waiting_room", "capturing"].includes(live.status));
   const insightsSource = useMemo(
-    () => ({ participants: ws.participants, utterances: lines, durationSeconds: ws.durationSeconds }),
-    [ws.participants, lines, ws.durationSeconds],
+    () => ({ participants: ws.participants, utterances: lines, durationSeconds: ws.durationSeconds,
+      liveInsights: showLive ? live.insights : null, elapsedMs: live.elapsedMs }),
+    [ws.participants, lines, ws.durationSeconds, showLive, live.insights, live.elapsedMs],
   );
 
   /** A citation: the transcript scrolls to the line, and the recording to its moment. */
@@ -637,12 +639,11 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          {/* The speaker rail, as Fireflies has it: talk time per speaker from
-              the first live line on, the figures under it. Nothing to show,
-              no rail — never a second, empty "insights". */}
-          {lines.length || ws.tags.length ? (
+          {/* The live clock appears before speech; full-meeting totals continue
+              even when older captions leave the transcript preview. */}
+          {showLive || lines.length || ws.tags.length ? (
             <aside aria-label={t("mtg.insights.talkTime")} className="hidden w-[16rem] shrink-0 overflow-y-auto scroll-thin border-e border-[var(--line)] bg-[var(--page)] px-3 py-5 xl:block">
-              <InsightsPanel ws={insightsSource} onCite={cite} compact live={showLive} />
+              <InsightsPanel ws={insightsSource} onCite={cite} compact live={insightsLive} reconnecting={live.state === "error"} />
               {ws.tags.length ? <div className={`flex flex-wrap gap-1.5 ${lines.length ? "mt-5 border-t border-[var(--line)] pt-4" : ""}`}>{ws.tags.map(tag => <span key={tag} className="rounded bg-[var(--tint-brand)] px-2 py-1 text-[0.6875rem] text-[var(--accent-brand)]">#{tag}</span>)}</div> : null}
             </aside>
           ) : null}
@@ -741,7 +742,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                 />
               )}
               {tab === "ask" && <ChatPanel sessionId={ws.id} enabled={hasTranscript} onCite={cite} />}
-              {tab === "insights" && <InsightsPanel ws={insightsSource} onCite={cite} live={showLive} />}
+              {tab === "insights" && <InsightsPanel ws={insightsSource} onCite={cite} live={insightsLive} reconnecting={live.state === "error"} />}
             </div>
           </section>
 

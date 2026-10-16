@@ -8,7 +8,7 @@ import { hmacHex } from "../../src/lib/server/crypto";
 import { meetstreamEventsToken, meetstreamLiveToken, parseMeetstreamLive, parseMeetstreamRealtimeEvent, verifyMeetstreamLive, type MeetstreamLivePhrase } from "../../src/lib/server/adapters/meetstream-live";
 import { looksLikeBot } from "../../src/lib/server/adapters/attendee";
 import { POST_meetstreamEvents, POST_meetstreamTranscript } from "../../src/lib/server/api/meetstream-live";
-import { readLiveSegments, readLiveSnapshot, storeLivePhrase } from "../../src/lib/server/live-transcripts";
+import { readLiveFeed, readLiveSegments, readLiveSnapshot, storeLivePhrase } from "../../src/lib/server/live-transcripts";
 
 const SESSION = "01H00000000000000000000003";
 const SECRET = "test-callback-secret";
@@ -119,6 +119,32 @@ test("a provider correction replaces speaker and timing even when the words are 
   assert.equal(await storeLivePhrase(db, SESSION, corrected), true);
   assert.equal(stored[6], "Bob");
   assert.equal(stored[5], 3100);
+});
+
+test("live feed totals cover the full meeting and refresh corrections outside the preview window", async () => {
+  const history = Array.from({ length: 520 }, (_, i) => ({
+    id: String(i), start_ms: i * 1000, end_ms: (i + 1) * 1000,
+    text: i === 0 ? "Ready?" : "Yes.", speaker: i === 0 ? "Alice" : "Bob",
+  }));
+  const db = { async query(sql: string, params: unknown[]) {
+    assert.match(sql, /session_id = \$1 and workspace_id = \$2 and bot_id = \$3/);
+    assert.deepEqual(params.slice(0, 3), [SESSION, session.workspace_id, BOT]);
+    const count = params[3] === null ? history.length : Number(params[3]);
+    return { rows: history.slice(-count).reverse(), rowCount: count };
+  } } as unknown as Db;
+  const first = await readLiveFeed(db, session, true);
+  assert.equal(first.segments.length, 400);
+  assert.equal(first.segments[0].id, "120");
+  assert.equal(first.insights?.speakers.length, 2);
+  assert.equal(first.insights?.questions, 1);
+  assert.equal(first.insights?.speakers.reduce((ms, s) => ms + s.talkMs, 0), 520_000);
+  history[0] = { ...history[0], speaker: "Bob", text: "Ready." };
+  const corrected = await readLiveFeed(db, session, true);
+  assert.equal(corrected.insights?.speakers.length, 1);
+  assert.equal(corrected.insights?.questions, 0);
+  assert.equal(corrected.insights?.longestMonologue?.durationMs, 520_000);
+  assert.deepEqual((await readLiveFeed(db, session, true)).insights?.speakers, corrected.insights?.speakers, "reloading recovers full totals");
+  assert.equal((await readLiveFeed(db, session, false)).insights, undefined);
 });
 
 test("live webhook refuses unauthenticated, oversized and malformed bodies without a database", async () => {

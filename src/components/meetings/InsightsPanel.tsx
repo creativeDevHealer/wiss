@@ -9,13 +9,15 @@ import { meetingInsights, type MeetingInsights } from "./insights";
 import { ShareRing, SpeakerAvatar } from "./SpeakerAvatar";
 import { HUES, type Hue } from "./hues";
 import { UNATTRIBUTED, useSpeakers, type Speaker } from "./useSpeakers";
+import { liveUtterances } from "./transcriptBlocks";
+import type { LiveInsights } from "@/lib/live-insights";
 
 /**
  * The insights: talk time per speaker — a ring with their share, how long
  * they spoke and their pace in words a minute — then the meeting's length,
  * how many spoke, how many questions were asked and the longest monologue.
- * Computed from the transcript in the browser (insights.ts), nothing stored,
- * so it works on the live preview as well as on the transcript of record.
+ * Live totals cover the full feed, even when captions have left the preview.
+ * Final figures are computed from the transcript of record (insights.ts).
  * A speaker, and the longest monologue, jump to their first line.
  *
  * `compact` is the meeting page's side rail, as Fireflies lays it out: the
@@ -26,13 +28,31 @@ export interface InsightsSource {
   utterances: WsUtterance[];
   /** The recording's length; 0 when unknown, and the transcript's span is used. */
   durationSeconds: number;
+  liveInsights?: LiveInsights | null;
+  elapsedMs?: number;
 }
 
 function useInsights(ws: InsightsSource) {
-  const speakerOf = useSpeakers(ws.participants, ws.utterances);
+  // Historic speakers can have fallen out of the caption preview. Keep their
+  // identity and colour in first-appearance order, not current talk-time rank.
+  const speakerLines = useMemo(() => ws.liveInsights ? liveUtterances(
+    [...ws.liveInsights.speakers].sort((a, b) => a.firstStartMs - b.firstStartMs).map(s => ({
+      id: s.firstId, startMs: s.firstStartMs, endMs: s.firstStartMs, text: "", speaker: s.label,
+    })), ws.participants,
+  ) : ws.utterances, [ws.liveInsights, ws.participants, ws.utterances]);
+  const speakerOf = useSpeakers(ws.participants, speakerLines);
   return useMemo(() => {
     const people = new Map<string, Speaker>();
     const firstLine = new Map<string, string>();
+    if (ws.liveInsights) {
+      for (const s of ws.liveInsights.speakers) {
+        const line = speakerLines.find(u => u.id === s.firstId)!;
+        people.set(s.speaker, speakerOf(line));
+        const visible = ws.utterances.find(u => u.speakerLabel === s.label);
+        if (visible) firstLine.set(s.speaker, visible.id);
+      }
+      return { insights: ws.liveInsights, people, firstLine };
+    }
     const lines = ws.utterances.map((u) => {
       const s = speakerOf(u);
       if (!people.has(s.key)) people.set(s.key, s);
@@ -40,7 +60,7 @@ function useInsights(ws: InsightsSource) {
       return { id: u.id, speaker: s.key, startMs: u.startMs, endMs: u.endMs, text: u.text };
     });
     return { insights: meetingInsights(lines), people, firstLine };
-  }, [ws.utterances, speakerOf]);
+  }, [ws.utterances, ws.liveInsights, speakerLines, speakerOf]);
 }
 
 /** One row per speaker, most talk first; speech nobody is matched to last, in grey. */
@@ -113,23 +133,27 @@ export function InsightsPanel({
   onCite,
   compact = false,
   live = false,
+  reconnecting = false,
 }: {
   ws: InsightsSource;
   onCite: (uid: string) => void;
   compact?: boolean;
   /** Read off the live preview: the figures say they are still moving. */
   live?: boolean;
+  reconnecting?: boolean;
 }) {
   const t = useT();
   const { insights, people, firstLine } = useInsights(ws);
 
-  if (!ws.utterances.length) {
+  if (!ws.utterances.length && !ws.liveInsights && !live) {
     return compact ? null : (
       <p className="px-6 py-16 text-center text-[0.875rem] text-[var(--muted)]">{t("mtg.insights.empty")}</p>
     );
   }
 
-  const lengthSeconds = !live && ws.durationSeconds > 0 ? ws.durationSeconds : Math.round(insights.spanMs / 1000);
+  const lengthMs = ws.liveInsights
+    ? (live ? ws.elapsedMs : undefined) ?? ws.liveInsights.elapsedMs
+    : !live && ws.durationSeconds > 0 ? ws.durationSeconds * 1000 : insights.spanMs;
   // The count is of people. Unattributed speech is listed with its share,
   // last and grey, so the shares still add up — but it never makes a
   // two-person call read as three.
@@ -137,7 +161,8 @@ export function InsightsPanel({
   const mono = insights.longestMonologue;
   const monoName = mono && mono.speaker !== UNATTRIBUTED ? people.get(mono.speaker)?.name : undefined;
 
-  const monoValue = mono ? (
+  const monoVisible = mono && ws.utterances.some(u => u.id === mono.startId);
+  const monoValue = mono && monoVisible ? (
     <button
       type="button"
       onClick={() => onCite(mono.startId)}
@@ -151,22 +176,22 @@ export function InsightsPanel({
         </span>
       ) : null}
     </button>
-  ) : (
+  ) : mono ? <bdi dir="ltr" className="tabular-nums">{formatClock(mono.durationMs)}</bdi> : (
     "—"
   );
   const figures: { key: string; hue: Hue; icon: ReactNode; label: string; value: ReactNode }[] = [
-    { key: "length", hue: "violet", icon: <Clock size={12} />, label: t("mtg.insights.length"), value: <bdi dir="ltr">{formatClock(lengthSeconds * 1000)}</bdi> },
+    { key: "length", hue: "violet", icon: <Clock size={12} />, label: t("mtg.insights.length"), value: <bdi dir="ltr">{formatClock(lengthMs)}</bdi> },
     { key: "speakers", hue: "blue", icon: <Users size={12} />, label: t("mtg.insights.speakers"), value: <bdi>{speakerCount}</bdi> },
     { key: "questions", hue: "pink", icon: <CircleHelp size={12} />, label: t("mtg.insights.questions"), value: <bdi>{insights.questions}</bdi> },
     { key: "monologue", hue: "amber", icon: <Mic size={12} />, label: t("mtg.insights.monologue"), value: monoValue },
   ];
   const heading = (
-    <h3 className="mb-2 flex items-center gap-2 text-[0.6875rem] font-bold uppercase tracking-wide text-[var(--muted)]">
+    <h3 className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.6875rem] font-bold uppercase text-[var(--muted)]">
       {t("mtg.insights.talkTime")}
       {live ? (
-        <span className="inline-flex items-center gap-1 font-medium normal-case tracking-normal text-[var(--color-danger)]">
-          <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-[var(--color-danger)]" />
-          {t("mtg.insights.live")}
+        <span role="status" className={`inline-flex items-center gap-1 font-medium normal-case ${reconnecting ? "text-[var(--muted)]" : "text-[var(--color-danger)]"}`}>
+          <span aria-hidden className={`size-1.5 rounded-full bg-current ${reconnecting ? "" : "animate-pulse"}`} />
+          {t(reconnecting ? "mtg.insights.reconnecting" : "mtg.insights.live")}
         </span>
       ) : null}
     </h3>
