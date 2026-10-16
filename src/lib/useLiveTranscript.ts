@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/store";
 import { liveElapsedMs, type LiveInsights } from "./live-insights";
+import type { MeetingPreview } from "./meeting-preview";
+import type { LiveNotesSnapshot } from "./live-notes";
 
 /**
  * Live partial transcript during a browser recording. FR-CAP-024, FR-RTA-001.
@@ -132,13 +134,17 @@ export type SessionLiveState = "idle" | "loading" | "live" | "error";
  * lines are keyed by start and replaced, not appended twice. The text is a
  * preview; the transcript of record replaces it once the meeting is processed.
  */
-export function useSessionLiveTranscript(sessionId: string | null, enabled: boolean, intervalMs = 3000) {
+export function useSessionLiveTranscript(sessionId: string | null, enabled: boolean, intervalMs = 3000, shared = false) {
   const [lines, setLines] = useState<LiveLine[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [state, setState] = useState<SessionLiveState>("idle");
   const [insights, setInsights] = useState<LiveInsights | null>(null);
   const [receivedAt, setReceivedAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
+  const [notes, setNotes] = useState<LiveNotesSnapshot | null>(null);
+  const [active, setActive] = useState<boolean | null>(null);
+  const [view, setView] = useState<MeetingPreview["view"] | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
   const afterRef = useRef(0);
   const ticking = enabled && !!insights?.running;
 
@@ -161,6 +167,10 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
     setStatus(null);
     setInsights(null);
     setReceivedAt(0);
+    setNotes(null);
+    setActive(null);
+    setView(null);
+    setAccessDenied(false);
     setState("loading");
 
     async function poll() {
@@ -168,13 +178,21 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
         const res = await api<{
           status: string;
           replace?: boolean;
-          insights?: LiveInsights;
+          insights?: LiveInsights | null;
+          notes?: LiveNotesSnapshot | null;
+          active?: boolean;
+          view?: MeetingPreview["view"];
           segments: { id?: string; start_ms: number; end_ms: number; text: string; speaker: string | null }[];
-        }>(`/sessions/${sessionId}/live?after_ms=${Math.max(0, afterRef.current - 30_000)}&insights=1`);
+        }>(shared ? `/sessions/${sessionId}/preview` : `/sessions/${sessionId}/live?after_ms=${Math.max(0, afterRef.current - 30_000)}&insights=1`);
         if (cancelled) return;
         setStatus(res.status);
         setState("live");
-        if (res.insights) {
+        if (shared) {
+          setNotes(res.notes ?? null);
+          setActive(res.active ?? false);
+          setView(res.view ?? null);
+        }
+        if (res.insights !== undefined) {
           setInsights(res.insights);
           setReceivedAt(Date.now());
         }
@@ -197,8 +215,14 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
           });
         }
         // Past capture there is nothing more to hear.
-        if (!["joining", "waiting_room", "capturing"].includes(res.status)) return;
-      } catch {
+        if (shared ? ["ready", "failed", "cancelled", "deleted"].includes(res.status)
+          : !["joining", "waiting_room", "capturing"].includes(res.status)) return;
+      } catch (err) {
+        if (!cancelled && shared && err instanceof ApiError && [401, 403, 404, 410].includes(err.status)) {
+          setLines([]); setNotes(null); setInsights(null); setActive(false); setAccessDenied(true);
+          setState("error");
+          return;
+        }
         if (!cancelled) setState("error");
       }
       if (!cancelled) timer = window.setTimeout(poll, intervalMs);
@@ -209,7 +233,8 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [sessionId, enabled, intervalMs]);
+  }, [sessionId, enabled, intervalMs, shared]);
 
-  return { lines, status, state, insights, elapsedMs: insights ? liveElapsedMs(insights, receivedAt, now, ticking) : 0 };
+  return { lines, status, state, insights, notes, active, view, accessDenied,
+    elapsedMs: insights ? liveElapsedMs(insights, receivedAt, now, ticking) : 0 };
 }

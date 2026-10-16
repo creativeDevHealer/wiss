@@ -127,7 +127,7 @@ export function OutlookMark({ size = 18 }: { size?: number }) {
       style={{ width: size, height: size }}
     >
       <img
-        src="/outlook-calendar.svg"
+        src="/microsoft-outlook-icon.svg"
         width={size}
         height={size}
         alt=""

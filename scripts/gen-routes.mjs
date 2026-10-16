@@ -51,6 +51,7 @@ const ROUTES = {
   "sessions/[id]/share":            ["api/shares", { POST: "POST_share" }],
   "sessions/[id]/shares":           ["api/shares", { GET: "GET_shares" }],
   "sessions/[id]/sharing":          ["api/shares", { GET: "GET_sharing", PUT: "PUT_sharing" }],
+  "sessions/[id]/preview":          ["api/shares", { GET: "GET_preview" }],
   "shares/[id]":                    ["api/shares", { DELETE: "DELETE_share" }],
   "public/shares/[token]":          ["api/shares", { GET: "GET_publicShare" }],
   "sessions/[id]/export":           ["api/sessions", { POST: "POST_export" }],

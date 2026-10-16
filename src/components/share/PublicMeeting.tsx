@@ -6,6 +6,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { formatClock, formatDate, formatDateTime, formatLongDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
 import { api } from "@/lib/store";
+import type { MeetingPreview } from "@/lib/meeting-preview";
+import { LiveMeetingNotes } from "@/components/meetings/LiveMeetingNotes";
 import { SECTION_ORDER, sectionLabel } from "@/components/meetings/detail";
 
 /**
@@ -37,6 +39,8 @@ interface Block {
 }
 
 export interface PublicShare {
+  status?: string;
+  preview?: MeetingPreview | null;
   title: string;
   session_title: string;
   started_at: string | null;
@@ -64,22 +68,40 @@ export function PublicMeeting({ token, compact = false }: { token: string; compa
   const t = useT();
   const [data, setData] = useState<PublicShare | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "gone" | "error">("loading");
+  const [reconnecting, setReconnecting] = useState(false);
   const media = useRef<HTMLMediaElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    let polls = 0;
-    const load = () =>
-      api<PublicShare>(`/public/shares/${encodeURIComponent(token)}`)
+    setData(null);
+    setState("loading");
+    const load = () => {
+      if (document.visibilityState === "hidden") { timer = window.setTimeout(load, 3000); return; }
+      return api<PublicShare>(`/public/shares/${encodeURIComponent(token)}`)
         .then((d) => {
           if (cancelled) return;
           setData(d);
           setState("ready");
-          // A clip still being cut: check again until its excerpt is ready.
-          if (d.clip_status === "pending" && polls++ < 60) timer = window.setTimeout(load, 5000);
+          setReconnecting(false);
+          // Revalidate the token and view level on every update, through saving
+          // and processing until the final summary arrives.
+          if ((d.status && !["ready", "failed", "cancelled", "deleted"].includes(d.status)) || d.clip_status === "pending") {
+            timer = window.setTimeout(load, 3000);
+          }
         })
-        .catch((err: { status?: number }) => !cancelled && setState(err?.status === 404 ? "gone" : "error"));
+        .catch((err: { status?: number }) => {
+          if (cancelled) return;
+          if ([401, 403, 404, 410].includes(err?.status ?? 0)) {
+            setData(null);
+            setState("gone");
+            return;
+          }
+          setReconnecting(true);
+          setState(previous => previous === "ready" ? "ready" : "error");
+          timer = window.setTimeout(load, 3000);
+        });
+    };
     void load();
     return () => {
       cancelled = true;
@@ -114,6 +136,10 @@ export function PublicMeeting({ token, compact = false }: { token: string; compa
   const names = new Map(data.participants.map((p) => [p.speaker_label, p.display_name]));
   const clip = data.range;
   const view = data.view ?? "full";
+  const preview = !clip ? data.preview : null;
+  const utterances = data.utterances.length ? data.utterances : (preview?.segments ?? []).map(s => ({
+    id: s.id ?? `live-${s.start_ms}`, speaker_label: s.speaker, start_ms: s.start_ms, end_ms: s.end_ms, text: s.text,
+  }));
   // A clip's media starts at the clip's start; the transcript keeps the
   // meeting's clock, so a line's seek is offset by the range.
   const offset = clip ? clip.start_ms : 0;
@@ -179,6 +205,18 @@ export function PublicMeeting({ token, compact = false }: { token: string; compa
               ? formatDateTime(data.started_at, t.locale)
               : null}
         </p>
+
+        {preview ? <p role="status" className="mt-3 flex items-center gap-2 text-[0.8125rem] text-[var(--muted)]">
+          {preview.active && !reconnecting ? <span aria-hidden className="size-2 rounded-full bg-[var(--color-danger)]" /> : null}
+          {t(reconnecting ? "mtg.insights.reconnecting" : preview.status === "failed" ? "mtg.status.failed"
+            : preview.active && preview.status === "capturing" ? "mtg.shared.live"
+            : preview.active || ["scheduled", "dispatching"].includes(preview.status) ? "mtg.shared.waiting" : "mtg.shared.processing")}
+        </p> : null}
+
+        {preview && !data.summary ? <div className="mt-5">
+          <LiveMeetingNotes sessionId="shared" lines={[]} active={preview.active} sharedNotes={preview.notes}
+            liveState={reconnecting ? "unavailable" : preview.active ? "listening" : "off"} />
+        </div> : null}
 
         {data.media_url ? (
           data.media_kind === "video" ? (
@@ -282,7 +320,7 @@ export function PublicMeeting({ token, compact = false }: { token: string; compa
           <section className={`surface mt-6 ${pad}`}>
             <h2 className="mb-3 text-[0.875rem] font-bold text-[var(--muted)]">{t("mtg.common.transcript")}</h2>
             <ol className="space-y-3">
-              {data.utterances.map((u) => (
+              {utterances.map((u) => (
                 <li key={u.id}>
                   <div className="flex items-center gap-2 text-[0.75rem]">
                     <span className="font-bold text-[var(--ink-2)]">
@@ -309,6 +347,9 @@ export function PublicMeeting({ token, compact = false }: { token: string; compa
                 </li>
               ))}
             </ol>
+            {!utterances.length && preview ? <p role="status" className="text-[0.875rem] text-[var(--muted)]">
+              {t(preview.live_available ? "mtg.shared.waitingTranscript" : "cap.live.notes.unavailable")}
+            </p> : null}
           </section>
         ) : null}
       </div>

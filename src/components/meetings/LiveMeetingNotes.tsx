@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { Sparkles, Sync } from "@/components/icons";
 import { ButtonLink } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -8,85 +7,32 @@ import type { LiveTranscriptLine } from "@/components/record/LiveAssistant";
 import { BrandMark } from "@/lib/brand";
 import { formatClock } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
-import type { LiveNotesResponse, LiveNotesSnapshot } from "@/lib/live-notes";
-import { api, ApiError } from "@/lib/store";
+import type { LiveNotesSnapshot } from "@/lib/live-notes";
+import { useLiveMeetingNotes, type LiveNotesState } from "@/lib/useLiveMeetingNotes";
 import type { LiveState } from "@/lib/useLiveTranscript";
 import styles from "./LiveMeetingNotes.module.css";
 
-export function LiveMeetingNotes({ sessionId, lines, active, entitled = true, liveState }: {
+export function LiveMeetingNotes({ sessionId, lines, active, entitled = true, liveState, sharedNotes }: {
   sessionId: string;
   lines: LiveTranscriptLine[];
   active: boolean;
   entitled?: boolean;
   liveState: LiveState;
+  /** A read-only shared projection. Null means no draft yet; undefined is the owner's mode. */
+  sharedNotes?: LiveNotesSnapshot | null;
+}) {
+  const notesState = useLiveMeetingNotes({ sessionId, lines, active, entitled, sharedNotes });
+  return <LiveMeetingNotesView notesState={notesState} active={active} entitled={entitled} liveState={liveState} />;
+}
+
+export function LiveMeetingNotesView({ notesState, active, entitled = true, liveState }: {
+  notesState: LiveNotesState;
+  active: boolean;
+  entitled?: boolean;
+  liveState: LiveState;
 }) {
   const t = useT();
-  const [notes, setNotes] = useState<LiveNotesSnapshot | null>(null);
-  const [writing, setWriting] = useState(false);
-  const [error, setError] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const [planBlocked, setPlanBlocked] = useState(false);
-  const latest = useRef({ lines, active });
-  latest.current = { lines, active };
-
-  useEffect(() => {
-    setNotes(null);
-    setError(false);
-    setPlanBlocked(false);
-  }, [sessionId]);
-
-  useEffect(() => {
-    if (!entitled || planBlocked) return;
-    let stopped = false;
-    let busy = false;
-    let lastAttempt = 0;
-    let lastRead = 0;
-    let lastInput = "";
-    let caughtUp = false;
-    let serverWriting = false;
-    const base = `/sessions/${encodeURIComponent(sessionId)}/assistant`;
-    const accept = (result: LiveNotesResponse, generated = false) => {
-      if (stopped) return;
-      if (result.notes) setNotes(old => !old || result.notes!.revision >= old.revision ? result.notes : old);
-      serverWriting = result.updating;
-      setWriting(result.updating);
-      if (generated) setError(false);
-    };
-    async function tick() {
-      if (stopped || busy || document.visibilityState === "hidden") return;
-      busy = true;
-      try {
-        if (!lastRead || Date.now() - lastRead >= 10_000) {
-          accept(await api<LiveNotesResponse>(`${base}/notes`));
-          lastRead = Date.now();
-        }
-        const current = latest.current;
-        if (stopped || !current.active || serverWriting || Date.now() - lastAttempt < 30_000) return;
-        const segments = current.lines.map(l => ({ start_ms: l.startMs, end_ms: l.endMs ?? l.startMs, text: l.text, speaker: l.speaker ?? null }));
-        if (!segments.length) return;
-        const signature = JSON.stringify(segments);
-        if (signature === lastInput && caughtUp) return;
-        lastAttempt = Date.now();
-        setWriting(true);
-        const result = await api<LiveNotesResponse>(`${base}/events`, { method: "POST", json: { t: "live_notes", segments } });
-        accept(result, true);
-        lastInput = signature;
-        caughtUp = !result.updating && !result.pending && !!result.notes && result.notes.as_of_ms >= Math.max(...segments.map(s => s.end_ms));
-      } catch (err) {
-        if (stopped) return;
-        setWriting(false);
-        if (err instanceof ApiError && err.code === "plan_required") { setPlanBlocked(true); return; }
-        if (err instanceof ApiError && [401, 403, 404].includes(err.status)) { stopped = true; setNotes(null); }
-        // The meeting may finish between the status poll and this request.
-        if (!(err instanceof ApiError && err.meta?.code === "session_not_live")) setError(true);
-      } finally {
-        busy = false;
-      }
-    }
-    void tick();
-    const timer = window.setInterval(() => void tick(), 3_000);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [sessionId, entitled, planBlocked, retry]);
+  const { notes, writing, error, planBlocked, retry } = notesState;
 
   const state = !active ? "saved" : writing ? "writing" : liveState === "unavailable" || liveState === "not_in_plan"
     ? "unavailable" : notes ? "listening" : "waiting";
@@ -110,7 +56,7 @@ export function LiveMeetingNotes({ sessionId, lines, active, entitled = true, li
       </div> : <>
         {error ? <div role="alert" className={styles.error}>
           <span>{t("cap.live.notes.error")}</span>
-          <button type="button" title={t("common.retry")} aria-label={t("common.retry")} onClick={() => setRetry(n => n + 1)}><Sync size={16} /></button>
+          <button type="button" title={t("common.retry")} aria-label={t("common.retry")} onClick={retry}><Sync size={16} /></button>
         </div> : null}
         {notes ? <>
           <div className={styles.overview}>

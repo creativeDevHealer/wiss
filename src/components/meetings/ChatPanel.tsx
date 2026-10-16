@@ -32,6 +32,7 @@ interface Citation {
   utterance_id: string;
   start_ms: number;
   quote: string;
+  source?: "live";
 }
 interface Source {
   label: string;
@@ -44,6 +45,7 @@ interface Result {
   citations: Citation[];
   sources: Source[];
   searched: { sessions: number; from: string | null; to: string | null };
+  provisional?: boolean;
 }
 interface Message {
   key: string;
@@ -54,6 +56,7 @@ interface Message {
   citations?: Citation[];
   sources?: Source[];
   searched?: Result["searched"];
+  provisional?: boolean;
 }
 
 type Intent = "answer" | "recap" | "follow_up_email" | "prospect_questions";
@@ -102,11 +105,13 @@ export function ChatPanel({
   sessionId,
   enabled,
   onCite,
+  phase = "final",
 }: {
   sessionId: string;
-  /** False until the meeting has a transcript to talk about. */
+  /** False until authorized live captions or a final transcript are available. */
   enabled: boolean;
-  onCite: (uid: string) => void;
+  phase?: "live" | "processing" | "final" | "waiting";
+  onCite: (uid: string, liveStartMs?: number) => void;
 }) {
   const t = useT();
   const { user } = useStore();
@@ -117,13 +122,16 @@ export function ChatPanel({
   const [copied, setCopied] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), [sessionId]);
+  useEffect(() => { if (enabled) setWaiting(false); }, [enabled]);
 
   // FR-SUM-023: the conversation persists per meeting.
   useEffect(() => {
     let cancelled = false;
     setHistory("loading");
     api<{
-      data: { question: string; answer: string; citations: Citation[] | null; sources: Source[] | null }[];
+      data: { question: string; answer: string; citations: Citation[] | null; sources: Source[] | null; provisional?: boolean }[];
     }>(`/chat?session_id=${encodeURIComponent(sessionId)}&limit=20`)
       .then((page) => {
         if (cancelled) return;
@@ -140,6 +148,7 @@ export function ChatPanel({
                   state: turn.answer ? ("done" as const) : ("notfound" as const),
                   citations: turn.citations ?? [],
                   sources: turn.sources ?? [],
+                  provisional: turn.provisional ?? turn.citations?.some(c => c.source === "live"),
                 },
               ]),
         );
@@ -168,6 +177,7 @@ export function ChatPanel({
       sources: r.sources,
       searched: r.searched,
       stage: undefined,
+      provisional: r.provisional ?? r.citations.some(c => c.source === "live"),
     });
   }
 
@@ -179,6 +189,8 @@ export function ChatPanel({
       return;
     }
     const aiKey = nextKey();
+    const controller = new AbortController();
+    request.current = controller;
     setMessages((m) => [
       ...m,
       { key: nextKey(), role: "user", text: q },
@@ -192,7 +204,9 @@ export function ChatPanel({
         credentials: "same-origin",
         headers: { "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({ message: q, intent }),
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       if (!res.ok) {
         const problem = (await res.json().catch(() => ({}))) as { code?: string };
         update(aiKey, { state: "error", text: t(errorKey(problem.code ?? "internal_error")), stage: undefined });
@@ -238,9 +252,9 @@ export function ChatPanel({
         update(aiKey, (m) => (m.state === "streaming" ? { state: "error", text: t(errorKey("")), stage: undefined } : {}));
       }
     } catch {
-      update(aiKey, { state: "error", text: t(errorKey("")), stage: undefined });
+      if (!controller.signal.aborted) update(aiKey, { state: "error", text: t(errorKey("")), stage: undefined });
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
 
@@ -264,7 +278,7 @@ export function ChatPanel({
       {STARTERS.map((key, i) => {
         const starter = STARTER_LOOKS[i % STARTER_LOOKS.length];
         return (
-          <button key={key} type="button" onClick={() => void send(t(key), "answer")} disabled={busy} className={chip}>
+          <button key={key} type="button" onClick={() => void send(t(key), "answer")} disabled={busy || !enabled} className={chip}>
             <span aria-hidden className={`shrink-0 ${HUES[starter.hue].ink}`}>{starter.icon}</span>
             {t(key)}
           </button>
@@ -275,7 +289,7 @@ export function ChatPanel({
   const quickActions = (
     <div role="group" aria-label={t("mtg.chat.quickLabel")} className="flex flex-wrap gap-1.5">
       {QUICK.map((q) => (
-        <button key={q.intent} type="button" onClick={() => void send(t(q.label), q.intent)} disabled={busy} className={chip}>
+        <button key={q.intent} type="button" onClick={() => void send(t(q.label), q.intent)} disabled={busy || !enabled} className={chip}>
           <span aria-hidden className="shrink-0 text-[var(--accent-brand)]">{QUICK_ICON[q.intent]}</span>
           {t(q.label)}
         </button>
@@ -285,6 +299,10 @@ export function ChatPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <p role="status" className="border-b border-[var(--line)] px-4 py-2 text-[0.75rem] text-[var(--muted)] lg:px-6">
+        {t(phase === "final" ? "mtg.chat.finalReady" : phase === "processing" ? "mtg.chat.processingLive"
+          : enabled ? "mtg.chat.liveContext" : "mtg.chat.waitingLive")}
+      </p>
       <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto scroll-thin px-4 py-5 lg:px-6" aria-live="polite">
         {history === "loading" ? (
           <p className="m-auto flex items-center gap-2 py-6 text-[0.8125rem] text-[var(--muted)]">
@@ -338,6 +356,7 @@ export function ChatPanel({
                         : "bg-[var(--sunken)] text-[var(--ink)]"
                     }`}
                   >
+                    {m.provisional ? <span className="mb-1 block text-[0.6875rem] text-[var(--muted)]">{t("cap.live.notes.draft")}</span> : null}
                     {m.state === "streaming" ? (
                       <span className="mb-1 flex items-center gap-1.5 text-[0.6875rem] text-[var(--muted)]">
                         <Spinner size={11} /> {m.stage}
@@ -363,7 +382,7 @@ export function ChatPanel({
                           <button
                             key={c.utterance_id}
                             type="button"
-                            onClick={() => onCite(c.utterance_id)}
+                            onClick={() => onCite(c.utterance_id, c.source === "live" ? c.start_ms : undefined)}
                             title={c.quote}
                             className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[0.6875rem] font-bold text-[var(--accent-brand-strong)] hover:underline"
                           >
@@ -418,7 +437,7 @@ export function ChatPanel({
           <button
             type="submit"
             aria-label={t("mtg.common.send")}
-            disabled={busy}
+            disabled={busy || !enabled || !draft.trim()}
             className="grid size-11 shrink-0 place-items-center rounded-xl bg-[var(--color-brand-600)] text-white transition hover:bg-[var(--color-brand-700)] disabled:opacity-60"
           >
             {busy ? <Spinner size={16} /> : <Send size={17} className="rtl:-scale-x-100" />}

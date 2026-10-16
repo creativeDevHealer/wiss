@@ -308,8 +308,8 @@ export const env = {
   llmProvider: read("LLM_PROVIDER") ?? "openai",
   llmApiKey: read("LLM_API_KEY") ?? read("OPENAI_API_KEY"),
   llmBaseUrl: read("LLM_BASE_URL") ?? "https://api.openai.com/v1",
-  llmSummaryModel: read("LLM_SUMMARY_MODEL") ?? read("OPENAI_SUMMARY_MODEL") ?? "gpt-4.1-mini",
-  llmTriggerModel: read("LLM_TRIGGER_MODEL") ?? "gpt-4.1-mini",
+  llmSummaryModel: read("LLM_SUMMARY_MODEL") ?? read("OPENAI_SUMMARY_MODEL") ?? "gpt-6-luna",
+  llmTriggerModel: read("LLM_TRIGGER_MODEL") ?? "gpt-6-luna",
   llmMaxRetries: int("LLM_MAX_RETRIES", 1),
   /** Must match vector(1536) in app.embeddings or the column changes. */
   embeddingModel: read("EMBEDDING_MODEL") ?? read("OPENAI_EMBEDDING_MODEL") ?? "text-embedding-3-small",

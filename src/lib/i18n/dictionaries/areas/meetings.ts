@@ -317,6 +317,9 @@ export const meetingsHe = {
 
   // ActionItems
   actions: {
+    liveTitle: "משימות עד כה",
+    savedTitle: "משימות שמורות",
+    finalizing: "מכין משימות סופיות",
     forbidden: "רק בעלי הפגישה יכולים לשנות את המשימות שלה.",
     invalid: "הערך לא תקין.",
     updateFailed: "העדכון נכשל. נסו שוב.",
@@ -356,6 +359,11 @@ export const meetingsHe = {
 
   // ChatPanel
   chat: {
+    liveContext: "תמלול חי · עד כה",
+    processingLive: "טיוטה שמורה · ממתין לתמלול הסופי",
+    finalReady: "התמלול הסופי מוכן",
+    waitingLive: "ממתין לדיבור בפגישה",
+    transcriptRequired: "נדרשת גישה לתמלול הפגישה.",
     quickRecap: "סיכום מוכן לשליחה ללקוח",
     quickFollowUp: "טיוטת מייל המשך",
     quickQuestions: "כל השאלות שהצד השני שאל",
@@ -798,6 +806,10 @@ export const meetingsHe = {
   // /s/:token
   shared: {
     loading: "טוען",
+    live: "הפגישה מתקיימת כעת",
+    processing: "מכינים את התמלול והסיכום הסופיים.",
+    waiting: "ממתינים לתחילת הפגישה.",
+    waitingTranscript: "ממתינים לתמלול הראשון.",
     goneTitle: "הקישור אינו זמין",
     errorTitle: "לא ניתן לטעון את הקישור",
     goneBody: "ייתכן שפג תוקפו או שמי ששיתף אותו ביטל אותו.",
@@ -1185,6 +1197,9 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
   },
 
   actions: {
+    liveTitle: "Tasks so far",
+    savedTitle: "Saved tasks",
+    finalizing: "Preparing final tasks",
     forbidden: "Only the meeting's owner can change its tasks.",
     invalid: "That value isn't valid.",
     updateFailed: "The update failed. Please try again.",
@@ -1222,6 +1237,11 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
   },
 
   chat: {
+    liveContext: "Live transcript · So far",
+    processingLive: "Saved draft · Awaiting final transcript",
+    finalReady: "Final transcript ready",
+    waitingLive: "Waiting for meeting speech",
+    transcriptRequired: "Access to the meeting transcript is required.",
     quickRecap: "A recap ready to send to the client",
     quickFollowUp: "Draft a follow-up email",
     quickQuestions: "Every question the other side asked",
@@ -1652,6 +1672,10 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
 
   shared: {
     loading: "Loading",
+    live: "Meeting in progress",
+    processing: "Preparing the final transcript and summary.",
+    waiting: "Waiting for the meeting to start.",
+    waitingTranscript: "Waiting for the first captions.",
     goneTitle: "This link isn't available",
     errorTitle: "Couldn't load this link",
     goneBody: "It may have expired, or the person who shared it revoked it.",

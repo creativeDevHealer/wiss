@@ -1,6 +1,5 @@
 import "server-only";
-import { readLiveFeed } from "../live-transcripts";
-import { liveInsights } from "../../live-insights";
+import { readLivePreview, rememberBrowserSegments } from "../live-preview";
 import { withUser, withServiceTx, type Db } from "../db";
 import { route, readJson, field, clientIp } from "../http";
 import { problem, ProblemError } from "../problem";
@@ -8,13 +7,12 @@ import { requireWriter, requireVerifiedEmail } from "../auth";
 import { audit } from "../audit";
 import { drainSoon, enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { hold as holdQuota, readPlan, readQuota, requireFeature, requireSeconds } from "../quota";
-import { cancelSession, CANCELLABLE, estimateSeconds, readOwnedSession, type SessionRow } from "../sessions";
+import { cancelSession, CANCELLABLE, estimateSeconds, readOwnedSession } from "../sessions";
 import { BUCKETS, objectKey, signUpload } from "../storage";
 import { asr, AsrError } from "../adapters/asr";
 import { bot } from "../adapters/bot";
 import { capabilities, env } from "../env";
 import { log } from "../log";
-import { normaliseForStorage } from "../hebrew";
 import { detectPlatform as platformOf, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
 import { RECORDING_CONSENT_VERSION } from "../../recording-consent";
 import { readWritable } from "./sessions";
@@ -587,83 +585,15 @@ interface LiveSegment {
   speaker: string | null;
 }
 
-const liveHolder = globalThis as {
-  __wissLive?: Map<string, { at: number; segments: LiveSegment[] }>;
-  __wissBotLive?: Map<string, { at: number; segments: LiveSegment[] }>;
-};
-const browserLive = (liveHolder.__wissLive ??= new Map());
-const botLive = (liveHolder.__wissBotLive ??= new Map());
-const LIVE_KEEP = 400;
-const LIVE_HISTORY_KEEP = 100_000;
-const LIVE_TTL_MS = 3 * 3600_000;
-
-function prune(store: Map<string, { at: number }>) {
-  if (store.size < 200) return;
-  const cutoff = Date.now() - LIVE_TTL_MS;
-  for (const [key, value] of store) if (value.at < cutoff) store.delete(key);
-}
-
-function rememberBrowserSegments(sessionId: string, segments: LiveSegment[]) {
-  const entry = browserLive.get(sessionId) ?? { at: Date.now(), segments: [] };
-  entry.segments = [...entry.segments, ...segments].sort((a, b) => a.start_ms - b.start_ms).slice(-LIVE_HISTORY_KEEP);
-  entry.at = Date.now();
-  browserLive.set(sessionId, entry);
-  prune(browserLive);
-}
-
-/** The bot's running transcript, cached for a few seconds so several viewers cost one provider call. */
-async function botSegments(session: SessionRow): Promise<LiveSegment[]> {
-  if (!bot(session.external_bot_id).supportsLiveTranscript) return [];
-  const cached = botLive.get(session.id);
-  if (cached && Date.now() - cached.at < 3000) return cached.segments;
-  try {
-    const transcript = await bot(session.external_bot_id).transcript(session.external_bot_id!);
-    const segments = transcript.segments.slice(-LIVE_HISTORY_KEEP).map((s) => ({
-      start_ms: s.start_ms,
-      end_ms: s.end_ms,
-      text: normaliseForStorage(s.text),
-      speaker: s.speaker,
-    }));
-    botLive.set(session.id, { at: Date.now(), segments });
-    prune(botLive);
-    return segments;
-  } catch (err) {
-    // A provider hiccup costs a poll, not an error on screen mid-meeting.
-    console.warn(`[live] ${session.id}:`, (err as Error).message);
-    return cached?.segments ?? [];
-  }
-}
-
 export const GET_live = route(async ({ principal, params, url }) => {
   const raw = Number(url.searchParams.get("after_ms") ?? 0);
   const after = Number.isFinite(raw) ? Math.max(0, raw) : 0;
   const includeInsights = url.searchParams.get("insights") === "1";
   const session = await withUser(principal.userId, (db) => readOwnedSession(db, params.id, principal.userId));
 
-  if (session.source === "bot" && session.live_transcript_enabled) {
-    const feed = await withUser(principal.userId, db => readLiveFeed(db, session, includeInsights));
-    // A bounded snapshot includes late, out-of-order phrases and corrections;
-    // a timestamp watermark would permanently skip those updates.
-    return { status: session.status, source: session.source, live_available: true, replace: true, ...feed };
-  }
-
-  let segments: LiveSegment[] = [];
-  if (session.source === "bot") {
-    if (session.external_bot_id && ["joining", "waiting_room", "capturing"].includes(session.status)) {
-      segments = await botSegments(session);
-    } else {
-      segments = botLive.get(session.id)?.segments ?? [];
-    }
-  } else if (session.source === "browser") {
-    segments = browserLive.get(session.id)?.segments ?? [];
-  }
-  return {
-    status: session.status,
-    source: session.source,
-    live_available: session.source !== "bot" || bot(session.external_bot_id).supportsLiveTranscript,
-    segments: segments.filter((s) => s.end_ms > after).slice(-LIVE_KEEP),
-    ...(includeInsights ? { insights: liveInsights(segments, session) } : {}),
-  };
+  return session.source === "bot" && session.live_transcript_enabled
+    ? withUser(principal.userId, db => readLivePreview(db, session, includeInsights, after))
+    : readLivePreview(null, session, includeInsights, after);
 });
 
 const LIVE_SLICE_MAX_BYTES = 3 * 1024 * 1024;

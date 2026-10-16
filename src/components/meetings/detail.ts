@@ -178,6 +178,7 @@ export interface WsAction {
 
 export interface Workspace {
   id: string;
+  ownerUserId: string;
   title: string;
   source: SessionSource;
   platform: string | null;
@@ -248,6 +249,7 @@ export function toWorkspace(body: DetailPayload): Workspace {
   const s = body.session;
   return {
     id: s.id,
+    ownerUserId: s.owner_user_id,
     title: s.title,
     source: s.source as SessionSource,
     platform: s.platform,

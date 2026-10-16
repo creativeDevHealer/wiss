@@ -9,6 +9,7 @@ import { answerInSession, answerQuestion, type AnswerResult } from "../retrieval
 import { answerSchedule, scheduleScope } from "../scheduleAsk";
 import { CHAT_INTENTS, type ChatIntent } from "../prompts";
 import { SSE_HEADERS, contentDisposition } from "./sessions";
+import { readViewLevel, requireView } from "../sharing";
 
 /**
  * Question answering and action items. §11, §16.2
@@ -73,6 +74,7 @@ function shape(result: AnswerResult) {
     sources: result.sources,
     found: result.found,
     searched: result.searched,
+    provisional: result.provisional ?? false,
   };
 }
 
@@ -200,6 +202,7 @@ export const GET_history = route(async ({ principal, url }) => {
     let clause = "user_id = $1";
     const sessionId = url.searchParams.get("session_id");
     if (sessionId) {
+      requireView(await readViewLevel(db, sessionId), "transcript");
       values.push(sessionId);
       clause += ` and session_id = $${values.length}`;
     }
@@ -209,7 +212,8 @@ export const GET_history = route(async ({ principal, url }) => {
     }
     values.push(page.limit + 1);
     const rows = await db.query<{ id: string }>(
-      `select id, session_id, question, answer, citations, sources, intent, created_at
+      `select id, session_id, question, answer, citations, sources, intent, created_at,
+              coalesce(prompt_version like '%+live%', false) as provisional
          from app.chat_turns where ${clause} order by id desc limit $${values.length}`,
       values,
     );

@@ -203,6 +203,11 @@ function dropInvalidExtras(value: unknown, schema: Schema, keys: readonly string
 // OpenAI-compatible provider. Talks to any endpoint implementing /chat/completions,
 // which is what keeps LLM_BASE_URL a configuration change rather than a rewrite.
 // ---------------------------------------------------------------------------
+function generationOptions(model: string, temperature: number) {
+  // Preserve the previous non-reasoning latency profile; Luna defaults to medium.
+  return model === "gpt-6-luna" ? { temperature, reasoning_effort: "none" } : { temperature };
+}
+
 function openAiAdapter(): LlmAdapter {
   const key = () => {
     if (!env.llmApiKey) throw problem.notConfigured("Summarisation (LLM_API_KEY)");
@@ -262,7 +267,7 @@ function openAiAdapter(): LlmAdapter {
       const json = await call({
         model,
         messages,
-        temperature: options.temperature ?? 0.2,
+        ...generationOptions(model, options.temperature ?? 0.2),
       });
       return { value: content(json), model, ...usage(json) };
     },
@@ -272,7 +277,7 @@ function openAiAdapter(): LlmAdapter {
       const json = await call({
         model,
         messages,
-        temperature: options.temperature ?? 0,
+        ...generationOptions(model, options.temperature ?? 0),
         response_format: {
           type: "json_schema",
           json_schema: { name: schema.name, strict: true, schema: schema.schema },
@@ -299,7 +304,7 @@ function openAiAdapter(): LlmAdapter {
           body: JSON.stringify({
             model,
             messages,
-            temperature: options.temperature ?? 0.2,
+            ...generationOptions(model, options.temperature ?? 0.2),
             stream: true,
           }),
           signal: AbortSignal.timeout(120_000),

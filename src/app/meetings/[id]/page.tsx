@@ -16,7 +16,9 @@ import { useMeetingDetail } from "@/components/meetings/useMeetingDetail";
 import { StageProgress } from "@/components/meetings/StageProgress";
 import { MediaPlayer, type PlayerHandle } from "@/components/meetings/MediaPlayer";
 import { TranscriptPane } from "@/components/meetings/TranscriptPane";
-import { LiveMeetingNotes } from "@/components/meetings/LiveMeetingNotes";
+import { LiveMeetingNotesView } from "@/components/meetings/LiveMeetingNotes";
+import { LiveTasks } from "@/components/meetings/LiveTasks";
+import { useLiveMeetingNotes } from "@/lib/useLiveMeetingNotes";
 import { liveUtterances } from "@/components/meetings/transcriptBlocks";
 import { useSessionLiveTranscript } from "@/lib/useLiveTranscript";
 import { SummaryPanel } from "@/components/meetings/SummaryPanel";
@@ -95,7 +97,7 @@ export default function MeetingPage({ params }: { params: Promise<{ id: string }
   if (detail.status !== "ready" || !detail.ws) {
     return <Unavailable kind={detail.status} onRetry={() => void detail.reload()} />;
   }
-  return <Workspace detail={detail} ws={detail.ws} />;
+  return <Workspace key={detail.ws.id} detail={detail} ws={detail.ws} />;
 }
 
 function Unavailable({ kind, onRetry }: { kind: string; onRetry: () => void }) {
@@ -159,13 +161,15 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   // The header's date on the viewer's own clock, once this is their machine.
   const zone = useViewerZone();
   const router = useRouter();
-  const { refreshSessions, theme, set } = useStore();
+  const { refreshSessions, theme, set, user } = useStore();
   const prefersDark = usePrefersDark();
   const { folders } = useFolders();
   const { tags: tagRows } = useTags();
   const player = useRef<PlayerHandle>(null);
 
   const [tab, setTab] = useState<Tab>("summary");
+  const [chatStarted, setChatStarted] = useState(false);
+  useEffect(() => { if (tab === "ask") setChatStarted(true); }, [tab]);
   const [currentMs, setCurrentMs] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
@@ -189,16 +193,28 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   // While the meeting is heard, and until its transcript of record is made
   // from the recording, the transcript column shows the live one: provisional,
   // then replaced by the full transcript once processing ends.
-  const live = useSessionLiveTranscript(ws.id, preTranscript && (ws.source === "bot" || ws.source === "browser"), 1_500);
-  const showLive = preTranscript && (live.lines.length > 0 || capturing);
+  const sharedPreview = ws.ownerUserId !== user.id;
+  const live = useSessionLiveTranscript(ws.id, preTranscript && (ws.source === "bot" || ws.source === "browser"), 1_500, sharedPreview);
+  const showLive = preTranscript && !live.accessDenied && (live.lines.length > 0 || capturing || !!live.notes);
+  const { reload } = detail;
+  useEffect(() => {
+    if (sharedPreview && (live.accessDenied || (live.view && live.view !== ws.viewLevel) || (live.status && live.status !== ws.status))) {
+      void reload();
+    }
+  }, [sharedPreview, live.accessDenied, live.view, live.status, ws.viewLevel, ws.status, reload]);
   // The live lines as transcript lines, so the transcript, the talk time and
   // the questions read them exactly as they will read the transcript of record.
   const liveLines = useMemo(() => liveUtterances(live.lines, ws.participants), [live.lines, ws.participants]);
   const lines = showLive ? liveLines : ws.utterances;
   const captureActive = capturing && !ws.savingRecording
+    && live.active !== false
     && (live.status === null || ["joining", "waiting_room", "capturing"].includes(live.status))
     && (live.status !== "capturing" || live.insights?.running !== false);
   const insightsLive = showLive && captureActive;
+  const showDraft = ["bot", "browser"].includes(ws.source) && !ws.summary
+    && !["ready", "cancelled", "deleted"].includes(status) && !live.accessDenied;
+  const notesState = useLiveMeetingNotes({ sessionId: ws.id, lines: live.lines, active: captureActive,
+    enabled: showDraft, sharedNotes: sharedPreview ? live.notes : undefined });
   const insightsSource = useMemo(
     () => ({ participants: ws.participants, utterances: lines, durationSeconds: ws.durationSeconds,
       liveInsights: showLive ? live.insights : null, elapsedMs: live.elapsedMs }),
@@ -207,12 +223,13 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
 
   /** A citation: the transcript scrolls to the line, and the recording to its moment. */
   const cite = useCallback(
-    (uid: string) => {
-      const u = lines.find((x) => x.id === uid);
-      if (!u) return;
-      setFocus({ id: uid, nonce: Date.now() });
+    (uid: string, liveStartMs?: number) => {
+      const u = lines.find((x) => x.id === uid) ?? (liveStartMs === undefined ? undefined
+        : lines.find(x => x.startMs <= liveStartMs && x.endMs >= liveStartMs));
+      if (!u && liveStartMs === undefined) return;
+      if (u) setFocus({ id: u.id, nonce: Date.now() });
       setMobilePane("transcript");
-      player.current?.seek(u.startMs);
+      player.current?.seek(u?.startMs ?? liveStartMs!);
     },
     [lines],
   );
@@ -525,7 +542,8 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
     { v: "ask", label: t("mtg.workspace.tabAsk", { brand: SHORT_BRAND }), icon: <Sparkles size={16} /> },
     { v: "insights", label: t("mtg.workspace.tabInsights"), icon: <BarChart size={16} /> },
   ];
-  const openTasks = ws.actions.filter((a) => a.status === "open").length;
+  const openTasks = ws.actions.filter((a) => a.status === "open").length
+    + (showDraft ? notesState.notes?.action_items.length ?? 0 : 0);
 
   /** Arrow keys move between tabs — in RTL the left arrow is "next" — and Home/End jump to the ends. */
   function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -720,13 +738,13 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
             >
               {/* While the meeting is heard, the summary tab shows its live notes;
                   the summary of record replaces them once the recording is processed. */}
-              {tab === "summary" && showLive && ws.canWrite ? (
+              {tab === "summary" && showDraft ? (
                 <div className="space-y-5">
-                  <LiveMeetingNotes sessionId={ws.id} lines={live.lines} active={captureActive}
+                  <LiveMeetingNotesView notesState={notesState} active={captureActive}
                     liveState={!captureActive ? "off" : live.state === "error" ? "unavailable" : "listening"} />
                 </div>
               ) : null}
-              {tab === "summary" && !(showLive && ws.canWrite) && (
+              {tab === "summary" && !showDraft && (
                 <SummaryPanel
                   ws={ws}
                   onCite={cite}
@@ -737,14 +755,24 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                 />
               )}
               {tab === "tasks" && (
-                <ActionItemsPanel
-                  ws={ws}
-                  onCite={cite}
-                  onChange={(actions) => mutate((w) => ({ ...w, actions }))}
-                  onError={setError}
-                />
+                <div>
+                  {showDraft ? <LiveTasks draft={notesState} active={captureActive} /> : null}
+                  {showDraft && ws.actions.length ? <h2 className="mb-3 text-[0.875rem] font-bold">{t("mtg.actions.savedTitle")}</h2> : null}
+                  <ActionItemsPanel
+                    ws={ws}
+                    hideEmpty={showDraft}
+                    onCite={cite}
+                    onChange={(actions) => mutate((w) => ({ ...w, actions }))}
+                    onError={setError}
+                  />
+                </div>
               )}
-              {tab === "ask" && <ChatPanel sessionId={ws.id} enabled={hasTranscript} onCite={cite} />}
+              <div className={tab === "ask" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+                {(tab === "ask" || chatStarted) && ws.viewLevel !== "summary" ? <ChatPanel key={ws.id} sessionId={ws.id}
+                  enabled={!live.accessDenied && (hasTranscript || live.lines.length > 0)}
+                  phase={hasTranscript ? "final" : captureActive ? "live" : showDraft ? "processing" : "waiting"}
+                  onCite={cite} /> : tab === "ask" ? <p className="py-6 text-[0.875rem] text-[var(--muted)]">{t("mtg.chat.transcriptRequired")}</p> : null}
+              </div>
               {tab === "insights" && <InsightsPanel ws={insightsSource} onCite={cite} live={insightsLive} reconnecting={live.state === "error"} />}
             </div>
           </section>

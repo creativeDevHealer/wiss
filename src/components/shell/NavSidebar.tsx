@@ -158,7 +158,7 @@ const TONE = {
  * The always-visible quota (screenshot 10). FR-BIL-005, FR-BIL-002, FR-BIL-001.
  *
  * In the plan's own unit — meetings for the trial ("0 / 5 פגישות ניסיון"),
- * hours for a paid plan — never both. The plan's name from live plan data, the
+ * minutes for a paid plan — never both. The plan's name from live plan data, the
  * warning state at 80% and at exhaustion held on screen for as long as it is
  * true — not a notification that scrolls away. "Details" opens the plan
  * dialog, which states the reset rule (FR-BIL-002) under the same figures.
@@ -282,6 +282,7 @@ function QuotaFigures({ quota, onNavigate }: { quota: QuotaStatus; onNavigate?: 
 
   const total = quota.entitled_seconds;
   const used = quota.consumed_seconds;
+  const minutes = (seconds: number) => (seconds / 60).toLocaleString(t.intl, { maximumFractionDigits: 1 });
   const pct = total > 0 ? Math.min(100, (used / total) * 100) : quota.warning === "exhausted" ? 100 : 0;
 
   return (
@@ -289,27 +290,26 @@ function QuotaFigures({ quota, onNavigate }: { quota: QuotaStatus; onNavigate?: 
       <div
         className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[var(--line-strong)]"
         role="progressbar"
-        aria-valuenow={Math.round(used / 360) / 10}
+        aria-valuenow={Math.round(used / 6) / 10}
         aria-valuemin={0}
-        aria-valuemax={Math.round(total / 360) / 10}
-        aria-valuetext={t("cap.nav.quota.valueText", {
-          used: formatHours(used, t.locale),
-          total: formatHours(total, t.locale),
+        aria-valuemax={Math.round(total / 6) / 10}
+        aria-valuetext={t("cap.nav.quota.valueTextMinutes", {
+          used: minutes(used),
+          total: minutes(total),
         })}
-        aria-label={t("cap.nav.quota.aria")}
+        aria-label={t("cap.nav.quota.ariaMinutes")}
       >
         <div className={`h-full rounded-full transition-[width] ${tone.bar}`} style={{ width: `${pct}%` }} />
       </div>
-      {/* Hours, not meetings: the quota is metered in transcription hours,
-          and FR-BIL-001 forbids mixing the two units. */}
+      {/* Convert the seconds directly so fractional hours do not lose precision. */}
       <p className="mt-1.5 text-[0.75rem] text-[var(--muted)]">
-        {t.rich("cap.nav.quota.hoursLine", {
+        {t.rich("cap.nav.quota.minutesLine", {
           usage: (
             <bdi dir="ltr">
-              {formatHours(used, t.locale)} / {formatHours(total, t.locale)}
+              {minutes(used)} / {minutes(total)}
             </bdi>
           ),
-          remaining: <bdi>{formatHours(quota.remaining_seconds, t.locale)}</bdi>,
+          remaining: <bdi>{minutes(quota.remaining_seconds)}</bdi>,
         })}
       </p>
 

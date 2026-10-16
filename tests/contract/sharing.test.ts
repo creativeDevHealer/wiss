@@ -23,7 +23,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import type { Principal } from "../../src/lib/server/auth";
-import { GET_publicShare, sharePeople } from "../../src/lib/server/api/shares";
+import { GET_publicShare, getMeetingPreview, sharePeople } from "../../src/lib/server/api/shares";
 import { sendShareInvite } from "../../src/lib/server/workers/shareInvite";
 import { answerInSession, answerQuestion } from "../../src/lib/server/retrieval";
 import { ProblemError } from "../../src/lib/server/problem";
@@ -82,8 +82,8 @@ async function withDb(answer: (sql: string, params: readonly unknown[]) => Answe
 // ---------------------------------------------------------------------------
 // The public link and the embed
 // ---------------------------------------------------------------------------
-function publicMeeting(view: string, opts: { access?: string; general?: boolean; clip?: boolean } = {}) {
-  const touched = { utterances: 0, participants: 0 };
+function publicMeeting(view: string, opts: { access?: string; general?: boolean; clip?: boolean; live?: boolean } = {}) {
+  const touched = { utterances: 0, participants: 0, notes: 0, live: 0 };
   const answer = (sql: string, params: readonly unknown[]): Answer => {
     if (sql.includes("from app.session_shares") && sql.includes("public_token_hash = $1")) {
       assert.equal(params[0], hashToken(TOKEN), "the token is compared by its hash");
@@ -98,16 +98,34 @@ function publicMeeting(view: string, opts: { access?: string; general?: boolean;
       };
     }
     if (sql.includes("from app.sessions")) {
+      assert.deepEqual(params, [SESSION, WORKSPACE]);
       return {
         rows: [{
+          id: SESSION, workspace_id: WORKSPACE, source: opts.live ? "bot" : "upload", status: opts.live ? "capturing" : "ready",
+          ended_at: null, leave_requested_at: null, provider_completed_at: null,
+          external_bot_id: "meetstream:live-test:meet:abc-defg-hij", live_transcript_enabled: true,
           title: "Pricing review", started_at: new Date("2026-10-01T09:00:00Z"), language: "en",
-          media_key: "raw/meeting.webm", playback_key: null, has_video: false,
+          media_key: opts.live ? null : "raw/meeting.webm", playback_key: null, has_video: false,
           share_access: opts.access ?? "link", share_view: view,
         }],
       };
     }
+    if (sql.includes("from app.live_notes")) {
+      assert.deepEqual(params, [SESSION, WORKSPACE]);
+      touched.notes++;
+      return { rows: [{ notes: {
+        summary: "Draft so far", key_points: ["Discuss pricing"], decisions: [], action_items: [], open_questions: [],
+        as_of_ms: 10000, updated_at: "2026-10-01T09:00:10Z", revision: 1, private_field: "must not escape",
+      }, source_hashes: {secret:"private"}, lease_token: "private" }] };
+    }
+    if (sql.includes("from app.live_transcript_segments")) {
+      assert.deepEqual(params.slice(0, 3), [SESSION, WORKSPACE, "live-test"]);
+      touched.live++;
+      return { rows: [{id:"live-1",start_ms:0,end_ms:10000,text:"A live caption",speaker:"Dana"}] };
+    }
     if (sql.includes("from app.utterances")) {
       touched.utterances++;
+      if (opts.live) return { rows: [] };
       return { rows: [{ id: "u1", speaker_label: "A", start_ms: 0, end_ms: 1000, text: "The price stays." }] };
     }
     if (sql.includes("from app.participants")) {
@@ -115,6 +133,7 @@ function publicMeeting(view: string, opts: { access?: string; general?: boolean;
       return { rows: [{ speaker_label: "A", display_name: "Dana" }] };
     }
     if (sql.includes("from app.summaries")) {
+      if (opts.live) return { rows: [] };
       return { rows: [{ overview: "Pricing held.", key_points: [], decisions: [], open_questions: [], sections: null, template: "general" }] };
     }
     if (sql.includes("from app.action_items")) {
@@ -189,6 +208,75 @@ test("the general link works only while the meeting is on link access", async ()
   const db = publicMeeting("full", { general: true, access: "link" });
   await withDb(db.answer, async () => {
     assert.equal((await openPublic()).status, 200);
+  });
+});
+
+test("live sharing exposes only the permitted read-only preview, never assistant internals", async () => {
+  for (const view of ["summary", "transcript", "full"]) {
+    const db = publicMeeting(view, { live: true, general: true });
+    await withDb(db.answer, async () => {
+      const res = await openPublic();
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.status, "capturing");
+      assert.equal(body.preview.active, true);
+      assert.equal(body.preview.notes.summary, "Draft so far");
+      assert.equal(body.preview.segments.length, view === "summary" ? 0 : 1);
+      assert.equal(body.preview.insights === null, view === "summary");
+      assert.equal(body.media_url, null);
+      assert.equal(JSON.stringify(body).includes("private"), false);
+      assert.equal(db.touched.live, view === "summary" ? 0 : 1);
+    });
+  }
+});
+
+test("clips never expose the whole meeting's live notes or live transcript", async () => {
+  const db = publicMeeting("full", { live: true, clip: true });
+  await withDb(db.answer, async () => {
+    const body = await (await openPublic()).json();
+    assert.equal(body.preview, null);
+    assert.equal(db.touched.live, 0);
+    assert.equal(db.touched.notes, 0);
+  });
+});
+
+test("revoked, expired or invalid public tokens never read a live draft", async () => {
+  await withDb((sql) => {
+    assert.match(sql, /public_token_hash = \$1 and revoked_at is null/);
+    assert.match(sql, /expires_at > now\(\)/);
+    return { rows: [] };
+  }, async () => { assert.equal((await openPublic()).status, 404); });
+  const db = publicMeeting("full", { live: true, general: true, access: "restricted" });
+  await withDb(db.answer, async () => {
+    assert.equal((await openPublic()).status, 404);
+    assert.equal(db.touched.notes, 0);
+    assert.equal(db.touched.live, 0);
+  });
+});
+
+test("invited viewers get live previews through RLS and lose them when their grant ends", async () => {
+  let allowed = true;
+  let level = "transcript";
+  const db = publicMeeting("transcript", { live: true });
+  await withDb((sql, params) => {
+    if (sql === "select * from app.sessions where id = $1") {
+      assert.deepEqual(params, [SESSION]);
+      return allowed ? db.answer(sql, [SESSION, WORKSPACE]) : { rows: [] };
+    }
+    if (sql.includes("as level from app.sessions")) return { rows: [{level}] };
+    return db.answer(sql, params);
+  }, async () => {
+    const viewer = { ...principal, userId: DANA, role: "viewer" as const };
+    assert.equal((await getMeetingPreview(viewer, SESSION)).segments.length, 1);
+    level = "summary";
+    const restricted = await getMeetingPreview(viewer, SESSION);
+    assert.deepEqual(restricted.segments, []);
+    assert.equal(restricted.insights, null);
+    assert.equal(restricted.notes?.summary, "Draft so far");
+    const reads = db.touched.notes;
+    allowed = false;
+    await assert.rejects(getMeetingPreview(viewer, SESSION), (err: unknown) => err instanceof ProblemError && err.status === 404);
+    assert.equal(db.touched.notes, reads, "authorization precedes service reads");
   });
 });
 

@@ -321,11 +321,13 @@ export function ActionItemsPanel({
   onCite,
   onChange,
   onError,
+  hideEmpty = false,
 }: {
   ws: Workspace;
   onCite: (uid: string) => void;
   onChange: (actions: WsAction[]) => void;
   onError: (message: string) => void;
+  hideEmpty?: boolean;
 }) {
   const t = useT();
   const [showAll, setShowAll] = useState(false);
@@ -468,7 +470,7 @@ export function ActionItemsPanel({
         </div>
       ) : null}
 
-      {visible.length === 0 ? (
+      {visible.length === 0 ? hideEmpty && !ws.actions.length ? null : (
         <p className="py-10 text-center text-[0.875rem] text-[var(--muted)]">
           {ws.actions.length ? t("mtg.actions.allHandled") : t("mtg.actions.emptyNeeded")}
         </p>

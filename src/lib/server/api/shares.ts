@@ -8,8 +8,10 @@ import { field, publicRoute, readJson, route } from "../http";
 import { enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { notify } from "../notify";
 import { problem } from "../problem";
-import { SHARE_ACCESS, VIEW_LEVELS, asViewLevel, viewAllows, type ShareAccess, type ViewLevel } from "../sharing";
+import { SHARE_ACCESS, VIEW_LEVELS, asViewLevel, readViewLevel, viewAllows, type ShareAccess, type ViewLevel } from "../sharing";
 import { BUCKETS, signRead } from "../storage";
+import { readSession, type SessionRow } from "../sessions";
+import { readMeetingPreview } from "../meeting-preview";
 
 /**
  * Sharing and clips. FR-MTG-005, FR-MTG-007.
@@ -224,6 +226,22 @@ export const GET_sharing = route(async ({ principal, params }) => {
   const session = await readableSession(principal.userId, params.id);
   return sharingState(principal, session);
 });
+
+export async function getMeetingPreview(principal: Principal, sessionId: string) {
+  const { session, view } = await withUser(principal.userId, async db => {
+    const session = await readSession(db, sessionId);
+    const view = await readViewLevel(db, sessionId);
+    if (!view) throw problem.notFound("session");
+    return { session, view };
+  });
+  // Tenant predicate: the session and workspace just authorized through RLS;
+  // the projection applies the reader's current view, including on every poll.
+  return withService(db => readMeetingPreview(db, session, view));
+}
+
+export const GET_preview = route(async ({ principal, params }) => Response.json(
+  await getMeetingPreview(principal, params.id), { headers: { "cache-control": "private, no-store" } },
+));
 
 // ---------------------------------------------------------------------------
 // PUT /sessions/:id/sharing — general access and view level
@@ -624,17 +642,13 @@ export const GET_publicShare = publicRoute(async ({ params }) => {
     );
     if (!share) return null;
 
-    const session = await db.maybe<{
-      title: string;
-      started_at: Date | null;
-      language: string;
-      media_key: string | null;
-      playback_key: string | null;
-      has_video: boolean;
+    const session = await db.maybe<SessionRow & {
       share_access: string;
       share_view: string;
     }>(
-      `select title, started_at, language, media_key, playback_key, has_video, share_access, share_view
+      `select id, workspace_id, title, started_at, ended_at, created_at, source, status,
+              leave_requested_at, provider_completed_at, external_bot_id, live_transcript_enabled,
+              language, media_key, playback_key, has_video, share_access, share_view
          from app.sessions
         where id = $1 and workspace_id = $2 and deleted_at is null`,
       [share.session_id, share.workspace_id],
@@ -645,6 +659,9 @@ export const GET_publicShare = publicRoute(async ({ params }) => {
     const view = asViewLevel(session.share_view);
     const transcript = viewAllows(view, "transcript");
     const clip = share.range_start_ms !== null && share.range_end_ms !== null;
+    const preview = !clip && ["bot", "browser"].includes(session.source)
+      && !["ready", "cancelled", "deleted"].includes(session.status)
+      ? await readMeetingPreview(db, session, view) : null;
     const utterances = transcript
       ? await db.query<{
           id: string;
@@ -698,6 +715,7 @@ export const GET_publicShare = publicRoute(async ({ params }) => {
       share,
       session,
       view,
+      preview,
       utterances: utterances?.rows ?? [],
       participants: participants?.rows ?? [],
       summary,
@@ -722,13 +740,15 @@ export const GET_publicShare = publicRoute(async ({ params }) => {
     mediaUrl = key ? await signRead(data.session.playback_key ? BUCKETS.playback : BUCKETS.raw, key) : null;
   }
 
-  return {
+  return Response.json({
     title: data.share.title || data.session.title,
     session_title: data.session.title,
     started_at: data.session.started_at,
     language: data.session.language,
     expires_at: data.share.expires_at,
     view: data.view,
+    status: data.session.status,
+    preview: data.preview,
     range: clip ? { start_ms: data.share.range_start_ms, end_ms: data.share.range_end_ms } : null,
     clip_status: clip && viewAllows(data.view, "full") ? (data.share.clip_status ?? "unavailable") : null,
     media_url: mediaUrl,
@@ -737,5 +757,5 @@ export const GET_publicShare = publicRoute(async ({ params }) => {
     actions: data.actions,
     utterances: data.utterances,
     participants: data.participants,
-  };
+  }, { headers: { "cache-control": "private, no-store" } });
 });
