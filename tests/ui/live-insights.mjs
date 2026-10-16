@@ -27,6 +27,7 @@ const compiled = await build({
           segments: [], status: 'capturing', started_at: new Date(Date.now()-720000).toISOString(),
           ended_at: null, replace: true, fail: false, metrics: true
         };
+        window.noteRequests = 0;
         const store = { signedIn:true, user:{id:'owner-test',displayName:'Owner'}, theme:'light', refreshSessions:async()=>{}, set:()=>{} };
         export const useStore=()=>store;
         export const API='/api/v1';
@@ -37,6 +38,7 @@ const compiled = await build({
             const detail=meetingFixture(f.status==='ready'?'audio':'live');
             detail.session.status=f.status;
             detail.session.started_at=f.started_at;
+            detail.session.saving_recording=f.status==='capturing' && !!(f.leave_requested_at || f.provider_completed_at);
             return detail;
           }
           if(path==='/folders'||path==='/tags'||path.endsWith('/shares')) return {data:[]};
@@ -46,7 +48,10 @@ const compiled = await build({
               ...(f.metrics ? {insights:liveInsights(f.segments,f)} : {})};
           }
           if(path.endsWith('/assistant/notes')) return {notes:null,updating:false};
-          if(path.endsWith('/assistant/events')) throw new ApiError('plan_required');
+          if(path.endsWith('/assistant/events')) {
+            window.noteRequests++;
+            return {notes:{summary:'The team reviewed the next steps.',key_points:[],decisions:[],action_items:[],open_questions:[],as_of_ms:60000,updated_at:new Date().toISOString(),revision:1},updating:false};
+          }
           if(path.endsWith('/silences')) return {status:'ready',silences:[]};
           throw new Error('Unexpected fixture request: '+path);
         }
@@ -171,15 +176,58 @@ try {
     await page.reload();
     await page.getByRole("tab").last().click();
     await expect(alice).toContainText("0:30");
-    await page.evaluate(() => {
-      window.testLive.metrics = true;
-      window.testLive.status = "captured";
-      window.testLive.ended_at = new Date(Date.parse(window.testLive.started_at) + 800000).toISOString();
-    });
+    await page.evaluate(() => { window.testLive.metrics = true; });
+    await page.clock.runFor(1600);
+    await page.evaluate(({marker, detailFirst}) => {
+      // Reproduce the real lifecycle: still "capturing", no ended_at, but
+      // the bot has stopped and its recording is waiting to be stored.
+      window.testLive[marker] = new Date(Date.parse(window.testLive.started_at) + 800000).toISOString();
+      if (detailFirst) {
+        window.testLive.fail = true;
+        window.testSource.dispatchEvent(new MessageEvent("status", { data: JSON.stringify({status:"capturing"}) }));
+        window.testSource.dispatchEvent(new MessageEvent("status", { data: JSON.stringify({status:"capturing",saving_recording:true}) }));
+      }
+    }, {marker: locale === "en" ? "leave_requested_at" : "provider_completed_at", detailFirst: width < 1280});
+    if (width < 1280) {
+      await expect(panel.getByRole("status")).toHaveCount(0);
+      const frozen = await figures.first().textContent();
+      await page.clock.runFor(5000);
+      await expect(figures.first()).toHaveText(frozen);
+      await page.evaluate(() => { window.testLive.fail = false; });
+    }
     await page.clock.runFor(1600);
     await expect(figures.first()).toHaveText("13:20");
     await expect(panel.getByRole("status")).toHaveCount(0);
+    // The live feed may see the stop before the slower meeting detail stream.
+    await page.getByRole("tab").first().click();
+    await expect(page.locator('#live-notes-heading').locator('..').locator('..').getByRole('status')).toHaveText(
+      locale === "en" ? "Draft saved" : "\u05d8\u05d9\u05d5\u05d8\u05d4 \u05e9\u05de\u05d5\u05e8\u05d4",
+    );
+    const noteRequests = await page.evaluate(() => window.noteRequests);
+    await page.evaluate(() => {
+      window.testSource.dispatchEvent(new MessageEvent("status", { data: JSON.stringify({status:"capturing"}) }));
+      window.testSource.dispatchEvent(new MessageEvent("status", { data: JSON.stringify({status:"capturing",saving_recording:true}) }));
+      sessionStorage.setItem("live-fixture", JSON.stringify(window.testLive));
+    });
+    if (locale === "en") await expect(page.getByText("Saving the recording", { exact: true })).toBeVisible();
+    await page.getByRole("tab").last().click();
+    await page.clock.runFor(35_000);
+    assert.equal(await page.evaluate(() => window.noteRequests), noteRequests, "saving must not request new live notes");
+    await expect(figures.first()).toHaveText("13:20");
+    await expect(page.locator('#meeting-transcript h2')).not.toContainText(locale === "en" ? "Live" : "\u05d7\u05d9");
+    await page.screenshot({ path: `${output}/${locale}-${width}-saving.png`, fullPage: true });
+    await page.reload();
+    await page.getByRole("tab").last().click();
+    await expect(figures.first()).toHaveText("13:20");
+    await expect(panel.getByRole("status")).toHaveCount(0);
     await page.clock.runFor(5000);
+    await expect(figures.first()).toHaveText("13:20");
+
+    await page.evaluate(() => {
+      window.testLive.status = "captured";
+      window.testLive.ended_at = new Date(Date.parse(window.testLive.started_at) + 900000).toISOString();
+    });
+    await page.clock.runFor(1600);
     await expect(figures.first()).toHaveText("13:20");
 
     await page.evaluate(() => {
@@ -189,7 +237,7 @@ try {
     await expect(figures.nth(1)).toHaveText("4");
     await expect(figures.first()).toHaveText("0:30");
     assert.deepEqual(errors, []);
-    console.log(`PASS ${locale} ${width}: live totals, pace, corrections, clock, reconnect, history, final handoff`);
+    console.log(`PASS ${locale} ${width}: live totals, corrections, saving freezes clock and notes, reload, final handoff`);
     await page.close();
   }
 } finally {

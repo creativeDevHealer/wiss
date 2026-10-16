@@ -145,6 +145,13 @@ test("live feed totals cover the full meeting and refresh corrections outside th
   assert.equal(corrected.insights?.longestMonologue?.durationMs, 520_000);
   assert.deepEqual((await readLiveFeed(db, session, true)).insights?.speakers, corrected.insights?.speakers, "reloading recovers full totals");
   assert.equal((await readLiveFeed(db, session, false)).insights, undefined);
+  for (const marker of ["leave_requested_at", "provider_completed_at"] as const) {
+    const saving = { ...session, [marker]: new Date(new Date(session.started_at!).getTime() + 600_000) };
+    const feed = await readLiveFeed(db, saving, true);
+    assert.equal(feed.insights?.running, false, "saving is not live capture");
+    assert.equal(feed.insights?.elapsedMs, 600_000, "storage time is excluded");
+    assert.equal((await readLiveFeed(db, saving, true)).insights?.elapsedMs, 600_000);
+  }
 });
 
 test("live webhook refuses unauthenticated, oversized and malformed bodies without a database", async () => {

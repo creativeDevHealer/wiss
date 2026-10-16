@@ -64,3 +64,32 @@ test("unknown speakers remain unattributed; blank captions do not add speakers o
   assert.equal(out.speakers[0].label, null);
   assert.equal(out.longestMonologue, null);
 });
+
+test("saving a recording freezes the clock even while status is still capturing", () => {
+  for (const marker of ["leave_requested_at", "provider_completed_at"] as const) {
+    const saving = { ...session, [marker]: new Date(start + 60_000) };
+    const first = liveInsights(segments, saving, start + 90_000);
+    assert.equal(first.running, false, marker);
+    assert.equal(first.elapsedMs, 60_000, marker);
+    assert.equal(liveElapsedMs(first, 1000, 31_000, true), 60_000);
+    assert.deepEqual(liveInsights(segments, saving, start + 600_000), first, "repeated polls and reloads exclude saving time");
+  }
+});
+
+test("later completion and storage timestamps do not extend a stopped meeting", () => {
+  const saving = {
+    ...session, leave_requested_at: new Date(start + 60_000),
+    provider_completed_at: new Date(start + 90_000),
+  };
+  const first = liveInsights(segments, saving, start + 120_000);
+  const captured = liveInsights(segments, {
+    ...saving, status: "captured", ended_at: new Date(start + 300_000),
+  }, start + 600_000);
+  assert.equal(first.elapsedMs, 60_000);
+  assert.equal(captured.elapsedMs, first.elapsedMs);
+  assert.equal(captured.running, false);
+  // Delayed captions may correct speech totals, but cannot restart the clock.
+  const late = liveInsights([{ ...segments[0], end_ms: 75_000 }], saving, start + 600_000);
+  assert.equal(late.elapsedMs, 60_000);
+  assert.equal(late.running, false);
+});

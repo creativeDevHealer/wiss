@@ -195,7 +195,10 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   // the questions read them exactly as they will read the transcript of record.
   const liveLines = useMemo(() => liveUtterances(live.lines, ws.participants), [live.lines, ws.participants]);
   const lines = showLive ? liveLines : ws.utterances;
-  const insightsLive = showLive && capturing && (live.status === null || ["joining", "waiting_room", "capturing"].includes(live.status));
+  const captureActive = capturing && !ws.savingRecording
+    && (live.status === null || ["joining", "waiting_room", "capturing"].includes(live.status))
+    && (live.status !== "capturing" || live.insights?.running !== false);
+  const insightsLive = showLive && captureActive;
   const insightsSource = useMemo(
     () => ({ participants: ws.participants, utterances: lines, durationSeconds: ws.durationSeconds,
       liveInsights: showLive ? live.insights : null, elapsedMs: live.elapsedMs }),
@@ -719,8 +722,8 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
                   the summary of record replaces them once the recording is processed. */}
               {tab === "summary" && showLive && ws.canWrite ? (
                 <div className="space-y-5">
-                  <LiveMeetingNotes sessionId={ws.id} lines={live.lines} active={capturing}
-                    liveState={live.state === "error" ? "unavailable" : capturing ? "listening" : "off"} />
+                  <LiveMeetingNotes sessionId={ws.id} lines={live.lines} active={captureActive}
+                    liveState={!captureActive ? "off" : live.state === "error" ? "unavailable" : "listening"} />
                 </div>
               ) : null}
               {tab === "summary" && !(showLive && ws.canWrite) && (
@@ -757,7 +760,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               <h2 className="flex items-center gap-2 text-[0.9375rem] font-bold text-[var(--ink)]">
                 <FileText size={18} className="text-[var(--accent-brand)]" />
                 {t("mtg.common.transcript")}
-                {showLive ? (
+                {showLive && captureActive ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-danger-soft)] px-2 py-0.5 text-[0.6875rem] font-bold text-[var(--color-danger)]">
                     <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-[var(--color-danger)]" />
                     {t("mtg.insights.live")}
@@ -780,7 +783,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
               focus={focus}
               language={ws.language}
               live={showLive}
-              empty={showLive ? (
+              empty={showLive && captureActive ? (
                 <p role="status" className="flex items-center gap-2 px-4 py-3 text-[0.75rem] text-[var(--muted)]">
                   {live.state === "error" ? t("cap.liveAssistant.transcript.unavailable") : <><Spinner size={12} /> {t("cap.liveAssistant.transcript.listening")}</>}
                 </p>
