@@ -84,7 +84,9 @@ function row(p: Palette, html: string, style: string): string {
   return `<tr><td style="text-align:${p.align};direction:${p.dir};${style}">${html}</td></tr>`;
 }
 
-function shell(p: Palette, lang: string, preheader: string, body: string, footer: string, flush = false): string {
+function shell(p: Palette, lang: string, preheader: string, body: string, footer: string, flush = false, appUrl = env.appUrl): string {
+  const logoUrl = new URL("/brand/email-logo-white.png", appUrl).href;
+  const content = body + footer;
   return `<!doctype html>
 <html dir="${p.dir}" lang="${lang}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -92,9 +94,11 @@ function shell(p: Palette, lang: string, preheader: string, body: string, footer
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef3f1;padding:24px 0;">
 <tr><td align="center">
-<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff;border:1px solid #dce6e2;border-radius:8px;padding:${flush ? "0" : "32px"};font-family:'Talent FS','Segoe UI','Arial Hebrew','Noto Sans Hebrew',Arial,Helvetica,sans-serif;overflow:hidden;">
-${body}
-${footer}
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff;border:1px solid #dce6e2;border-radius:8px;padding:0;font-family:'Talent FS','Segoe UI','Arial Hebrew','Noto Sans Hebrew',Arial,Helvetica,sans-serif;overflow:hidden;">
+<tr><td style="padding:22px 32px 18px 32px;background:#2563eb;border-radius:8px 8px 0 0;text-align:${p.align};direction:${p.dir};">
+  <img src="${escapeHtml(logoUrl)}" width="140" height="56" alt="Wiss.ai" style="display:block;height:auto;border:0;outline:none;text-decoration:none;margin:${p.dir === "rtl" ? "0 0 0 auto" : "0 auto 0 0"};">
+</td></tr>
+${flush ? content : `<tr><td style="padding:32px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${content}</table></td></tr>`}
 </table>
 </td></tr></table>
 </body></html>`;
@@ -191,7 +195,6 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
   const participants = input.participants.map((name) => name.trim()).filter(Boolean);
   const participantLabel = participants.slice(0, 6).join(", ") + (participants.length > 6 ? ` +${participants.length - 6}` : "");
   const meta = [when, input.durationLabel].filter(Boolean).join(" · ");
-  const logoUrl = `${input.deepLink.split("/meetings/")[0]}/brand/email-logo-white.png`;
 
   const actionLine = (a: SummaryActionItem, html: boolean) => {
     const esc = html ? isolateRuns : (s: string) => s;
@@ -218,9 +221,6 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
     : "";
 
   const body =
-    `<tr><td style="padding:22px 32px 18px 32px;background:#2563eb;text-align:${p.align};direction:${p.dir};">
-      <img src="${escapeHtml(logoUrl)}" width="140" height="56" alt="Wiss.ai" style="display:block;height:auto;border:0;outline:none;text-decoration:none;margin:${input.rtl ? "0 0 0 auto" : "0 auto 0 0"};">
-    </td></tr>` +
     row(p, escapeHtml(t.eyebrow), "padding:28px 32px 8px 32px;font-size:12px;font-weight:bold;color:#2563eb;text-transform:uppercase;letter-spacing:0.08em;") +
     row(p, isolateRuns(title), "padding:0 32px 4px 32px;font-size:24px;line-height:1.25;font-weight:bold;color:#0f172a;") +
     (meta ? row(p, `<bdi>${escapeHtml(meta)}</bdi>`, "padding:0 32px 8px 32px;font-size:13px;color:#64748b;") : "") +
@@ -271,7 +271,7 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
     .join("\n")
     .trim();
 
-  return { html: shell(p, input.rtl ? "he" : "en", input.overview.slice(0, 120), body, footer, true), text, subject: title };
+  return { html: shell(p, input.rtl ? "he" : "en", input.overview.slice(0, 120), body, footer, true, input.deepLink), text, subject: title };
 }
 
 export interface NoticeEmailInput {
@@ -293,7 +293,7 @@ export function renderNoticeEmail(input: NoticeEmailInput): { html: string; text
       .join("") +
     (input.cta ? button(p, input.cta.label, input.cta.url) : "");
   const footer =
-    row(p, escapeHtml(input.footer.text), "padding-top:28px;font-size:12px;color:#94a3b8;") +
+    (input.footer.text ? row(p, escapeHtml(input.footer.text), "padding-top:28px;font-size:12px;color:#94a3b8;") : "") +
     (input.footer.linkUrl && input.footer.linkLabel
       ? row(
           p,

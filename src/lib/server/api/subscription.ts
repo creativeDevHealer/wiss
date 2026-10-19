@@ -9,7 +9,7 @@ import { problem } from "../problem";
 import { readPlan, requestAutoRecharge } from "../quota";
 import { ensurePlanPrice } from "../pspPrices";
 import { psp } from "../adapters/psp";
-import { email, emailConfigured } from "../adapters/delivery";
+import { email, emailConfigured, renderNoticeEmail } from "../adapters/delivery";
 
 /**
  * Self-service subscription management, the billing profile, refunds, extra
@@ -67,10 +67,6 @@ export function formatDateHe(d: Date): string {
     month: "2-digit",
     year: "numeric",
   }).format(d);
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
 const minuteBucket = () => Math.floor(Date.now() / 60_000);
@@ -417,15 +413,18 @@ export async function sendTrialReminder(
     `שלום,\n\nתקופת הניסיון של ${row.display_name} מסתיימת ב־${date}. ` +
     `באותו יום יחויב אמצעי התשלום השמור ב־${amountText} (כולל מע״מ), ומאז ${cadence}.\n\n` +
     `לא רוצים להמשיך? אפשר לבטל עד מועד החיוב, ולא יחויב דבר: ${manageUrl}\n`;
-  const html = `<!doctype html>
-<html dir="rtl" lang="he"><body style="margin:0;padding:24px;background:#f5f7fa">
-<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;padding:24px;font-family:Arial,Helvetica,sans-serif;direction:rtl;text-align:right;color:#1f2933;font-size:15px;line-height:1.7">
-<p style="margin:0 0 12px">שלום,</p>
-<p style="margin:0 0 12px">תקופת הניסיון של <bdi>${escapeHtml(row.display_name)}</bdi> מסתיימת ב־<bdi>${date}</bdi>.
-באותו יום יחויב אמצעי התשלום השמור ב־<strong><bdi>${escapeHtml(amountText)}</bdi></strong> (כולל מע״מ), ומאז ${cadence}.</p>
-<p style="margin:0 0 20px">לא רוצים להמשיך? אפשר לבטל עד מועד החיוב, ולא יחויב דבר.</p>
-<p style="margin:0"><a href="${escapeHtml(manageUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px">לניהול המנוי</a></p>
-</div></body></html>`;
+  const { html } = renderNoticeEmail({
+    title: subject,
+    lines: [
+      "שלום,",
+      `תקופת הניסיון של ${row.display_name} מסתיימת ב־${date}. ` +
+        `באותו יום יחויב אמצעי התשלום השמור ב־${amountText} (כולל מע״מ), ומאז ${cadence}.`,
+      "לא רוצים להמשיך? אפשר לבטל עד מועד החיוב, ולא יחויב דבר.",
+    ],
+    cta: { label: "לניהול המנוי", url: manageUrl },
+    rtl: true,
+    footer: { text: "" },
+  });
 
   // The trial end is in the key, so a retry cannot send twice and a new trial end sends anew.
   const key = `trial-reminder:${row.psp_subscription_id ?? workspaceId}:${row.trial_end.toISOString()}`;

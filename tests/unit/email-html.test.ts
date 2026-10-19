@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isolateRuns, renderSummaryEmail } from "../../src/lib/server/adapters/delivery";
+import { isolateRuns, renderNoticeEmail, renderSummaryEmail } from "../../src/lib/server/adapters/delivery";
+import { env } from "../../src/lib/server/env";
 import { resolveChannels } from "../../src/components/delivery/events";
 
 test("an apostrophe stays a whole entity, not one split by a <bdi>", () => {
@@ -35,10 +36,38 @@ test("summary email includes Wiss branding and meeting details", () => {
   assert.equal(rendered.subject, "UI and AI Model Updates with Deployment Discussion");
   assert.match(rendered.html, /brand\/email-logo-white\.png/);
   assert.match(rendered.html, /alt="Wiss\.ai"/);
+  assert.equal((rendered.html.match(/<img /g) ?? []).length, 1);
+  assert.ok(rendered.html.includes('src="https://app.wiss.ai/brand/email-logo-white.png"'));
   assert.match(rendered.html, /Meeting with/);
   assert.match(rendered.html, /Aiden Lee/);
   assert.match(rendered.html, /Adir Cohen/);
   assert.match(rendered.text, /When: 16\/10\/2026 10:30/);
+});
+
+test("notice emails share one branded header in both directions, including without a CTA", () => {
+  for (const rtl of [false, true]) {
+    for (const withCta of [false, true]) {
+      const rendered = renderNoticeEmail({
+        title: "Reminder: Meeting starts soon",
+        lines: ["Dev Weekly Meeting | 17:00", "Aiden & Adir"],
+        cta: withCta ? { label: "View details", url: "https://app.wiss.ai/meetings/example" } : null,
+        rtl,
+        footer: { text: "Email notifications are enabled.", linkLabel: "Manage notifications", linkUrl: "https://app.wiss.ai/settings?tab=notifications" },
+      });
+      const logo = new URL("/brand/email-logo-white.png", env.appUrl).href;
+      assert.ok(rendered.html.includes(`src="${logo}"`));
+      assert.equal((rendered.html.match(/<img /g) ?? []).length, 1);
+      assert.ok(rendered.html.includes(`dir="${rtl ? "rtl" : "ltr"}"`));
+      assert.ok(rendered.html.includes(`margin:${rtl ? "0 0 0 auto" : "0 auto 0 0"};`));
+      assert.match(rendered.html, /font-family:'Talent FS'/);
+      assert.match(rendered.html, /background:#2563eb/);
+      assert.match(rendered.html, /Aiden<\/bdi> &amp; <bdi>Adir/);
+      assert.match(rendered.html, /Manage notifications/);
+      assert.equal(rendered.html.includes('href="https://app.wiss.ai/meetings/example"'), withCta);
+      assert.match(rendered.text, /Dev Weekly Meeting \| 17:00/);
+      assert.equal(rendered.subject, "Reminder: Meeting starts soon");
+    }
+  }
 });
 
 test("every escaped character survives intact", () => {
