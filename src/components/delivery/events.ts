@@ -35,7 +35,7 @@ export interface NotificationEvent {
 }
 
 export const NOTIFICATION_EVENTS: NotificationEvent[] = [
-  { key: "summary_ready", titles: ["session.ready"], defaults: { email: true, inApp: true } },
+  { key: "summary_ready", titles: ["session.ready"], defaults: { email: false, inApp: true } },
   { key: "transcript_ready", titles: ["session.transcribed"], defaults: { email: true, inApp: true } },
   {
     key: "bot_joined",
@@ -107,10 +107,12 @@ export function channelEnabled(
  * billing.trial_ending is the statutory pre-charge reminder (FR-BIL-016):
  * billing mails it itself, even to someone who switched billing email off, so
  * notify() must not send a second copy. Its in-app row follows preferences.
+ * session.ready is the summary delivery itself (notify.ts/scheduleDelivery),
+ * which carries the actual summary, recipients, and unsubscribe flow.
  * session.shared is the share invitation (workers/shareInvite.ts), which
  * reads the same "shared with you" switch itself.
  */
-const EMAILED_ELSEWHERE = new Set(["billing.trial_ending", "session.shared"]);
+const EMAILED_ELSEWHERE = new Set(["billing.trial_ending", "session.ready", "session.shared"]);
 
 /** Which channels a notification with this title goes to, for this user. FR-NOT-003 */
 export function resolveChannels(

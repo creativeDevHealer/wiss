@@ -84,15 +84,15 @@ function row(p: Palette, html: string, style: string): string {
   return `<tr><td style="text-align:${p.align};direction:${p.dir};${style}">${html}</td></tr>`;
 }
 
-function shell(p: Palette, lang: string, preheader: string, body: string, footer: string): string {
+function shell(p: Palette, lang: string, preheader: string, body: string, footer: string, flush = false): string {
   return `<!doctype html>
 <html dir="${p.dir}" lang="${lang}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f4f6f8;">
+<body style="margin:0;padding:0;background:#eef3f1;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(preheader)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f8;padding:24px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef3f1;padding:24px 0;">
 <tr><td align="center">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;padding:32px;font-family:Arial,Helvetica,sans-serif;">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff;border:1px solid #dce6e2;border-radius:8px;padding:${flush ? "0" : "32px"};font-family:'Talent FS','Segoe UI','Arial Hebrew','Noto Sans Hebrew',Arial,Helvetica,sans-serif;overflow:hidden;">
 ${body}
 ${footer}
 </table>
@@ -115,7 +115,7 @@ function section(p: Palette, heading: string, items: string[]): string {
 
 function button(p: Palette, label: string, url: string): string {
   return `<tr><td style="padding-top:28px;text-align:${p.align};">
-    <a href="${escapeHtml(url)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:8px;font-size:14px;">${escapeHtml(label)}</a>
+    <a href="${escapeHtml(url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:8px;font-size:14px;">${escapeHtml(label)}</a>
   </td></tr>`;
 }
 
@@ -129,7 +129,9 @@ export interface SummaryActionItem {
 export interface SummaryEmailInput {
   title: string;
   dateLabel: string;
+  timeLabel?: string | null;
   durationLabel: string;
+  participants: string[];
   overview: string;
   keyPoints: string[];
   decisions: string[];
@@ -156,7 +158,11 @@ export type SummaryEmail = SummaryEmailInput;
 function summaryLabels(locale: Locale) {
   const k = (key: string) => translate(locale, `cap.mail.summary.${key}`);
   return {
+    eyebrow: k("eyebrow"),
     fallbackTitle: k("fallbackTitle"),
+    meetingWith: k("meetingWith"),
+    when: k("when"),
+    duration: k("duration"),
     overview: k("overview"),
     keyPoints: k("keyPoints"),
     decisions: k("decisions"),
@@ -181,7 +187,11 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
   const p = palette(input.rtl);
   const t = summaryLabels(input.rtl ? "he" : "en");
   const title = input.title.trim() || t.fallbackTitle;
-  const meta = [input.dateLabel, input.durationLabel].filter(Boolean).join(" · ");
+  const when = [input.dateLabel, input.timeLabel].filter(Boolean).join(" ");
+  const participants = input.participants.map((name) => name.trim()).filter(Boolean);
+  const participantLabel = participants.slice(0, 6).join(", ") + (participants.length > 6 ? ` +${participants.length - 6}` : "");
+  const meta = [when, input.durationLabel].filter(Boolean).join(" · ");
+  const logoUrl = `${input.deepLink.split("/meetings/")[0]}/brand/logo-dark.webp`;
 
   const actionLine = (a: SummaryActionItem, html: boolean) => {
     const esc = html ? isolateRuns : (s: string) => s;
@@ -190,9 +200,32 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
     return `${esc(a.text)} — ${owner}${due}`;
   };
 
+  const detailRows = [
+    participantLabel ? [t.meetingWith, participantLabel] : null,
+    when ? [t.when, when] : null,
+    input.durationLabel ? [t.duration, input.durationLabel] : null,
+  ].filter((item): item is string[] => !!item);
+
+  const detailGrid = detailRows.length
+    ? `<tr><td style="padding:18px 32px 4px 32px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dbe7e2;border-radius:8px;background:#f8fbfa;">
+        ${detailRows
+          .map(
+            ([label, value]) =>
+              `<tr><td style="padding:10px 14px;font-size:12px;color:#64748b;text-align:${p.align};direction:${p.dir};width:34%;">${escapeHtml(label)}</td><td style="padding:10px 14px;font-size:14px;color:#0f172a;text-align:${p.align};direction:${p.dir};font-weight:bold;">${isolateRuns(value)}</td></tr>`,
+          )
+          .join("")}
+      </table></td></tr>`
+    : "";
+
   const body =
-    row(p, isolateRuns(title), "font-size:20px;font-weight:bold;color:#0f172a;padding-bottom:4px;") +
-    (meta ? row(p, `<bdi>${escapeHtml(meta)}</bdi>`, "font-size:13px;color:#64748b;padding-bottom:8px;") : "") +
+    `<tr><td style="padding:24px 32px 18px 32px;background:#2563eb;text-align:${p.align};direction:${p.dir};">
+      <img src="${escapeHtml(logoUrl)}" width="92" alt="Wiss" style="display:block;border:0;outline:none;text-decoration:none;margin:${input.rtl ? "0 0 0 auto" : "0 auto 0 0"};">
+    </td></tr>` +
+    row(p, escapeHtml(t.eyebrow), "padding:28px 32px 8px 32px;font-size:12px;font-weight:bold;color:#2563eb;text-transform:uppercase;letter-spacing:0.08em;") +
+    row(p, isolateRuns(title), "padding:0 32px 4px 32px;font-size:24px;line-height:1.25;font-weight:bold;color:#0f172a;") +
+    (meta ? row(p, `<bdi>${escapeHtml(meta)}</bdi>`, "padding:0 32px 8px 32px;font-size:13px;color:#64748b;") : "") +
+    detailGrid +
+    `<tr><td style="padding:0 32px 0 32px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">` +
     (input.overview
       ? row(p, escapeHtml(t.overview), "padding-top:14px;padding-bottom:6px;font-size:13px;font-weight:bold;color:#475569;") +
         row(p, isolateRuns(input.overview), "font-size:15px;line-height:1.7;color:#1f2933;")
@@ -202,14 +235,15 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
     section(p, t.openQuestions, input.openQuestions.map(isolateRuns)) +
     (input.sections ?? []).map((s) => section(p, s.heading, s.items.map(isolateRuns))).join("") +
     section(p, t.actions, input.actionItems.map((a) => actionLine(a, true))) +
-    button(p, t.open, input.deepLink);
+    button(p, t.open, input.deepLink) +
+    `</table></td></tr>`;
 
   const footer =
-    row(p, escapeHtml(t.why), "padding-top:28px;font-size:12px;color:#94a3b8;") +
+    row(p, escapeHtml(t.why), "padding:28px 32px 0 32px;font-size:12px;color:#94a3b8;") +
     row(
       p,
       `<a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#94a3b8;">${escapeHtml(t.unsubscribe)}</a>`,
-      "padding-top:6px;font-size:12px;color:#94a3b8;",
+      "padding:6px 32px 28px 32px;font-size:12px;color:#94a3b8;",
     );
 
   const block = (heading: string, items: string[]) => (items.length ? ["", heading, ...items.map((i) => `- ${i}`)] : []);
@@ -218,6 +252,9 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
   const text = [
     title,
     meta,
+    ...(participantLabel ? ["", `${t.meetingWith}: ${participantLabel}`] : []),
+    ...(when ? [`${t.when}: ${when}`] : []),
+    ...(input.durationLabel ? [`${t.duration}: ${input.durationLabel}`] : []),
     ...(input.overview ? ["", t.overview, input.overview] : []),
     ...block(t.keyPoints, input.keyPoints),
     ...block(t.decisions, input.decisions),
@@ -234,7 +271,7 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
     .join("\n")
     .trim();
 
-  return { html: shell(p, input.rtl ? "he" : "en", input.overview.slice(0, 120), body, footer), text, subject: title };
+  return { html: shell(p, input.rtl ? "he" : "en", input.overview.slice(0, 120), body, footer, true), text, subject: title };
 }
 
 export interface NoticeEmailInput {

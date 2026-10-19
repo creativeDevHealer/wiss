@@ -1254,6 +1254,10 @@ export const captureHe = {
     },
     summary: {
       fallbackTitle: "סיכום פגישה",
+      eyebrow: "סיכום פגישה",
+      meetingWith: "פגישה עם",
+      when: "מתי",
+      duration: "משך",
       overview: "תקציר",
       keyPoints: "נקודות מרכזיות",
       decisions: "החלטות",
@@ -2518,6 +2522,10 @@ export const captureEn: Mirror<typeof captureHe> = {
     },
     summary: {
       fallbackTitle: "Meeting summary",
+      eyebrow: "Meeting summary",
+      meetingWith: "Meeting with",
+      when: "When",
+      duration: "Duration",
       overview: "Overview",
       keyPoints: "Key points",
       decisions: "Decisions",

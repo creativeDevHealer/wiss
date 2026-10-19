@@ -133,9 +133,11 @@ const deliverEmail: Handler = async (payload) => {
       duration_seconds: number | null;
       language: string;
       date_label: string;
+      time_label: string | null;
     }>(
       `select title, duration_seconds, language::text as language,
-              to_char(coalesce(started_at, created_at) at time zone 'Asia/Jerusalem', 'DD/MM/YYYY') as date_label
+              to_char(coalesce(started_at, created_at) at time zone 'Asia/Jerusalem', 'DD/MM/YYYY') as date_label,
+              to_char(started_at at time zone 'Asia/Jerusalem', 'HH24:MI') as time_label
          from app.sessions where id = $1 and workspace_id = $2 and deleted_at is null`,
       [delivery.session_id, delivery.workspace_id],
     );
@@ -162,7 +164,16 @@ const deliverEmail: Handler = async (payload) => {
         order by a.due_date nulls last, a.created_at`,
       [delivery.session_id, delivery.workspace_id],
     );
-    return { session, summary, actions: actions.rows };
+    const participants = await db.query<{ label: string }>(
+      `select distinct on (lower(coalesce(nullif(display_name, ''), email::text)))
+              coalesce(nullif(display_name, ''), email::text) as label
+         from app.participants
+        where session_id = $1 and workspace_id = $2
+          and coalesce(nullif(display_name, ''), email::text) is not null
+        order by lower(coalesce(nullif(display_name, ''), email::text)), is_organiser desc, is_host desc`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    return { session, summary, actions: actions.rows, participants: participants.rows.map((p) => p.label) };
   });
 
   if (!content) {
@@ -205,7 +216,9 @@ const deliverEmail: Handler = async (payload) => {
   const rendered = renderSummaryEmail({
     title: content.session.title,
     dateLabel: content.session.date_label,
+    timeLabel: content.session.time_label,
     durationLabel: formatDuration(content.session.duration_seconds ?? 0, summaryLocale),
+    participants: content.participants,
     overview: content.summary.overview ?? "",
     keyPoints: blockTexts(content.summary.key_points),
     decisions: blockTexts(content.summary.decisions),

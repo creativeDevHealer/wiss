@@ -104,7 +104,7 @@ export const defaultState: AppState = {
   },
   delivery: { email: true, whatsapp: false, phone: "" },
   notifications: {
-    email: { transcript_ready: true, summary_ready: true, meeting_reminder: false },
+    email: { transcript_ready: true, summary_ready: false, meeting_reminder: false },
     inApp: {
       summary_ready: true,
       bot_joined: true,
