@@ -191,7 +191,7 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
   const participants = input.participants.map((name) => name.trim()).filter(Boolean);
   const participantLabel = participants.slice(0, 6).join(", ") + (participants.length > 6 ? ` +${participants.length - 6}` : "");
   const meta = [when, input.durationLabel].filter(Boolean).join(" · ");
-  const logoUrl = `${input.deepLink.split("/meetings/")[0]}/brand/logo-dark.webp`;
+  const logoUrl = `${input.deepLink.split("/meetings/")[0]}/brand/email-logo-white.png`;
 
   const actionLine = (a: SummaryActionItem, html: boolean) => {
     const esc = html ? isolateRuns : (s: string) => s;
@@ -218,8 +218,8 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
     : "";
 
   const body =
-    `<tr><td style="padding:24px 32px 18px 32px;background:#2563eb;text-align:${p.align};direction:${p.dir};">
-      <img src="${escapeHtml(logoUrl)}" width="92" alt="Wiss" style="display:block;border:0;outline:none;text-decoration:none;margin:${input.rtl ? "0 0 0 auto" : "0 auto 0 0"};">
+    `<tr><td style="padding:22px 32px 18px 32px;background:#2563eb;text-align:${p.align};direction:${p.dir};">
+      <img src="${escapeHtml(logoUrl)}" width="140" height="56" alt="Wiss.ai" style="display:block;height:auto;border:0;outline:none;text-decoration:none;margin:${input.rtl ? "0 0 0 auto" : "0 auto 0 0"};">
     </td></tr>` +
     row(p, escapeHtml(t.eyebrow), "padding:28px 32px 8px 32px;font-size:12px;font-weight:bold;color:#2563eb;text-transform:uppercase;letter-spacing:0.08em;") +
     row(p, isolateRuns(title), "padding:0 32px 4px 32px;font-size:24px;line-height:1.25;font-weight:bold;color:#0f172a;") +

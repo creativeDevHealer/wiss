@@ -33,7 +33,8 @@ test("summary email includes Wiss branding and meeting details", () => {
   });
 
   assert.equal(rendered.subject, "UI and AI Model Updates with Deployment Discussion");
-  assert.match(rendered.html, /brand\/logo-dark\.webp/);
+  assert.match(rendered.html, /brand\/email-logo-white\.png/);
+  assert.match(rendered.html, /alt="Wiss\.ai"/);
   assert.match(rendered.html, /Meeting with/);
   assert.match(rendered.html, /Aiden Lee/);
   assert.match(rendered.html, /Adir Cohen/);
