@@ -764,7 +764,7 @@ export const en: Mirror<typeof he> = {
   landing: {
     tryFree: "Try it free",
     languageSwitch: "עברית",
-    heroBadge: "98.5% accurate in Hebrew",
+    heroBadge: "Hebrew transcripts and summaries",
     heroLine1: "Your secret partner",
     heroLine2: "in every Zoom call.",
     heroSub:
@@ -854,25 +854,25 @@ export const en: Mirror<typeof he> = {
       prev: "Previous testimonial",
       next: "Next testimonial",
       one: {
-        name: "Dana Levi",
+        name: "Dana L.",
         role: "Sales manager",
         quote:
           "Before {brand} I would finish every meeting with a page of notes and very little certainty. Now the summary lands in WhatsApp with decisions and tasks, and I can move to the next call with a clear head.",
       },
       two: {
-        name: "Roi Ben David",
+        name: "Roi B.",
         role: "Business consultant",
         quote:
           "The live prompts changed my sales calls. When a client raises an objection, {brand} reminds me of the right point to answer it with — without stopping the call or breaking eye contact.",
       },
       three: {
-        name: "Eitan Cohen",
+        name: "Eitan C.",
         role: "Project manager",
         quote:
           "Search and chat over past meetings save me hours. Instead of opening recordings or asking the team, I just ask {brand} and get an answer grounded in what was said in the meeting.",
       },
       four: {
-        name: "Shira Abramov",
+        name: "Shira A.",
         role: "Recruitment manager",
         quote:
           "In interviews I have to listen to the candidate, not fight with a keyboard. {brand} transcribes Hebrew beautifully, summarises what matters, and sends me tidy follow-up points right after the call.",
@@ -893,11 +893,11 @@ export const en: Mirror<typeof he> = {
       },
       two: {
         q: "What happens when my free meetings run out?",
-        a: "Everything already transcribed and summarised stays with you, open to read, search and share. To keep recording new meetings you pick a plan — the full list and the prices are on the plans page.",
+        a: "The trial includes 5 meetings with no credit card. When your allowance runs out, joining new meetings stops until you upgrade. Current plans and prices are shown above.",
       },
       three: {
-        q: "Does it really understand Hebrew, or is it a clumsy Google translation?",
-        a: "The transcription is Hebrew from the start, not a translation. {brand} handles a sentence that switches into English mid-way, identifies speakers, and lets you correct names and domain terms by hand so the next meeting comes out sharper still.",
+        q: "Are transcripts and summaries in Hebrew?",
+        a: "Yes. Hebrew is the default and speech is transcribed directly. English is also available. For bilingual meetings, choose the main language and review names and specialist terms afterwards.",
       },
       four: {
         q: "Do the other participants know {brand} is recording?",

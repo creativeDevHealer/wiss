@@ -73,6 +73,19 @@ export async function middleware(request: NextRequest) {
 
 async function guard(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const hostname = (request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host)
+    .split(":")[0].toLowerCase();
+  if (hostname === "wiss.co.il" || hostname === "www.wiss.co.il") {
+    if (pathname === "/") {
+      const landing = request.nextUrl.clone();
+      landing.pathname = "/welcome";
+      return NextResponse.rewrite(landing);
+    }
+    // Keep sign-in, OAuth, legal pages and the product on their existing origin.
+    if (!pathname.startsWith("/landing/") && pathname !== "/welcome" && !pathname.includes(".")) {
+      return NextResponse.redirect(new URL(`${pathname}${search}`, "https://app.wiss.co.il"));
+    }
+  }
 
   // Carries forward any cookies Supabase rotates below.
   let response = NextResponse.next({ request });

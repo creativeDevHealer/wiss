@@ -1,0 +1,36 @@
+/* The original landing artwork has a light palette, independent of app theme. */
+.shell {
+  color-scheme: light;
+  --clouds-scrim: linear-gradient(transparent, transparent);
+  --tint-brand: var(--color-brand-50);
+  --tint-brand-strong: var(--color-brand-100);
+  --page: #f6f7f9;
+  --surface: #fff;
+  --sunken: #eef1f6;
+  --line: #e5eaf1;
+  --line-strong: #7c8a9e;
+  --ink: #0f172a;
+  --ink-2: #334155;
+  --muted: #4f5d70;
+  --faint: #5b6b82;
+  --landing-quiet: #67687f;
+  --landing-ink: #30325b;
+  --landing-panel-ink: #0d4290;
+  overflow-x: clip;
+}
+.header {
+  transition: background-color 200ms ease, box-shadow 200ms ease;
+}
+.header[data-scrolled="true"] {
+  background: rgb(255 255 255 / 94%);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 1px 0 rgb(48 50 91 / 8%), 0 6px 24px rgb(48 50 91 / 5%);
+}
+.shell :global(section[id]) { scroll-margin-top: 110px; }
+@media (prefers-reduced-motion: reduce) {
+  .header { transition: none; }
+}
+
+@media (max-width: 639px) {
+  .logo { width: 140px !important; height: 50px !important; }
+}

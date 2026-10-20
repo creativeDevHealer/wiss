@@ -65,7 +65,7 @@ export function LandingFooter() {
             href="/"
             className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
           >
-            <BrandLockup size={34} />
+            <BrandLockup size={34} variant="light" />
           </Link>
 
           <p className="text-center text-[0.875rem] text-[var(--landing-quiet)]">
@@ -79,7 +79,7 @@ export function LandingFooter() {
             {LINKS.map(([href, key]) => (
               <Link
                 key={href}
-                href={href}
+                href={`https://app.wiss.co.il${href}`}
                 className="rounded text-[0.875rem] text-[var(--landing-quiet)] transition-colors hover:text-[var(--landing-ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
               >
                 {t(`landing.footer.${key}` as TKey)}

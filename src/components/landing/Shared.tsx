@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { useT } from "@/lib/i18n/client";
 import { Check } from "@/components/icons";
 
 /**
@@ -135,10 +136,12 @@ export function CtaLink({
   className?: string;
   children: ReactNode;
 }) {
+  const t = useT();
+  const destination = href.startsWith("/") ? `https://app.wiss.co.il${href}?lang=${t.locale}` : href;
   const solid = variant === "solid";
   return (
     <Link
-      href={href}
+      href={destination}
       className={`group relative isolate inline-flex h-[51px] items-center justify-center gap-2 overflow-hidden rounded-[16px] px-7 text-[0.9375rem] tracking-[-0.02em] transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4d6df2] ${
         solid
           ? "bg-[#4d6df2] text-white shadow-[0_10px_26px_-12px_rgba(77,109,242,0.9)] hover:text-white"
