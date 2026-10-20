@@ -851,7 +851,7 @@ export const meetingsHe = {
     upgradeTo: "שדרגו ל-{plan}",
     low: "נותרו {hours} שעות תמלול החודש.",
     // {brand} is passed as the short name ("Wiss") by the dashboard.
-    calendarPrompt: "ניתן לחבר יומנים כדי ש-{brand} יצטרף לפגישות אוטומטית",
+    calendarPrompt: "חיבור יומן להצטרפות אוטומטית לפגישות",
     askCalendarPrompt: "ניתן לחבר יומן כדי ש-{brand} יצטרף אוטומטית לפגישות",
     connect: "חיבור",
     connectGcal: "חיבור Google Calendar",
@@ -1715,7 +1715,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     upgrade: "Upgrade plan",
     upgradeTo: "Upgrade to {plan}",
     low: "Transcription hours left this month: {hours}.",
-    calendarPrompt: "Connect your calendars so {brand} joins your meetings automatically",
+    calendarPrompt: "Connect a calendar to join meetings automatically",
     askCalendarPrompt: "Connect a calendar so {brand} joins your meetings automatically",
     connect: "Connect",
     connectGcal: "Connect Google Calendar",

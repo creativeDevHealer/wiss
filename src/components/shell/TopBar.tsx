@@ -128,7 +128,14 @@ export function TopBar({
     await loadFirst();
     if (unread > 0) {
       setUnread(0);
-      setFeed((f) => (f ? f.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })) : f));
+      setFeed((f) =>
+        f
+          ? f.map((n) => ({
+              ...n,
+              read_at: n.read_at ?? new Date().toISOString(),
+            }))
+          : f,
+      );
       set(
         "notificationFeed",
         notificationFeed.map((n) => ({ ...n, read: true })),
@@ -172,28 +179,9 @@ export function TopBar({
           <Menu size={18} />
         </button>
 
-        <CaptureButton
-          href="/record"
-          icon={<Mic size={15} className="text-[var(--accent-brand)]" />}
-          label={t("cap.topBar.record")}
-        />
-        <CaptureButton
-          onClick={onJoinLink}
-          // The reference marks this one with a small amber dot, not a glyph. It
-          // sits in the same 15px slot as its neighbours' icons, so the three
-          // labels line up; the button's name is still its visible label.
-          icon={
-            <span aria-hidden="true" className="grid size-3.75 shrink-0 place-items-center">
-              <span className="size-1.5 rounded-full bg-[var(--color-amber-cta)] ring-[3px] ring-[color-mix(in_oklab,var(--color-amber-cta)_35%,transparent)]" />
-            </span>
-          }
-          label={t("cap.topBar.link")}
-        />
-        <CaptureButton
-          href="/upload"
-          icon={<Upload size={15} className="text-[var(--color-ok)]" />}
-          label={t("cap.topBar.upload")}
-        />
+        <CaptureButton href="/record" icon={<Mic size={15} className="text-[var(--accent-brand)]" />} label={t("cap.topBar.record")} />
+        <CaptureButton onClick={onJoinLink} icon={<Video size={15} />} label={t("cap.topBar.link")} />
+        <CaptureButton href="/upload" icon={<Upload size={15} />} label={t("cap.topBar.upload")} />
       </div>
 
       <div className="flex items-center gap-1">
@@ -315,17 +303,7 @@ export function TopBar({
   );
 }
 
-function CaptureButton({
-  href,
-  onClick,
-  icon,
-  label,
-}: {
-  href?: string;
-  onClick?: () => void;
-  icon: React.ReactNode;
-  label: string;
-}) {
+function CaptureButton({ href, onClick, icon, label }: { href?: string; onClick?: () => void; icon: React.ReactNode; label: string }) {
   const cls =
     "inline-flex h-8 items-center gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[0.8125rem] font-medium text-[var(--ink)] transition hover:border-[var(--color-brand-300)] hover:bg-[var(--sunken)]";
   if (href)
