@@ -1,3 +1,4 @@
+import {dispatchReservationFixture} from "./dispatch-reservation-fixture";
 import "./env/meetstream-bot";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -68,7 +69,7 @@ async function withDatabase(
         async query(sql: string, params: readonly unknown[] = []) {
           if (/^(begin|commit|rollback)/i.test(sql)) return { rows: [], rowCount: 0 };
           timeline.push(sql.startsWith("select * from jobs.claim") ? `claim ${params[0]}` : sql);
-          const rows = answer(sql, params) ?? [];
+          const rows = answer(sql, params) ?? dispatchReservationFixture(sql) ?? [];
           return { rows, rowCount: rows.length };
         },
         release() {},
@@ -247,7 +248,7 @@ test("sending a bot by link reuses the owner's live session for the same meeting
   ];
   assert.deepEqual(await findLiveBotSession(fakeDb(rows, seen), OWNER, parsed.target), { id: SESSION, status: "joining" });
   // Only this owner's sessions are read: another account may send its own bot.
-  assert.deepEqual(seen[0].params, [OWNER]);
+  assert.deepEqual(seen[0].params, [OWNER, null]);
   assert.match(seen[0].sql, /where owner_user_id = \$1 and source = 'bot'/);
   // A bot that has finished or been asked to leave is not reused: a second send must send one.
   assert.match(seen[0].sql, /provider_completed_at is null and leave_requested_at is null/);

@@ -37,6 +37,7 @@ const ROUTES = {
 
   // --- sessions -----------------------------------------------------------
   "sessions":                       ["api/sessions", { GET: "GET_list" }],
+  "integrations/whatsapp-join": ["api/whatsapp-join", { GET:"GET_whatsappJoin", POST:"POST_whatsappJoin", DELETE:"DELETE_whatsappJoin" }],
   "sessions/dispatch":              ["api/capture", { POST: "POST_dispatch" }],
   "sessions/upload":                ["api/capture", { POST: "POST_upload" }],
   "sessions/record":                ["api/capture", { POST: "POST_record" }],

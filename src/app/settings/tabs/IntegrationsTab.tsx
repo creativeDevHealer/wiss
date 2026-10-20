@@ -1,5 +1,6 @@
 "use client";
 
+import { WhatsappJoinCard } from "@/components/settings/WhatsappJoinCard";
 import { showIntegration, zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
 import { useCallback, useEffect, useState } from "react";
 import { Link2, Settings as SettingsIcon, TriangleAlert, Unplug } from "@/components/icons";
@@ -251,6 +252,8 @@ export function IntegrationsTab() {
           );
         })}
       </SettingsCard>
+
+      <WhatsappJoinCard />
 
       <ConnectCalendarModal open={modal === "gcal"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />
       <ConnectMicrosoftModal open={modal === "microsoft"} onClose={() => setModal(null)} returnTo="/settings?tab=integrations" />

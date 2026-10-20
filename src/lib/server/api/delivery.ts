@@ -448,6 +448,11 @@ export const POST_whatsapp = route(async ({ principal, request }) => {
 
 /** DELETE /delivery/whatsapp — revokes the consent and forgets the number. */
 export const DELETE_whatsapp = route(async ({ principal }) => {
+  // Tenant predicate: both deletes are restricted to principal.userId.
+  await withServiceTx(async db=>{
+    await db.query("delete from app.whatsapp_join_bindings where user_id = $1",[principal.userId]);
+    await db.query("delete from app.whatsapp_join_challenges where user_id = $1",[principal.userId]);
+  });
   await withUser(principal.userId, async (db) => {
     await db.query(
       `update app.consents set revoked_at = now()
@@ -746,7 +751,9 @@ async function erasePhone(e164: string): Promise<{ userId: string; workspaceId: 
   // Service pool: the request is anonymous by design (FR-INT-022); every statement is
   // predicated on this one number — its keyed hash, or a decrypted match on legacy rows.
   const users = await withServiceTx(async (db) => {
-    const matched = new Set<string>();
+    const removed = await db.query<{user_id:string}>("delete from app.whatsapp_join_bindings where phone_hash = $1 returning user_id",[hash]);
+    const matched = new Set<string>(removed.rows.map(r=>r.user_id));
+    if(matched.size) await db.query("delete from app.whatsapp_join_challenges where user_id = any($1::char(26)[])",[[...matched]]);
     const erase = `update app.consents
                       set revoked_at = coalesce(revoked_at, now()), phone_e164_enc = null, phone_hash = null,
                           evidence = evidence || jsonb_build_object('erased_at', now(), 'erased_via', 'public_request')`;

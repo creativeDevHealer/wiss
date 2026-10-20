@@ -60,6 +60,8 @@ export function botDisplayNameFor(ownerName: string | null | undefined): string 
 }
 
 export interface BotDispatchInput {
+  /** Reserved recording budget; provider and worker both enforce it. */
+  maxDurationSeconds?: number;
   joinUrl: string;
   displayName: string;
   sessionId: string;

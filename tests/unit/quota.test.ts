@@ -47,3 +47,33 @@ test("meeting figures: remaining never negative, warning from 80%, exhausted at 
   assert.deepEqual(meetingsState(5, 5), { used: 5, limit: 5, remaining: 0, warning: "exhausted" });
   assert.deepEqual(meetingsState(6, 5), { used: 6, limit: 5, remaining: 0, warning: "exhausted" });
 });
+
+import { botCaptureBudget } from "../../src/lib/server/quota";
+import type { Db } from "../../src/lib/server/db";
+function budgetDb(input: {used?:number; limit?:number|null; reserved?:number|null; available?:number}): Db {
+  return {
+    query:async()=>({rows:[],rowCount:0}),
+    maybe:async(sql:string)=> {
+      if(sql.includes('quota_meetings')) return {meetings_limit:input.limit ?? 5,used:input.used ?? 0};
+      return input.reserved === null ? null : {seconds:input.reserved ?? 7200};
+    },
+    one:async()=>({balance:(input.available ?? 7200)-(input.reserved ?? 7200),own_hold:input.reserved ?? 7200}),
+  } as unknown as Db;
+}
+test('dispatch refuses a sixth meeting even if seconds remain',async()=>{
+  assert.equal(await botCaptureBudget(budgetDb({used:5}), 'workspace','session',7200),0);
+});
+test('dispatch refuses a missing, released, or expired reservation',async()=>{
+  assert.equal(await botCaptureBudget(budgetDb({reserved:null}),'workspace','session',7200),0);
+});
+test('an existing reservation may dispatch when unreserved balance is zero',async()=>{
+  assert.equal(await botCaptureBudget(budgetDb({available:7200,reserved:7200}),'workspace','session',7200),7200);
+});
+test('dispatch never borrows another session reservation or rounds above remaining quota',async()=>{
+  assert.equal(await botCaptureBudget(budgetDb({available:719,reserved:7200}),'workspace','session',7200),660);
+  assert.equal(await botCaptureBudget(budgetDb({available:7200,reserved:600}),'workspace','session',7200),600);
+  assert.equal(await botCaptureBudget(budgetDb({available:59}),'workspace','session',7200),0);
+});
+test('a plan downgrade reduces the dispatch ceiling',async()=>{
+  assert.equal(await botCaptureBudget(budgetDb({reserved:7200}),'workspace','session',2700),2700);
+});
