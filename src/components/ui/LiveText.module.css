@@ -1,0 +1,12 @@
+.arriving {
+  animation: arrive 220ms ease-out;
+}
+
+@keyframes arrive {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arriving { animation: none; }
+}

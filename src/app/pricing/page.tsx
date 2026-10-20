@@ -48,7 +48,7 @@ export default function PricingPage() {
   const currentName = current ? planName(current, plans?.find((p) => p.code === current)?.display_name, t.locale) : null;
 
   return (
-    <div className="min-h-dvh bg-[var(--page)]">
+    <div className="bg-clouds-pricing min-h-dvh">
       <div className="mx-auto max-w-[76rem] px-6 py-8">
         <div className="flex justify-start">
           <Link

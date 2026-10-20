@@ -1,9 +1,13 @@
 "use client";
 
+import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
+import { ConnectCalendarModal, ConnectMicrosoftModal, ConnectZoomModal } from "@/components/modals/connect";
+import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
+import { normalisePlanCode, usePlans } from "@/lib/usePlans";
 import { DashboardSkeleton, RecentMeetingsSkeleton } from "@/components/skeletons";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Close, Mic, Send, TriangleAlert } from "@/components/icons";
+import { CalendarDays, ChevronLeft, ChevronRight, Close, Crown, Mic, Send, TriangleAlert } from "@/components/icons";
 import { PaywallModal } from "@/components/modals";
 import { ButtonLink } from "@/components/ui/Button";
 import { MeetingRow } from "@/components/meetings/MeetingRow";
@@ -76,6 +80,8 @@ interface Quota {
 function DashboardBody() {
   const t = useT();
   const { user, sessions, integrations, ready, refreshSessions } = useStore();
+  const { byCode } = usePlans();
+  const [connectModal, setConnectModal] = useState<"gcal" | "microsoft" | "zoom" | null>(null);
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState<AskResult | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
@@ -148,7 +154,11 @@ function DashboardBody() {
 
   const gcalConnected = integrations.google_calendar.connected;
   const microsoftConnected = integrations.microsoft.connected;
-  const calendarConnected = gcalConnected || microsoftConnected;
+  const zoomConnected = integrations.zoom.connected;
+  const calendarAsk = ready && !(gcalConnected && microsoftConnected && (!zoomAccountConnectionEnabled || zoomConnected));
+  const planCode = normalisePlanCode(user.plan);
+  const upgradeable = planCode !== "business";
+  const showBanner = ready && (calendarAsk || upgradeable);
   const exhausted = !!quota && quota.entitled_seconds > 0 && quota.remaining_seconds <= 0;
   const low = !!quota && !exhausted && quota.entitled_seconds > 0 && quota.remaining_seconds < quota.entitled_seconds * 0.2;
   // "Recent meetings" are meetings you already had — finished or failed — never
@@ -241,8 +251,50 @@ function DashboardBody() {
         </div>
       ) : null}
 
+      {/* Hero: the calendar ask on the start side until a calendar
+          and Zoom are connected — each button leaves once its own service is —
+          and the upgrade on the end side while there is one. */}
+      {showBanner ? (
+        <div className="px-5 pt-5">
+          <div className="bg-clouds flex flex-wrap items-end justify-between gap-3 overflow-hidden rounded-2xl border border-[var(--line)] px-3.5 py-3">
+            {calendarAsk ? (
+              <div>
+                <p className="text-[0.875rem] font-medium text-[var(--ink)]">
+                  {t("mtg.dashboard.calendarPrompt")}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {/* Each button goes once its own service is connected: Google
+                      connected still offers Teams, whose meetings it does not see. */}
+                  {!gcalConnected ? (
+                    <HeroConnect icon={<GCalMark size={17} />} label={t("mtg.dashboard.connectGcal")} onClick={() => setConnectModal("gcal")} />
+                  ) : null}
+                  {!microsoftConnected ? (
+                    <HeroConnect icon={<OutlookMark size={17} />} label={t("mtg.dashboard.connectOutlook")} onClick={() => setConnectModal("microsoft")} />
+                  ) : null}
+                  {zoomAccountConnectionEnabled && !zoomConnected ? (
+                    <HeroConnect icon={<ZoomMark size={17} />} label={t("mtg.dashboard.connectZoom")} onClick={() => setConnectModal("zoom")} />
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            {upgradeable ? (
+              <button
+                type="button"
+                onClick={() => setPaywallOpen(true)}
+                className="ms-auto inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--color-brand-600)] px-3.5 text-[0.875rem] font-medium text-white shadow-[var(--shadow-lift)] transition hover:bg-[var(--color-brand-700)]"
+              >
+                <Crown size={14} variant="Bold" />
+                {planCode === "pro"
+                  ? t("mtg.dashboard.upgrade")
+                  : t.rich("mtg.dashboard.upgradeTo", { plan: <bdi>{byCode("pro")?.display_name ?? "Pro"}</bdi> })}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       <div className="mx-auto max-w-[42rem] px-5">
-        <header className="pb-5 pt-8 text-start">
+        <header className={`pb-5 text-start ${showBanner ? "pt-3" : "pt-8"}`}>
           <h1 className="text-[1.75rem] font-extrabold leading-9 tracking-tight text-[var(--ink)]">
             {t.rich("mtg.dashboard.greeting", {
               name: <bdi>{user.displayName}</bdi>,
@@ -250,19 +302,6 @@ function DashboardBody() {
           </h1>
           <p className="mt-1 text-[0.9375rem] text-[var(--muted)]">{dateLabel}</p>
         </header>
-
-        {!calendarConnected ? (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-4 text-[0.8125rem]">
-            <p className="text-[var(--muted)]">{t("mtg.dashboard.calendarPrompt")}</p>
-            <Link
-              href="/settings?tab=integrations"
-              className="inline-flex items-center gap-1 font-medium text-[var(--accent-brand)] hover:underline"
-            >
-              {t("mtg.dashboard.connect")}
-              <Forward size={14} />
-            </Link>
-          </div>
-        ) : null}
 
         {/* Cross-meeting question box (FR-ASK-001) */}
         <section data-tour="ask" className="surface overflow-hidden">
@@ -397,6 +436,23 @@ function DashboardBody() {
         </section>
       </div>
       <PaywallModal open={paywallOpen} onClose={() => setPaywallOpen(false)} />
+      {/* The same OAuth start as settings and the rail (C18), returning here. */}
+      <ConnectCalendarModal open={connectModal === "gcal"} onClose={() => setConnectModal(null)} returnTo="/dashboard" />
+      <ConnectMicrosoftModal open={connectModal === "microsoft"} onClose={() => setConnectModal(null)} returnTo="/dashboard" />
+      <ConnectZoomModal open={connectModal === "zoom"} onClose={() => setConnectModal(null)} returnTo="/dashboard" />
     </div>
+  );
+}
+
+function HeroConnect({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--on-clouds-chip-line)] bg-[var(--on-clouds-chip)] px-3 text-[0.875rem] font-medium text-[var(--ink)] backdrop-blur transition hover:bg-[var(--on-clouds-chip-hover)]"
+    >
+      {icon}
+      {label}
+    </button>
   );
 }

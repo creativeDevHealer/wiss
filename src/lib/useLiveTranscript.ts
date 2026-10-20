@@ -5,6 +5,7 @@ import { ApiError, api } from "@/lib/store";
 import { liveElapsedMs, type LiveInsights } from "./live-insights";
 import type { MeetingPreview } from "./meeting-preview";
 import type { LiveNotesSnapshot } from "./live-notes";
+import { liveReadCursor, mergeLiveLines } from "./live-lines";
 
 /**
  * Live partial transcript during a browser recording. FR-CAP-024, FR-RTA-001.
@@ -183,7 +184,7 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
           active?: boolean;
           view?: MeetingPreview["view"];
           segments: { id?: string; start_ms: number; end_ms: number; text: string; speaker: string | null }[];
-        }>(shared ? `/sessions/${sessionId}/preview` : `/sessions/${sessionId}/live?after_ms=${Math.max(0, afterRef.current - 30_000)}&insights=1`);
+        }>(shared ? `/sessions/${sessionId}/preview` : `/sessions/${sessionId}/live?after_ms=${liveReadCursor(afterRef.current)}&insights=1`);
         if (cancelled) return;
         setStatus(res.status);
         setState("live");
@@ -199,20 +200,10 @@ export function useSessionLiveTranscript(sessionId: string | null, enabled: bool
         if (res.replace) {
           // A bot meeting's feed is the whole recent transcript each time, with
           // late and corrected lines in place: shown as sent.
-          setLines(res.segments
-            .filter((s) => typeof s.text === "string" && s.text.trim())
-            .map((s) => ({ id: s.id ?? `live-${s.start_ms}`, startMs: s.start_ms, endMs: s.end_ms, text: s.text.trim(), speaker: s.speaker }))
-            .slice(-300));
+          setLines(mergeLiveLines([], res.segments, true, 300));
         } else if (res.segments.length) {
           afterRef.current = Math.max(afterRef.current, ...res.segments.map((s) => s.end_ms));
-          setLines((prev) => {
-            const byId = new Map(prev.map((l) => [l.id, l]));
-            for (const s of res.segments) {
-              const id = s.id ?? `live-${s.start_ms}`;
-              byId.set(id, { id, startMs: s.start_ms, endMs: s.end_ms, text: s.text, speaker: s.speaker });
-            }
-            return [...byId.values()].sort((a, b) => a.startMs - b.startMs).slice(-300);
-          });
+          setLines((prev) => mergeLiveLines(prev, res.segments, false, 300));
         }
         // Past capture there is nothing more to hear.
         if (shared ? ["ready", "failed", "cancelled", "deleted"].includes(res.status)

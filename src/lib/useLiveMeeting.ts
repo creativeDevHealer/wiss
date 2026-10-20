@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssistantInfo, LiveTranscriptLine } from "@/components/record/LiveAssistant";
 import { api, ApiError } from "@/lib/store";
 import type { LiveState } from "@/lib/useLiveTranscript";
+import { liveReadCursor, mergeLiveLines, type LiveSegment } from "@/lib/live-lines";
 
 /**
  * A meeting in progress, as the live views read it: the assistant's view of
@@ -20,14 +21,6 @@ import type { LiveState } from "@/lib/useLiveTranscript";
 /** The in-progress states (cap.live.status.* has a label and detail for each). */
 export const LIVE_STATUSES = new Set(["scheduled", "dispatching", "joining", "waiting_room", "capturing"]);
 
-interface LiveSegment {
-  id?: string;
-  start_ms: number;
-  end_ms?: number;
-  text: string;
-  speaker?: string | null;
-}
-
 export function useLiveMeeting(id: string, returnTo: string) {
   const router = useRouter();
   const [info, setInfo] = useState<AssistantInfo | null>(null);
@@ -35,12 +28,25 @@ export function useLiveMeeting(id: string, returnTo: string) {
   const [lines, setLines] = useState<LiveTranscriptLine[]>([]);
   const [liveState, setLiveState] = useState<LiveState>("off");
   const afterMs = useRef(0);
+  const currentId = useRef(id);
+  currentId.current = id;
+
+  useEffect(() => {
+    afterMs.current = 0;
+    setInfo(null);
+    setLoadError(null);
+    setLines([]);
+    setLiveState("off");
+  }, [id]);
 
   const loadInfo = useCallback(async () => {
     try {
-      setInfo(await api<AssistantInfo>(`/sessions/${encodeURIComponent(id)}/assistant`));
+      const next = await api<AssistantInfo>(`/sessions/${encodeURIComponent(id)}/assistant`);
+      if (currentId.current !== id) return;
+      setInfo(next);
       setLoadError(null);
     } catch (err) {
+      if (currentId.current !== id) return;
       if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
         setInfo(null);
         setLines([]);
@@ -66,7 +72,7 @@ export function useLiveMeeting(id: string, returnTo: string) {
     return () => window.clearInterval(timer);
   }, [id, loadInfo]);
 
-  const live = !!info && LIVE_STATUSES.has(info.status);
+  const live = info?.session_id === id && LIVE_STATUSES.has(info.status);
 
   // C1: new segments after the last one seen.
   useEffect(() => {
@@ -80,7 +86,7 @@ export function useLiveMeeting(id: string, returnTo: string) {
       polling = true;
       try {
         const res = await api<{ status: string; live_available?: boolean; replace?: boolean; segments: LiveSegment[] }>(
-          `/sessions/${encodeURIComponent(id)}/live?after_ms=${afterMs.current}`,
+          `/sessions/${encodeURIComponent(id)}/live?after_ms=${liveReadCursor(afterMs.current)}`,
         );
         if (stopped) return;
         if (res.live_available === false) {
@@ -91,29 +97,13 @@ export function useLiveMeeting(id: string, returnTo: string) {
         }
         const fresh = (res.segments ?? []).filter((s) => typeof s.text === "string" && s.text.trim());
         if (res.replace) {
-          setLines(fresh.map((s) => ({
-            id: s.id ?? `${s.start_ms}|${s.speaker ?? ""}`,
-            startMs: s.start_ms, endMs: s.end_ms ?? s.start_ms,
-            text: s.text.trim(), speaker: s.speaker ?? null,
-          })).slice(-400));
+          setLines(mergeLiveLines([], fresh, true));
           setLiveState("listening");
           return;
         }
         if (fresh.length) {
           afterMs.current = Math.max(afterMs.current, ...fresh.map((s) => s.end_ms ?? s.start_ms));
-          setLines((prev) => {
-            const seen = new Set(prev.map((l) => `${l.startMs}|${l.text}`));
-            const added = fresh
-              .filter((s) => !seen.has(`${s.start_ms}|${s.text.trim()}`))
-              .map((s, i) => ({
-                id: `${s.start_ms}-${prev.length + i}`,
-                startMs: s.start_ms,
-                endMs: s.end_ms ?? s.start_ms,
-                text: s.text.trim(),
-                speaker: s.speaker ?? null,
-              }));
-            return [...prev, ...added].sort((a, b) => a.startMs - b.startMs).slice(-400);
-          });
+          setLines((prev) => mergeLiveLines(prev, fresh));
         }
         setLiveState("listening");
       } catch (err) {

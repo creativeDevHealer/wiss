@@ -415,7 +415,7 @@ export default function UploadPage() {
           role="button"
           tabIndex={0}
           aria-label={t("cap.upload.dropAria")}
-          className={`bg-[var(--surface)] cursor-pointer rounded-2xl border border-dashed px-6 ${hasItems ? "py-8" : "py-12"} text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
+          className={`bg-clouds-soft cursor-pointer rounded-2xl border border-dashed px-6 ${hasItems ? "py-8" : "py-12"} text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
             dragging
               ? "border-[var(--color-brand-500)] bg-[var(--tint-brand)]"
               : "border-[var(--color-brand-200)] hover:border-[var(--color-brand-400)]"
