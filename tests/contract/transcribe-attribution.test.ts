@@ -12,7 +12,7 @@ const OWNER = "01H00000000000000000000003";
 const PARTICIPANT = "01H00000000000000000000004";
 
 /** One second of silence followed by two seconds of audible signal, without a binary fixture. */
-function audio() {
+function audio(silent = false) {
   const rate = 16000;
   const samples = rate * 3;
   const wav = Buffer.alloc(44 + samples * 2);
@@ -21,9 +21,44 @@ function audio() {
   wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
   wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
   wav.write("data", 36); wav.writeUInt32LE(samples * 2, 40);
-  for (let i = rate; i < samples; i++) wav.writeInt16LE(Math.round(6000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+  if (!silent) for (let i = rate; i < samples; i++) wav.writeInt16LE(Math.round(6000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
   return wav;
 }
+
+test("silent recording cannot fall back to provider gibberish or consume transcription quota", async () => {
+  const pools = (globalThis as typeof globalThis & { __wissPools: { api: Pool | null; service: Pool | null } }).__wissPools;
+  const original = { ...pools };
+  let refused = false;
+  const unexpected: string[] = [];
+  const session = { id: SESSION, workspace_id: WORKSPACE, owner_user_id: OWNER, status: "transcribing", source: "bot", language: "he", media_key: "raw.wav", canonical_key: "audio.flac", provider_transcript_key: "provider.json", duration_seconds: 3, speaker_id: false, features: {}, auto_summarise: true };
+  const pool = { async connect() { return {
+    async query(sql: string, params: readonly unknown[] = []) {
+      let rows: unknown[] = [];
+      if (/^(begin|commit|rollback)/i.test(sql) || sql.includes("set_config")) { /* transaction */ }
+      else if (sql.includes("select s.*, p.features")) rows = [session];
+      else if (sql.includes("select w.name as workspace_name")) rows = [{ workspace_name: "Wiss", profile: null, owner: null }];
+      else if (sql.includes("with prior as")) {
+        assert.equal(params[0], SESSION);
+        assert.equal(params[1], "media_empty");
+        assert.match(String(params[2]), /near digital silence/);
+        refused = true;
+      } else { unexpected.push(sql); throw new Error("unexpected write or query"); }
+      return { rows, rowCount: rows.length };
+    }, release() {},
+  }; } } as unknown as Pool;
+  pools.api = pools.service = pool;
+  try {
+    await withFetch([
+      { method: "GET", url: "https://storage.example.test/storage/v1/object/media-raw/provider.json", response: { json: { provider: "skribby", segments: [{ text: "he gibberish", start_ms: 0, end_ms: 3000, speaker: null }], participants: [{ name: "Test host" }] } } },
+      { method: "GET", url: "https://storage.example.test/storage/v1/object/media-canonical/audio.flac", response: { body: audio(true) } },
+    ], async (mock) => {
+      const job: JobRow = { id: 1, queue: QUEUES.asrBatch, payload: { session_id: SESSION }, idempotency_key: "silence-test", attempts: 1, max_attempts: 3 };
+      assert.deepEqual(await transcribeHandlers[QUEUES.asrBatch].run(job.payload, job), { failed: "media_empty" });
+      assert.equal(mock.calls.length, 2, "no transcription-provider request");
+      assert.equal(refused, true);
+    });
+  } finally { Object.assign(pools, original); assert.deepEqual(unexpected, []); }
+});
 
 for (const identify of [true, false]) {
   test(`batch worker removes silence text and ${identify ? "links the sole attendee to their account before summarisation" : "honours disabled speaker identification"}`, async () => {

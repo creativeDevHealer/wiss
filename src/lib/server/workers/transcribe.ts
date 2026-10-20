@@ -22,7 +22,7 @@ import {
 } from "../adapters/asr";
 import { bot, botDisplayNameFor, type ProviderParticipant, type ProviderSegment } from "../adapters/bot";
 import { looksLikeBot } from "../adapters/attendee";
-import { detectSilences, MediaError, toCanonical } from "../media";
+import { detectSilences, isNearDigitalSilence, MediaError, toCanonical } from "../media";
 import { env } from "../env";
 import { normaliseForStorage } from "../hebrew";
 import { calendarAttendees, mergeRoster, writeParticipants } from "../participants";
@@ -206,6 +206,15 @@ const transcribe: Handler = async (payload, job) => {
         return { failed: err.code };
       }
       throw err;
+    }
+
+    // A provider can emit malformed/hallucinated text even for digital
+    // silence. Check the actual recording before ASR or provider fallback;
+    // preserve the media and do not charge quota for an unusable transcript.
+    if (await isNearDigitalSilence(audio)) {
+      const empty = emptyOutcome(session, snapshot, "recording contains no audible audio (near digital silence)");
+      await failSession(sessionId, empty.code, empty.detail);
+      return { failed: empty.code };
     }
 
     const recognised = await recognise(
