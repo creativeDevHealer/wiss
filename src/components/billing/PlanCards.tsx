@@ -1,27 +1,11 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { Briefcase, Check, Crown, FileText, TriangleAlert, Zap } from "@/components/icons";
+import { Check, TriangleAlert } from "@/components/icons";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
-import {
-  ENTERPRISE_YEARLY_PER_MONTH,
-  freePlanLines,
-  planCopy,
-  planHighlights,
-  planName,
-  type PlanAccent,
-} from "@/lib/plans";
-import {
-  annualSaving,
-  bestAnnualSaving,
-  formatAgorot,
-  hasFeature,
-  planPrice,
-  usePlans,
-  type Cycle,
-  type LivePlan,
-} from "@/lib/usePlans";
+import { ENTERPRISE_YEARLY_PER_MONTH, freePlanLines, planCopy, planHighlights, planName, type PlanAccent } from "@/lib/plans";
+import { annualSaving, bestAnnualSaving, formatAgorot, hasFeature, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
 import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { useT } from "@/lib/i18n/client";
 import { api, useStore } from "@/lib/store";
@@ -44,55 +28,22 @@ import { api, useStore } from "@/lib/store";
  * sales conversation, quoted once in lib/plans.ts.
  */
 
-/**
- * Per-plan accent, as in 40.jpg: a coloured top edge, a tint across the whole
- * card, the glyph in a soft badge, matching checks and saving line — Free sky,
- * Pro brand blue with a full ring, Business warm, Enterprise ink. `color-mix`
- * keeps the tints derived from the accent so they follow the theme instead of
- * being written twice.
- */
-const ACCENTS: Record<
-  PlanAccent,
-  {
-    card: string;
-    badge: string;
-    icon: React.ReactNode;
-    check: string;
-    saving: string;
-    cta: "sky" | "primary" | "amber" | "secondary";
-  }
-> = {
-  sky: {
-    card: "border-[var(--line)] border-t-[#7fc4f0] bg-[color-mix(in_oklab,#7fc4f0_7%,var(--sunken))]",
-    badge: "bg-[color-mix(in_oklab,#7fc4f0_22%,var(--surface))] text-[var(--muted)]",
-    icon: <FileText size={13} variant="Bold" />,
-    check: "text-[color-mix(in_oklab,#3d8fd0_38%,var(--surface))]",
-    saving: "text-[var(--accent-brand)]",
-    cta: "sky",
-  },
+/** One brand colour; the featured plan uses a border, not a separate palette. */
+const NEUTRAL_ACCENT = {
+  card: "border-[var(--line)] bg-[var(--surface)]",
+  check: "text-[var(--muted)]",
+  saving: "text-[var(--muted)]",
+  cta: "secondary" as const,
+};
+const ACCENTS = {
+  sky: NEUTRAL_ACCENT,
+  slate: NEUTRAL_ACCENT,
+  amber: NEUTRAL_ACCENT,
   brand: {
-    card: "border-[var(--color-brand-400)] border-t-[var(--color-brand-500)] bg-[color-mix(in_oklab,var(--color-brand-500)_4%,var(--sunken))] shadow-[0_0_0_3px_var(--tint-brand-strong)]",
-    badge: "bg-[color-mix(in_oklab,var(--color-brand-500)_18%,var(--surface))] text-[var(--accent-brand)]",
-    icon: <Zap size={13} variant="Bold" />,
-    check: "text-[color-mix(in_oklab,var(--color-brand-500)_45%,var(--surface))]",
+    card: "border-[var(--color-brand-500)] bg-[var(--surface)]",
+    check: "text-[var(--accent-brand)]",
     saving: "text-[var(--accent-brand)]",
-    cta: "primary",
-  },
-  amber: {
-    card: "border-[color-mix(in_oklab,var(--color-amber-cta)_45%,transparent)] border-t-[var(--color-amber-cta)] bg-[color-mix(in_oklab,var(--color-amber-cta)_5%,var(--sunken))]",
-    badge: "bg-[color-mix(in_oklab,var(--color-amber-cta)_22%,var(--surface))] text-[var(--color-amber-cta)]",
-    icon: <Briefcase size={13} variant="Bold" />,
-    check: "text-[color-mix(in_oklab,var(--color-amber-cta)_45%,var(--surface))]",
-    saving: "text-[var(--color-amber-cta)]",
-    cta: "amber",
-  },
-  slate: {
-    card: "border-[var(--line-strong)] border-t-[var(--ink-2)] bg-[var(--sunken)]",
-    badge: "bg-[color-mix(in_oklab,var(--ink)_10%,var(--surface))] text-[var(--ink-2)]",
-    icon: <Crown size={13} variant="Bold" />,
-    check: "text-[color-mix(in_oklab,var(--ink)_35%,var(--surface))]",
-    saving: "text-[var(--muted)]",
-    cta: "secondary",
+    cta: "primary" as const,
   },
 };
 
@@ -107,7 +58,10 @@ interface SubscriptionInfo {
  * — the dialog passes its `open`, so a closed dialog asks nothing. Signed out,
  * the trial is on offer: registering is how one gets it.
  */
-export function usePlanOffer(enabled: boolean): { trialEligible: boolean; hasLiveSubscription: boolean } {
+export function usePlanOffer(enabled: boolean): {
+  trialEligible: boolean;
+  hasLiveSubscription: boolean;
+} {
   const { signedIn, ready } = useStore();
   const [sub, setSub] = useState<SubscriptionInfo | null>(null);
 
@@ -133,15 +87,7 @@ export function usePlanOffer(enabled: boolean): { trialEligible: boolean; hasLiv
  * blue. The saving is the best one the live plans actually give (FR-BIL-010) —
  * it was a fixed "חודשיים חינם", which no price schedule had made true.
  */
-export function CycleToggle({
-  cycle,
-  onChange,
-  className = "",
-}: {
-  cycle: Cycle;
-  onChange: (cycle: Cycle) => void;
-  className?: string;
-}) {
+export function CycleToggle({ cycle, onChange, className = "" }: { cycle: Cycle; onChange: (cycle: Cycle) => void; className?: string }) {
   const t = useT();
   const { plans } = usePlans();
   const best = plans ? bestAnnualSaving(plans.filter((p) => !p.is_free)) : null;
@@ -150,9 +96,7 @@ export function CycleToggle({
       <CycleButton active={cycle === "annual"} onClick={() => onChange("annual")}>
         {t("plat.cycle.annual")}
         {best ? (
-          <span className="text-[0.75rem] font-medium opacity-80">
-            {t("plat.pricing.cycleSavingUpTo", { percent: best })}
-          </span>
+          <span className="text-[0.75rem] font-medium opacity-80">{t("plat.pricing.cycleSavingUpTo", { percent: best })}</span>
         ) : null}
       </CycleButton>
       <CycleButton active={cycle === "monthly"} onClick={() => onChange("monthly")}>
@@ -162,15 +106,7 @@ export function CycleToggle({
   );
 }
 
-function CycleButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
+function CycleButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"
@@ -347,17 +283,16 @@ function CardFrame({
   const a = ACCENTS[accent];
 
   return (
-    <section aria-labelledby={headingId} className={`relative flex flex-col rounded-xl border border-t-4 ${a.card}`}>
+    <section aria-labelledby={headingId} className={`relative flex flex-col rounded-xl border ${a.card}`}>
       {popular ? (
-        <span className="absolute bottom-[calc(100%-4px)] start-4 rounded-t-md bg-[var(--color-brand-600)] px-2.5 py-0.5 text-[0.6875rem] font-bold text-white">
+        <span className="absolute end-4 top-6 rounded bg-[var(--tint-brand)] px-2 py-0.5 text-[0.6875rem] font-medium text-[var(--accent-brand)]">
           {t("plat.pricing.popular")}
         </span>
       ) : null}
 
       <div className="flex flex-1 flex-col px-6 pb-6 pt-6">
         <div className="flex items-center gap-2">
-          <span className={`grid size-6 shrink-0 place-items-center rounded-full ${a.badge}`}>{a.icon}</span>
-          <Heading id={headingId} className="text-[1.25rem] font-extrabold text-[var(--ink)]">
+          <Heading id={headingId} className="text-[1.25rem] font-bold text-[var(--ink)]">
             <bdi>{name}</bdi>
           </Heading>
         </div>
@@ -366,13 +301,27 @@ function CardFrame({
         <div className="mt-6">{price}</div>
 
         <ul className="mt-5 space-y-2" aria-label={t("plat.pricing.includedIn", { plan: name })}>
-          {lines.map((line) => (
+          {lines.slice(0, 4).map((line) => (
             <li key={line} className="flex items-start gap-2 text-[0.875rem] leading-5 text-[var(--ink)]">
               <Check size={15} variant="Bold" className={`mt-0.5 shrink-0 ${a.check}`} />
               {line}
             </li>
           ))}
         </ul>
+
+        {lines.length > 4 ? (
+          <details className="mt-3 text-[0.8125rem] text-[var(--muted)]">
+            <summary className="cursor-pointer rounded py-1 hover:text-[var(--ink)]">{t("plat.pricing.moreFeatures")}</summary>
+            <ul className="mt-2 space-y-2">
+              {lines.slice(4).map((line) => (
+                <li key={line} className="flex items-start gap-2 leading-5">
+                  <Check size={15} className="mt-0.5 shrink-0" />
+                  {line}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
 
         {footnote ? <p className="mt-3 text-[0.75rem] text-[var(--muted)]">{footnote}</p> : null}
 
@@ -431,6 +380,11 @@ function PlanCard({
   // A card-gated trial only where the workspace can still have one (FR-BIL-016).
   const trialDays = plan.trial_days && trialEligible && !hasLiveSubscription ? plan.trial_days : null;
   const pooled = hasFeature(plan, "workspace");
+  const highlights = plan.is_free ? freePlanLines(plan, t.locale) : planHighlights(plan, t.locale);
+  // Keep the usage and seat limits visible before the optional feature detail.
+  const lines = plan.code === "pro" && highlights.length === 7
+    ? [highlights[0], highlights[5], highlights[3], highlights[1], highlights[2], highlights[4], highlights[6]]
+    : highlights;
 
   let savingText: string | null = null;
   if (saving) {
@@ -441,7 +395,9 @@ function PlanCard({
           : monthsFree === 2
             ? t("plat.pricing.twoMonthsFree")
             : t("plat.pricing.monthsFree", { n: monthsFree })
-        : t("plat.pricing.savingYear", { saving: money(saving.agorotPerYear) ?? "" });
+        : t("plat.pricing.savingYear", {
+            saving: money(saving.agorotPerYear) ?? "",
+          });
   }
 
   let action: React.ReactNode = null;
@@ -455,9 +411,7 @@ function PlanCard({
     // Free is not bought. Signed out, it is where registering starts; a
     // workspace on a paid plan returns to it when the subscription ends, so
     // there is nothing to press.
-    action = signedIn ? null : (
-      <CardAction href="/register" label={copy?.cta ?? name} variant={a.cta} onChoose={onChoose} />
-    );
+    action = signedIn ? null : <CardAction href="/register" label={copy?.cta ?? name} variant={a.cta} onChoose={onChoose} />;
   } else if (perMonth === null) {
     action = (
       <Button block size="lg" disabled>
@@ -501,14 +455,15 @@ function PlanCard({
             {t("plat.pricing.priceError")}
           </div>
         ) : (
-          <PriceBlock
-            figure={money(perMonth) ?? ""}
-            period={t(pooled ? "plat.pricing.perMonthTeam" : "plat.pricing.perMonth")}
-          >
+          <PriceBlock figure={money(perMonth) ?? ""} period={t(pooled ? "plat.pricing.perMonthTeam" : "plat.pricing.perMonth")}>
             {savingText && monthly !== null ? (
               <p className="mt-2 flex flex-wrap items-baseline gap-x-2 text-[0.75rem] leading-5">
                 <span className="text-[var(--muted)] line-through">
-                  <bdi>{t("plat.pricing.struckMonthly", { price: money(monthly) ?? "" })}</bdi>
+                  <bdi>
+                    {t("plat.pricing.struckMonthly", {
+                      price: money(monthly) ?? "",
+                    })}
+                  </bdi>
                 </span>
                 <span className={a.saving}>{savingText}</span>
               </p>
@@ -516,10 +471,12 @@ function PlanCard({
           </PriceBlock>
         )
       }
-      lines={plan.is_free ? freePlanLines(plan, t.locale) : planHighlights(plan, t.locale)}
+      lines={lines}
       footnote={
         plan.overage_cents_hour > 0
-          ? t.rich("plat.pricing.overage", { price: <bdi>{money(plan.overage_cents_hour)}</bdi> })
+          ? t.rich("plat.pricing.overage", {
+              price: <bdi>{money(plan.overage_cents_hour)}</bdi>,
+            })
           : null
       }
       action={action}
@@ -547,24 +504,23 @@ function EnterpriseCard({ headingLevel, onChoose }: Pick<PlanCardOptions, "headi
       price={
         <PriceBlock figure={money(ENTERPRISE_YEARLY_PER_MONTH)} period={t("plat.pricing.perMonthYearly")}>
           <p className="mt-2 text-[0.75rem] leading-5 text-[var(--muted)]">
-            <bdi>{t("plat.pricing.yearTotal", { total: money(ENTERPRISE_YEARLY_PER_MONTH * 12) })}</bdi>
+            <bdi>
+              {t("plat.pricing.yearTotal", {
+                total: money(ENTERPRISE_YEARLY_PER_MONTH * 12),
+              })}
+            </bdi>
             {" · "}
             {t("plat.pricing.annualOnly")}
           </p>
         </PriceBlock>
       }
       lines={[
-        t("plat.plans.enterprise.everythingIn", { plan: planName("business", null, t.locale) ?? "Business" }),
+        t("plat.plans.enterprise.everythingIn", {
+          plan: planName("business", null, t.locale) ?? "Business",
+        }),
         t("plat.plans.enterprise.tailored"),
       ]}
-      action={
-        <CardAction
-          href="/support"
-          label={t("plat.plans.enterprise.cta")}
-          variant={ACCENTS.slate.cta}
-          onChoose={onChoose}
-        />
-      }
+      action={<CardAction href="/support" label={t("plat.plans.enterprise.cta")} variant={ACCENTS.slate.cta} onChoose={onChoose} />}
     />
   );
 }

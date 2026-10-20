@@ -48,7 +48,7 @@ export default function PricingPage() {
   const currentName = current ? planName(current, plans?.find((p) => p.code === current)?.display_name, t.locale) : null;
 
   return (
-    <div className="bg-clouds-pricing min-h-dvh">
+    <div className="min-h-dvh bg-[var(--page)]">
       <div className="mx-auto max-w-[76rem] px-6 py-8">
         <div className="flex justify-start">
           <Link
@@ -77,7 +77,10 @@ export default function PricingPage() {
           ) : null}
 
           {cancelled ? (
-            <p role="status" className="mx-auto mt-4 max-w-xl rounded-lg bg-[var(--sunken)] px-4 py-2.5 text-center text-[0.875rem] text-[var(--ink-2)]">
+            <p
+              role="status"
+              className="mx-auto mt-4 max-w-xl rounded-lg bg-[var(--sunken)] px-4 py-2.5 text-center text-[0.875rem] text-[var(--ink-2)]"
+            >
               {t("plat.pricing.cancelled")}
             </p>
           ) : null}
@@ -91,15 +94,6 @@ export default function PricingPage() {
             trialEligible={trialEligible}
             hasLiveSubscription={hasLiveSubscription}
           />
-
-          <div className="mt-10 flex justify-center pb-12">
-            <Link
-              href={back.href}
-              className="rounded text-[0.875rem] text-[var(--muted)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-            >
-              {back.label}
-            </Link>
-          </div>
         </main>
       </div>
     </div>

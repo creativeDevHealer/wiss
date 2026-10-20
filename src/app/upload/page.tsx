@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, CircleCheck, Clock, Close, FileAudio, FileText, Mic, TriangleAlert, Upload, Video } from "@/components/icons";
+import { ChevronDown, Close, FileAudio, TriangleAlert, Upload, Video } from "@/components/icons";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { useRecordingConsent } from "@/components/capture/ConsentDialog";
 import { LanguagePicker } from "@/components/capture/LanguagePicker";
@@ -53,12 +53,6 @@ const STAGE_PROGRESS: Record<string, number> = {
   summarising: 85,
   ready: 100,
 };
-
-const FEATURES = [
-  { icon: <Mic size={15} />, key: "hebrew" },
-  { icon: <Clock size={15} />, key: "long" },
-  { icon: <FileText size={15} />, key: "summary" },
-];
 
 /** The file's own length, read by the browser from its metadata; null when it will not say. */
 function estimateDuration(file: File): Promise<number | null> {
@@ -137,7 +131,9 @@ export default function UploadPage() {
             update(item.id, {
               status: "failed",
               topup: true,
-              error: t("cap.upload.errors.overQuota", { remaining: formatDuration(check.remaining_seconds, t.locale) }),
+              error: t("cap.upload.errors.overQuota", {
+                remaining: formatDuration(check.remaining_seconds, t.locale),
+              }),
             });
             return;
           }
@@ -153,13 +149,24 @@ export default function UploadPage() {
         duration_seconds: duration ?? undefined,
         language,
       };
-      let reserved: { session_id: string; upload_url: string; upload_headers: Record<string, string>; storage_key: string };
+      let reserved: {
+        session_id: string;
+        upload_url: string;
+        upload_headers: Record<string, string>;
+        storage_key: string;
+      };
       try {
         try {
-          reserved = await api("/sessions/upload", { method: "POST", json: body });
+          reserved = await api("/sessions/upload", {
+            method: "POST",
+            json: body,
+          });
         } catch (err) {
           if (!(await consent.handleError(err))) throw err;
-          reserved = await api("/sessions/upload", { method: "POST", json: body });
+          reserved = await api("/sessions/upload", {
+            method: "POST",
+            json: body,
+          });
         }
       } catch (err) {
         const code = err instanceof ApiError ? err.code : "";
@@ -182,7 +189,11 @@ export default function UploadPage() {
         return;
       }
 
-      update(item.id, { status: "uploading", sessionId: reserved.session_id, progress: 0 });
+      update(item.id, {
+        status: "uploading",
+        sessionId: reserved.session_id,
+        progress: 0,
+      });
       const uploaded = await new Promise<"ok" | "cancelled" | "failed">((resolve) => {
         // XHR rather than fetch: upload progress is the one thing fetch still
         // cannot report, and a 500 MB file with no progress bar reads as a hang.
@@ -191,7 +202,10 @@ export default function UploadPage() {
         xhr.open("PUT", reserved.upload_url);
         for (const [k, v] of Object.entries(reserved.upload_headers)) xhr.setRequestHeader(k, v);
         xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) update(item.id, { progress: Math.round((e.loaded / e.total) * 100) });
+          if (e.lengthComputable)
+            update(item.id, {
+              progress: Math.round((e.loaded / e.total) * 100),
+            });
         };
         xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300 ? "ok" : "failed");
         xhr.onerror = () => resolve("failed");
@@ -202,7 +216,9 @@ export default function UploadPage() {
 
       if (uploaded !== "ok") {
         // The reservation holds quota; give it back rather than leave an empty meeting.
-        void api(`/sessions/${reserved.session_id}`, { method: "DELETE" }).catch(() => {});
+        void api(`/sessions/${reserved.session_id}`, {
+          method: "DELETE",
+        }).catch(() => {});
         update(
           item.id,
           uploaded === "cancelled" ? { status: "cancelled" } : { status: "failed", error: t("cap.upload.errors.interrupted") },
@@ -215,10 +231,16 @@ export default function UploadPage() {
           method: "POST",
           json: { storage_key: reserved.storage_key },
         });
-        update(item.id, { status: "processing", progress: STAGE_PROGRESS.captured });
+        update(item.id, {
+          status: "processing",
+          progress: STAGE_PROGRESS.captured,
+        });
         void refreshSessions();
       } catch {
-        update(item.id, { status: "failed", error: t("cap.upload.errors.processFailed") });
+        update(item.id, {
+          status: "failed",
+          error: t("cap.upload.errors.processFailed"),
+        });
       }
     },
     [consent, language, refreshSessions, update, t],
@@ -248,7 +270,9 @@ export default function UploadPage() {
     const timer = window.setInterval(async () => {
       for (const item of itemsRef.current.filter((i) => i.status === "processing" && i.sessionId)) {
         try {
-          const body = await api<{ session: { status: string; failure_code: string | null } }>(`/sessions/${item.sessionId}`);
+          const body = await api<{
+            session: { status: string; failure_code: string | null };
+          }>(`/sessions/${item.sessionId}`);
           if (cancelled) return;
           const status = body.session.status;
           if (status === "ready") {
@@ -296,12 +320,21 @@ export default function UploadPage() {
           ...base,
           status: "failed",
           error: ext
-            ? t("cap.upload.errors.unsupportedExt", { ext: `.${ext}`, list: supported })
+            ? t("cap.upload.errors.unsupportedExt", {
+                ext: `.${ext}`,
+                list: supported,
+              })
             : t("cap.upload.errors.unsupportedNoExt", { list: supported }),
         };
       }
       if (file.size > MAX_BYTES) {
-        return { ...base, status: "failed", error: t("cap.upload.errors.tooHeavy", { size: formatBytes(file.size) }) };
+        return {
+          ...base,
+          status: "failed",
+          error: t("cap.upload.errors.tooHeavy", {
+            size: formatBytes(file.size),
+          }),
+        };
       }
       return base;
     });
@@ -344,7 +377,13 @@ export default function UploadPage() {
   }
 
   function retry(item: Item) {
-    update(item.id, { status: "queued", error: null, topup: false, progress: 0, sessionId: null });
+    update(item.id, {
+      status: "queued",
+      error: null,
+      topup: false,
+      progress: 0,
+      sessionId: null,
+    });
   }
 
   const hasItems = items.length > 0;
@@ -352,9 +391,9 @@ export default function UploadPage() {
 
   return (
     <>
-      <PageHeader title={t("cap.upload.title")} subtitle={t("cap.upload.subtitle")} width="wide" showBack={false} />
+      <PageHeader title={t("cap.upload.title")} width="wide" showBack={false} />
 
-      <main id="main" className="mx-auto max-w-[42rem] px-6 pb-12 pt-12">
+      <main id="main" className="mx-auto max-w-[42rem] px-6 pb-12 pt-8">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -376,23 +415,23 @@ export default function UploadPage() {
           role="button"
           tabIndex={0}
           aria-label={t("cap.upload.dropAria")}
-          className={`bg-clouds-soft cursor-pointer rounded-2xl border border-dashed px-6 ${hasItems ? "py-8" : "py-16"} text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
+          className={`bg-[var(--surface)] cursor-pointer rounded-2xl border border-dashed px-6 ${hasItems ? "py-8" : "py-12"} text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
             dragging
               ? "border-[var(--color-brand-500)] bg-[var(--tint-brand)]"
               : "border-[var(--color-brand-200)] hover:border-[var(--color-brand-400)]"
           }`}
         >
-          <span className="mx-auto grid size-16 place-items-center rounded-2xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] text-[var(--accent-brand)]">
-            <Upload size={26} />
+          <span className="mx-auto grid size-12 place-items-center rounded-2xl border border-[var(--color-brand-200)] bg-[var(--tint-brand)] text-[var(--accent-brand)]">
+            <Upload size={22} />
           </span>
-          <h2 className="mt-6 text-[1.1875rem] font-extrabold text-[var(--ink)]">
+          <h2 className="mt-4 text-[1.1875rem] font-extrabold text-[var(--ink)]">
             {hasItems ? t("cap.upload.addMore") : t("cap.upload.drop")}
           </h2>
           <p className="mt-2 text-[0.875rem] text-[var(--ink-2)]">{t("cap.upload.orClick")}</p>
           {/* The formats the reference names; MP4 and MOV are accepted as well
               (ACCEPT), and several files can be chosen at once (FR-CAP-034). */}
           <p className="mt-4 text-[0.75rem] text-[var(--faint)]">
-            <bdi>MP3, WAV, WebM, M4A, OGG</bdi>
+            <bdi>MP3, WAV, WebM, M4A, OGG, MP4, MOV</bdi>
             <span aria-hidden className="mx-2.5">
               ·
             </span>
@@ -411,7 +450,10 @@ export default function UploadPage() {
         </div>
 
         {batchWarning ? (
-          <p role="status" className="mt-5 flex items-start gap-2 rounded-xl bg-[var(--color-warn-soft)] px-3.5 py-2.5 text-[0.8125rem] leading-5 text-[var(--ink)]">
+          <p
+            role="status"
+            className="mt-5 flex items-start gap-2 rounded-xl bg-[var(--color-warn-soft)] px-3.5 py-2.5 text-[0.8125rem] leading-5 text-[var(--ink)]"
+          >
             <TriangleAlert size={15} className="mt-0.5 shrink-0 text-[var(--color-warn)]" />
             <span>{batchWarning}</span>
           </p>
@@ -444,20 +486,6 @@ export default function UploadPage() {
           </section>
         ) : null}
 
-        <ul className="mt-10 grid gap-9 sm:grid-cols-3">
-          {FEATURES.map((f) => (
-            <li key={f.key} className="flex items-start gap-2">
-              <span className="mt-0.5 shrink-0 text-[var(--accent-brand)]">{f.icon}</span>
-              <span>
-                <span className="block text-[0.8125rem] font-bold text-[var(--ink)]">{t(`cap.features.${f.key}.title` as TKey)}</span>
-                <span className="mt-0.5 block text-[0.6875rem] leading-[1.125rem] text-[var(--muted)]">
-                  {t(`cap.features.${f.key}.body` as TKey)}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-
         {/* FR-ASR-002: the transcription language, one quiet line under the
             page; the account's default applies until it is changed here. */}
         <div className="mt-10 text-center">
@@ -468,7 +496,9 @@ export default function UploadPage() {
             aria-controls="upload-language"
             className="inline-flex items-center gap-1 rounded text-[0.75rem] text-[var(--muted)] transition hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
           >
-            {t("cap.upload.languageToggle", { lang: t(language === "he" ? "cap.language.he" : "cap.language.en") })}
+            {t("cap.upload.languageToggle", {
+              lang: t(language === "he" ? "cap.language.he" : "cap.language.en"),
+            })}
             <ChevronDown size={12} className={`transition-transform ${langOpen ? "rotate-180" : ""}`} />
           </button>
         </div>
@@ -489,17 +519,7 @@ export default function UploadPage() {
   );
 }
 
-function UploadRow({
-  item,
-  onCancel,
-  onRemove,
-  onRetry,
-}: {
-  item: Item;
-  onCancel: () => void;
-  onRemove: () => void;
-  onRetry: () => void;
-}) {
+function UploadRow({ item, onCancel, onRemove, onRetry }: { item: Item; onCancel: () => void; onRemove: () => void; onRetry: () => void }) {
   const t = useT();
   const isVideo = /\.(mp4|mov)$/i.test(item.file.name);
   const label = t(`cap.upload.status.${item.status}` as TKey);
@@ -528,7 +548,11 @@ function UploadRow({
             <span aria-live="polite">{label}</span>
           </div>
         </div>
-        {item.status === "done" ? <CircleCheck size={18} className="shrink-0 text-[var(--color-ok)]" /> : null}
+        {item.status === "done" && item.sessionId ? (
+          <ButtonLink href={`/meetings/${item.sessionId}`} size="sm" variant="secondary">
+            {t("cap.upload.openSummary")}
+          </ButtonLink>
+        ) : null}
         {["queued", "checking", "uploading"].includes(item.status) ? (
           <button
             type="button"
@@ -572,19 +596,26 @@ function UploadRow({
               className={`h-full rounded-full transition-[width] duration-150 ${
                 item.status === "uploading" ? "bg-[var(--color-brand-500)]" : "bg-[var(--color-ok)]"
               }`}
-              style={{ width: `${item.status === "done" ? 100 : item.progress}%` }}
+              style={{
+                width: `${item.status === "done" ? 100 : item.progress}%`,
+              }}
             />
           </div>
           {item.status === "processing" ? (
             <p className="mt-1.5 text-[0.75rem] text-[var(--muted)]">
-              {t("cap.upload.processingNote", { stage: t(`cap.upload.stage.${stage}` as TKey) })}
+              {t("cap.upload.processingNote", {
+                stage: t(`cap.upload.stage.${stage}` as TKey),
+              })}
             </p>
           ) : null}
         </div>
       ) : null}
 
       {item.status === "failed" && item.error ? (
-        <div role="alert" className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--color-danger)]">
+        <div
+          role="alert"
+          className="mt-3 rounded-xl bg-[var(--color-danger-soft)] px-3 py-2 text-[0.8125rem] leading-5 text-[var(--color-danger)]"
+        >
           <p>{item.error}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {item.topup ? (
