@@ -441,8 +441,10 @@ async function snapshot(userId: string, sessionId: string) {
       summary_version: number | null;
       run_status: string | null;
       has_transcript: boolean;
+      saving_recording: boolean;
     }>(
       `select s.status, s.status_changed_at, s.failure_code, s.summary_stale,
+              (s.status = 'capturing' and (s.provider_completed_at is not null or s.leave_requested_at is not null)) as saving_recording,
               (select max(version) from app.summaries m where m.session_id = s.id) as summary_version,
               (select r.status from app.summary_runs r where r.session_id = s.id
                 order by r.created_at desc limit 1) as run_status,

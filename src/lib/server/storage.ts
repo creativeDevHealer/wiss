@@ -241,6 +241,34 @@ function supabaseDriver(): Driver {
       // the body was still being written and surfaced only as "fetch failed"
       // (a content-length mismatch), retried every minute for ever.
       if (length !== null && length > TUS_CHUNK_BYTES) return tusUpload(bucket, key, body, contentType, length);
+      // Small, known-size files fit in one bounded buffer. Passing their
+      // upstream stream and Content-Length through the serverless fetch wrapper
+      // can fail mid-upload; a byte body lets fetch frame the request itself.
+      // Large files still use TUS and never enter this buffer.
+      if (length !== null) {
+        const reader = body.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+          for (let next = await reader.read(); !next.done; next = await reader.read()) {
+            size += next.value.byteLength;
+            if (size > length) throw new Error(`storage put: source exceeds declared ${length} bytes`);
+            chunks.push(next.value);
+          }
+          if (size !== length) throw new Error(`storage put: source ended at ${size} of ${length} bytes`);
+        } catch (err) {
+          await reader.cancel().catch(() => {});
+          throw err;
+        }
+        const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
+          method: "POST",
+          headers: { ...headers(), "content-type": contentType, "x-upsert": "true" },
+          body: new Uint8Array(Buffer.concat(chunks, size)),
+          signal: AbortSignal.timeout(120_000),
+        });
+        await expectOk(res, `put ${bucket}/${key}`);
+        return;
+      }
       const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
         method: "POST",
         headers: {

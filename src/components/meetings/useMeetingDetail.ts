@@ -109,9 +109,10 @@ export function useMeetingDetail(id: string) {
         // The first frame is the state at connect time; refetch only if it
         // moved since the page loaded.
         try {
-          const s = JSON.parse(data) as { status?: string; run_status?: string | null };
+          const s = JSON.parse(data) as { status?: string; run_status?: string | null; saving_recording?: boolean };
           const current = wsRef.current;
-          if (current && (s.status !== current.status || (s.run_status ?? null) !== (current.run?.status ?? null))) {
+          if (current && (s.status !== current.status || (s.run_status ?? null) !== (current.run?.status ?? null)
+            || !!s.saving_recording !== current.savingRecording)) {
             void load();
           }
         } catch {
