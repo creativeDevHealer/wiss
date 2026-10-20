@@ -1,9 +1,9 @@
 .arriving {
-  animation: arrive 220ms ease-out;
+  animation: arrive 260ms ease-out var(--arrival-delay, 0ms) both;
 }
 
 @keyframes arrive {
-  from { opacity: 0.45; }
+  from { opacity: 0.25; }
   to { opacity: 1; }
 }
 
