@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Close, Expand, MessageSquare, Pause, Play, Shield, Sparkles, Sync } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { LiveText } from "@/components/ui/LiveText";
 import { SPEAKER_COLOURS } from "@/components/meetings/detail";
 import { BrandMark, brand } from "@/lib/brand";
 import { formatClock } from "@/lib/format";
@@ -694,7 +695,7 @@ export function LiveAssistant({
           {recap ? (
             <ul className="list-disc space-y-1 ps-4 text-[0.8125rem] leading-6 text-[var(--ink)]" dir="auto">
               {recap.map((p, i) => (
-                <li key={i}>{p}</li>
+                <li key={i}><LiveText text={p} /></li>
               ))}
             </ul>
           ) : !said ? (
@@ -717,8 +718,8 @@ export function LiveAssistant({
     return (
       <>
         {said}
-        <p className="animate-fade-up text-[0.9375rem] font-medium leading-6 text-[var(--ink)]" dir="auto" key={s.id}>
-          {s.text}
+        <p className="text-[0.9375rem] font-medium leading-6 text-[var(--ink)]" dir="auto" key={s.id}>
+          <LiveText text={s.text} />
         </p>
         {s.source_document ? (
           <p className="mt-1.5 text-[0.6875rem] text-[var(--muted)]">
@@ -934,7 +935,7 @@ export function LiveTranscriptPanel({
                   {speakerShown(l.speaker)}:
                 </span>
               ) : null}
-              {l.text}
+              <LiveText text={l.text} />
             </li>
           ))}
         </ol>

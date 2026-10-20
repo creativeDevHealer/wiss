@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Close, FileText, Pencil, Search } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
+import { LiveText } from "@/components/ui/LiveText";
 import { canStore } from "@/lib/consent";
 import { formatClock } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
@@ -461,7 +462,7 @@ export function TranscriptPane({
                                   low ? "underline decoration-[var(--color-warn)] decoration-dotted underline-offset-4" : ""
                                 }`}
                               >
-                                {withMarks(text, ranges, activeRange)}
+                                {live && !ranges.length ? <LiveText text={text} /> : withMarks(text, ranges, activeRange)}
                               </span>
                               {u.edited ? (
                                 <span className="ms-1 text-[0.625rem] text-[var(--faint)]">{t("mtg.common.edited")}</span>
