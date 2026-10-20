@@ -46,10 +46,3 @@ export function chromeFor(pathname: string, signedIn: boolean): ChromeMode {
  * a second <header> landmark.
  */
 export const AppChromeContext = createContext<ChromeMode>("bare");
-
-/**
- * Opens the navigation drawer, for screens below the large breakpoint where
- * the navigation column is hidden. AppShell provides it, so PageHeader can
- * offer the menu on every application page; outside the application it is null.
- */
-export const ShellMenuContext = createContext<(() => void) | null>(null);
