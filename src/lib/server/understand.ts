@@ -645,10 +645,20 @@ export async function storeSummary(
           where session_id = $1 and workspace_id = $2 and source_utterance_id is not null`,
         [sessionId, workspaceId],
       );
-      const seen = new Set(handled.rows.map((r) => r.source_utterance_id));
+      const handledSources = new Set(handled.rows.map((r) => r.source_utterance_id));
+      const seen = new Set<string>();
       for (const item of actions.items) {
-        if (seen.has(item.source_utterance_id)) continue;
-        seen.add(item.source_utterance_id);
+        if (handledSources.has(item.source_utterance_id)) continue;
+        // A long ASR utterance can contain several distinct commitments.
+        // Suppress repeated model items, not other tasks sharing a citation.
+        const key = JSON.stringify([
+          item.source_utterance_id,
+          item.text.trim().replace(/\s+/g, " "),
+          item.owner_participant_id,
+          item.due_date,
+        ]);
+        if (seen.has(key)) continue;
+        seen.add(key);
         await db.query(
           `insert into app.action_items
              (session_id, workspace_id, text, owner_participant_id, owner_confidence,

@@ -16,7 +16,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import { understandHandlers } from "../../src/lib/server/workers/understand";
-import { cleanTitle, SUGGESTED_TITLE_MAX } from "../../src/lib/server/understand";
+import { cleanTitle, SUGGESTED_TITLE_MAX, type ExtractedAction } from "../../src/lib/server/understand";
 import { QUEUES, type JobRow } from "../../src/lib/server/jobs";
 import { fixture, jsonBody, withFetch, type RecordedCall } from "./harness";
 
@@ -65,15 +65,20 @@ interface Outcome {
   notices: string[];
   /** The summary requests sent to the provider (not the action-item ones). */
   summaryCalls: RecordedCall[];
+  actionWrites: unknown[][];
 }
 
 /** Runs understand.summarise over the four-line Hebrew meeting, starting from `title`. */
-async function summariseMeeting(title: string, completion: Completion): Promise<Outcome> {
+async function summariseMeeting(
+  title: string,
+  completion: Completion,
+  options: { actions?: ExtractedAction[]; handledSources?: string[] } = {},
+): Promise<Outcome> {
   const pools = (globalThis as typeof globalThis & { __wissPools: { api: Pool | null; service: Pool | null } }).__wissPools;
   const original = { ...pools };
   const unexpected: string[] = [];
   const state = { title };
-  const seen = { titleWrites: [] as unknown[][], summariesStored: 0, runStatus: [] as string[], notices: [] as string[] };
+  const seen = { titleWrites: [] as unknown[][], actionWrites: [] as unknown[][], summariesStored: 0, runStatus: [] as string[], notices: [] as string[] };
   const summaryCalls: RecordedCall[] = [];
 
   function answer(sql: string, params: readonly unknown[]): unknown[] {
@@ -99,7 +104,15 @@ async function summariseMeeting(title: string, completion: Completion): Promise<
       seen.summariesStored++;
       return [{ id: SUMMARY }];
     }
-    // Replacing the generated action items, and the assignee notices: none here.
+    if (sql.includes("insert into app.action_items")) {
+      assert.deepEqual(params.slice(0, 2), [SESSION, WORKSPACE]);
+      seen.actionWrites.push([...params]);
+      return [];
+    }
+    if (sql.includes("select source_utterance_id from app.action_items")) {
+      return (options.handledSources ?? []).map((id) => ({ source_utterance_id: id }));
+    }
+    // Replacing the generated action items, and the assignee notices.
     if (sql.includes("app.action_items")) return [];
     if (sql.includes("set summary_stale = false")) return [];
     if (sql.includes("set title")) {
@@ -154,6 +167,13 @@ async function summariseMeeting(title: string, completion: Completion): Promise<
               summaryCalls.push(call);
               return { json: completion };
             }
+            if (options.actions) {
+              const recorded = fixture<Completion>("openai", "chat-completion-action-items");
+              return { json: {
+                ...recorded,
+                choices: [{ message: { content: JSON.stringify({ action_items: options.actions }) } }],
+              } };
+            }
             return { json: fixture("openai", "chat-completion-action-items") };
           },
         },
@@ -169,6 +189,32 @@ async function summariseMeeting(title: string, completion: Completion): Promise<
     assert.deepEqual(unexpected, []);
   }
 }
+
+function action(text: string, source = UTTERANCES[2].id): ExtractedAction {
+  return { text, source_utterance_id: source, owner_participant_id: null, owner_confidence: null, due_date: null };
+}
+
+test("several commitments in one transcript utterance are all persisted", async () => {
+  const out = await summariseMeeting("בדיקה", summaryCompletion(), {
+    actions: [action("להכין את הצעת המחיר"), action("לבדוק את הטופס בנייד")],
+  });
+  assert.deepEqual(out.actionWrites.map((p) => p[2]), ["להכין את הצעת המחיר", "לבדוק את הטופס בנייד"]);
+});
+
+test("a repeated model task is inserted once without dropping another task from that utterance", async () => {
+  const out = await summariseMeeting("בדיקה", summaryCompletion(), {
+    actions: [action("להכין הצעה"), action("  להכין   הצעה  "), action("לבדוק טופס")],
+  });
+  assert.deepEqual(out.actionWrites.map((p) => p[2]), ["להכין הצעה", "לבדוק טופס"]);
+});
+
+test("regeneration still protects user-handled utterances while retaining new commitments elsewhere", async () => {
+  const out = await summariseMeeting("בדיקה", summaryCompletion(), {
+    handledSources: [UTTERANCES[2].id],
+    actions: [action("להכין הצעה"), action("לבדוק טופס"), action("לשלוח סיכום", UTTERANCES[0].id)],
+  });
+  assert.deepEqual(out.actionWrites.map((p) => p[2]), ["לשלוח סיכום"]);
+});
 
 /** The summary request's schema and prompt, as the provider received them. */
 function summaryRequest(call: RecordedCall) {
