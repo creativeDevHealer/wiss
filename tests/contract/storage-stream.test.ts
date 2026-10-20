@@ -30,7 +30,7 @@ test("a recording is streamed into storage, hashed and counted on the way", asyn
     const stored = await putObjectStream("media-raw", KEY, streamOf(...parts), "video/mp4", { length: whole.length, maxBytes: 10_000 });
     assert.deepEqual(stored, { bucket: "media-raw", key: KEY, bytes: 5000, sha256: createHash("sha256").update(whole).digest("hex") });
     const call = mock.calls[0];
-    assert.equal(call.headers["content-length"], "5000");
+    assert.equal(call.headers["content-length"], undefined);
     assert.equal(call.headers["content-type"], "video/mp4");
     assert.equal(call.headers["x-upsert"], "true");
     assert.deepEqual(call.body, whole);
@@ -56,13 +56,18 @@ test("an undeclared recording is cut off where it passes the limit", async () =>
 });
 
 test("a download that ends short of its declared length is not kept as the recording", async () => {
-  await withFetch([
-    { method: "POST", url: `${STORE}/object/media-raw/${KEY}`, response: { json: { Key: KEY } } },
-    { method: "DELETE", url: `${STORE}/object/media-raw`, response: { json: [] } },
-  ], async (mock) => {
+  await withFetch([], async (mock) => {
     const err = await rejection(putObjectStream("media-raw", KEY, streamOf(Buffer.alloc(100)), "video/mp4", { length: 5000 }));
     assert.match(String(err), /ended at 100 of 5000 bytes/);
-    assert.deepEqual(jsonBody(mock.calls.find((c) => c.method === "DELETE")!), { prefixes: [KEY] });
+    assert.equal(mock.calls.length, 0);
+  });
+});
+
+test("an overlong small recording is rejected before replacing any stored object", async () => {
+  await withFetch([], async (mock) => {
+    const err = await rejection(putObjectStream("media-raw", KEY, streamOf(Buffer.alloc(5001)), "video/mp4", { length: 5000 }));
+    assert.match(String(err), /exceeds declared 5000 bytes/);
+    assert.equal(mock.calls.length, 0);
   });
 });
 
