@@ -44,7 +44,7 @@ test("sends the audio to /v1/listen with Token auth and the parameters the mappi
     assert.equal(`${url.origin}${url.pathname}`, ENDPOINT);
     assert.equal(url.searchParams.get("model"), "nova-3");
     assert.equal(url.searchParams.get("language"), "he");
-    assert.equal(url.searchParams.get("smart_format"), "true");
+    assert.equal(url.searchParams.get("smart_format"), "false");
     assert.equal(url.searchParams.get("punctuate"), "true");
     assert.equal(url.searchParams.get("utterances"), "true");
     assert.equal(url.searchParams.get("paragraphs"), "true");
@@ -56,6 +56,18 @@ test("sends the audio to /v1/listen with Token auth and the parameters the mappi
     assert.equal(call.headers["content-type"], "audio/flac");
     assert.deepEqual(call.body, AUDIO);
     assert.ok(call.signal, "the request is bounded by an abort signal");
+  });
+});
+
+test("English keeps smart formatting; Hebrew keeps punctuation without weekday conversion", async () => {
+  await withFetch([{ method: "POST", url: ROUTE, response: { json: fixture("deepgram", "listen-utterances") } }], async (mock) => {
+    await asr().transcribe(AUDIO, { ...OPTIONS, language: "en" });
+    await asr().transcribe(AUDIO, OPTIONS);
+    const [english, hebrew] = mock.calls.map((call) => new URL(call.url).searchParams);
+    assert.equal(english.get("smart_format"), "true");
+    assert.equal(hebrew.get("smart_format"), "false");
+    assert.equal(hebrew.get("punctuate"), "true");
+    assert.equal(hebrew.get("paragraphs"), "true");
   });
 });
 

@@ -875,7 +875,10 @@ function deepgramAdapter(model = env.deepgramModel): AsrAdapter {
       const params = new URLSearchParams({
         model,
         language: options.language,
-        smart_format: "true",
+        // Nova-3's smart formatter turns Hebrew weekdays into ordinal digits
+        // (יום חמישי → יום 5º), losing the deadline downstream. Keep its
+        // recognised words, punctuation and paragraphs for Hebrew instead.
+        smart_format: String(options.language !== "he"),
         punctuate: "true",
         utterances: "true",
         paragraphs: "true",
