@@ -168,7 +168,7 @@ export function MeetingRow({
         href={`/meetings/${session.id}`}
         className={`flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pe-5 ${selectable ? "ps-3" : "ps-5"}`}
       >
-        <span aria-hidden className="grid w-6 shrink-0 place-items-center text-[var(--muted)]">
+        <span aria-hidden className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
           <Icon size={18} />
         </span>
 
