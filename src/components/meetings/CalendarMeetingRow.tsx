@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CircleX, Video } from "@/components/icons";
+import { CircleX } from "@/components/icons";
+import { MeetingPlatformIcon } from "@/components/meetings/MeetingPlatformIcon";
 import { Pill } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
 import { RowMenu } from "@/components/meetings/MeetingRow";
@@ -68,8 +69,8 @@ export function CalendarMeetingRow({
 
   const body = (
     <>
-      <span aria-hidden className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
-        {opening ? <Spinner size={18} /> : <Video size={18} />}
+      <span className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
+        {opening ? <Spinner size={18} /> : <MeetingPlatformIcon platform={meeting.platform} />}
       </span>
 
       <span className="min-w-0 flex-1">

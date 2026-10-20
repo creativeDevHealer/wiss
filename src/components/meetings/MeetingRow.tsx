@@ -8,16 +8,14 @@ import {
   CircleCheck,
   CircleX,
   Clock,
-  CloudUpload,
   MessageSquare,
-  Mic,
   More,
   Trash2,
   Users,
-  Video,
 } from "@/components/icons";
 import { Pill } from "@/components/ui/primitives";
 import { FavoriteButton } from "@/components/meetings/Organise";
+import { MeetingPlatformIcon } from "@/components/meetings/MeetingPlatformIcon";
 import { ShareDialog } from "@/components/meetings/MeetingActions";
 import {
   failureMessage,
@@ -30,12 +28,6 @@ import { useT } from "@/lib/i18n/client";
 import { api, useStore } from "@/lib/store";
 import type { MeetingSession } from "@/lib/types";
 import { useViewerZone } from "@/lib/useViewerZone";
-
-const sourceIcon = {
-  bot: Video,
-  browser: Mic,
-  upload: CloudUpload,
-} as const;
 
 const IN_PROGRESS = new Set([
   "dispatching",
@@ -141,7 +133,6 @@ export function MeetingRow({
   const t = useT();
   // The row's date is read on the viewer's own clock, once this is their machine.
   const zone = useViewerZone();
-  const Icon = sourceIcon[session.source] ?? Mic;
   const tags = session.tags ?? [];
   const people = participantCount ?? session.participants.length;
   const menu = !!(session.canManage || session.canShare);
@@ -168,8 +159,8 @@ export function MeetingRow({
         href={`/meetings/${session.id}`}
         className={`flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pe-5 ${selectable ? "ps-3" : "ps-5"}`}
       >
-        <span aria-hidden className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
-          <Icon size={18} />
+        <span className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
+          <MeetingPlatformIcon platform={session.platform} source={session.source} />
         </span>
 
         <span className="min-w-0 flex-1">
