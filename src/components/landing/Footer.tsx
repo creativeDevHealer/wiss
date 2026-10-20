@@ -65,7 +65,7 @@ export function LandingFooter() {
             href="/"
             className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
           >
-            <BrandLockup size={34} />
+            <BrandLockup size={34} variant="light" />
           </Link>
 
           <p className="text-center text-[0.875rem] text-[var(--landing-quiet)]">

@@ -1,6 +1,9 @@
 /* The original landing artwork has a light palette, independent of app theme. */
 .shell {
   color-scheme: light;
+  --clouds-scrim: linear-gradient(transparent, transparent);
+  --tint-brand: var(--color-brand-50);
+  --tint-brand-strong: var(--color-brand-100);
   --page: #f6f7f9;
   --surface: #fff;
   --sunken: #eef1f6;
