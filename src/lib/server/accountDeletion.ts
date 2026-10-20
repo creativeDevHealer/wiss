@@ -144,6 +144,13 @@ export async function scheduleAccountDeletion(
       "update app.workspaces set deleted_at = now(), domain_autojoin = null where id = any($1::char(26)[])",
       [plan.personal],
     );
+    await db.query(
+      "update app.billing_profiles set auto_recharge_enabled = false where workspace_id = any($1::char(26)[])",
+      [plan.personal],
+    );
+    // Commit the cancellation request with deletion, before the delayed purge.
+    // Reconciliation retries provider failures and also catches old orphaned subscriptions.
+    await enqueue(db, QUEUES.billingReconcile, {}, { key: `account_billing_end|${userId}` });
   }
 
   // Nothing keeps acting on the person's behalf once this has run.

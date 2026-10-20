@@ -5,6 +5,7 @@ import { QUEUES } from "../jobs";
 import { audit } from "../audit";
 import { psp, type PspSubscription } from "../adapters/psp";
 import { PspError } from "../stripe";
+import { cancelDeletedWorkspaceSubscription } from "../billingDeletion";
 import {
   applyPaidTopup,
   applyPspEvent,
@@ -90,6 +91,27 @@ const rolloverQuota: Handler = async () => {
 const reconcileBilling: Handler = async () => {
   const provider = psp();
   if (!provider.configured) return { skipped: "not_configured" };
+
+  // tenancy: exempt — cancel only subscriptions belonging to deleted workspaces.
+  const deleted = await withService((db) =>
+    db.query<{ workspace_id: string }>(
+      `select s.workspace_id from app.subscriptions s
+         join app.workspaces w on w.id = s.workspace_id
+        where w.deleted_at is not null and s.psp_subscription_id is not null
+          and s.status not in ('canceled', 'incomplete_expired')`,
+    ),
+  );
+  for (const row of deleted.rows) {
+    // Tenant predicate: recheck deletion and cancel only this workspace's subscription.
+    const ended = await withService((db) => cancelDeletedWorkspaceSubscription(db, provider, row.workspace_id));
+    if (ended) {
+      await audit({
+        workspaceId: row.workspace_id,
+        action: "billing.plan_changed",
+        metadata: { source: "deleted_workspace_reconcile", status: "canceled" },
+      });
+    }
+  }
 
   const seen = new Set<string>();
   let checked = 0;
