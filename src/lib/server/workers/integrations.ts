@@ -5,6 +5,7 @@ import { decryptSecret } from "../crypto";
 import { notify } from "../notify";
 import { audit } from "../audit";
 import { phoneLookupHash } from "../phone";
+import { applyWhatsappJoin } from "../whatsapp-join";
 import { getAccessToken, revokeUpstream, type Kind } from "../api/integrations";
 import type { Handler, HandlerMap } from "./types";
 
@@ -127,7 +128,9 @@ const checkIntegrationHealth: Handler = async () => {
 async function optOutByHash(hash: string): Promise<string[]> {
   // Service pool: an inbound message has no user; the predicate is the number's keyed hash.
   return withServiceTx(async (db) => {
-    const matched = new Set<string>();
+    const bindings = await db.query<{user_id:string}>("delete from app.whatsapp_join_bindings where phone_hash = $1 returning user_id",[hash]);
+    const matched = new Set<string>(bindings.rows.map(r=>r.user_id));
+    if (matched.size) await db.query("delete from app.whatsapp_join_challenges where user_id = any($1::char(26)[])",[[...matched]]);
     const byHash = await db.query<{ user_id: string }>(
       `update app.consents set revoked_at = now()
         where channel = 'whatsapp' and revoked_at is null and phone_hash = $1
@@ -175,6 +178,8 @@ const applyIntegrationWebhook: Handler = async (payload) => {
   );
   if (!event) return { skipped: "event_gone" };
   if (event.applied_at) return { skipped: "applied" };
+
+  if (event.provider === "whatsapp" && event.payload.kind === "join_command") return applyWhatsappJoin(eventId);
 
   let outcome: Record<string, unknown> = {};
   if (event.provider === "zoom" && event.payload.event === "app_deauthorized" && typeof event.payload.user_id === "string") {

@@ -1,7 +1,7 @@
 import "server-only";
-import { withService, withServiceTx, type Db } from "../db";
+import { withService, withServiceTx, lockWorkspace, type Db } from "../db";
 import { enqueue, idempotencyKey, QUEUES } from "../jobs";
-import { cancelSession, estimateSeconds } from "../sessions";
+import { cancelSession } from "../sessions";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
 import { firstMeetingLink, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
@@ -754,7 +754,7 @@ const ELIGIBLE = `
    -- A meeting set aside as "not in the plan" is eligible again once the plan
    -- includes auto-join (an upgrade, or a plan change such as 0045); until then
    -- it stays out, so the scan doesn't mark it again on every tick.
-   and (e.skip_reason is null
+   and (e.skip_reason is null or e.skip_reason = 'quota'
         or (e.skip_reason = 'plan' and coalesce((p.features ->> 'auto_join')::boolean, false)))
    and e.conference_url is not null
    and e.platform in ('zoom','meet','teams')
@@ -781,6 +781,7 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
         [event.id, event.user_id],
       );
       if (!claimed) return "skipped:claimed";
+      await lockWorkspace(db, event.workspace_id);
 
       // One meeting, one bot (FR-CAP-006, NFR-023): the same meeting may be in
       // Google Calendar and in Zoom's own list, or already joined by link.
@@ -813,7 +814,7 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
         (s) => s.join_url === event.conference_url || (key !== null && (s.listed_key === key || meetingKeyOfUrl(s.join_url) === key)),
       );
       if (existing) {
-        await db.query("update app.calendar_events set dispatched_session_id = $2 where id = $1 and user_id = $3", [
+        await db.query("update app.calendar_events set dispatched_session_id = $2, skip_reason = null where id = $1 and user_id = $3", [
           event.id,
           existing.id,
           event.user_id,
@@ -854,9 +855,10 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
         db,
         event.workspace_id,
         session.id,
-        estimateSeconds(event.starts_at, event.ends_at, event.max_session_seconds),
+        event.max_session_seconds,
+        true,
       );
-      await db.query("update app.calendar_events set dispatched_session_id = $2 where id = $1 and user_id = $3", [
+      await db.query("update app.calendar_events set dispatched_session_id = $2, skip_reason = null where id = $1 and user_id = $3", [
         event.id,
         session.id,
         event.user_id,
@@ -872,11 +874,12 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
   } catch (err) {
     if (err instanceof ProblemError && err.code === "quota_exceeded") {
       // FR-CAP-004: suppressed, and said so — not a bot that joins and cannot be paid for.
-      await withService((db) =>
-        // Tenant predicate: the event's own id and owner.
-        db.query("update app.calendar_events set skip_reason = 'quota' where id = $1 and user_id = $2", [event.id, event.user_id]),
+      const marked = await withService((db) =>
+        // Tenant predicate: the event's own id and owner; notify once, but retry
+        // during the join window if a previous reservation is released.
+        db.query("update app.calendar_events set skip_reason = 'quota' where id = $1 and user_id = $2 and skip_reason is distinct from 'quota' returning id", [event.id, event.user_id]),
       );
-      await notify(event.user_id, {
+      if (marked.rowCount) await notify(event.user_id, {
         kind: "billing",
         title: "quota.exhausted",
         body: event.title ?? "",
@@ -904,7 +907,7 @@ export async function scanDispatchDue(): Promise<DispatchScan> {
               p.features, p.max_session_seconds, coalesce(pr.language::text, 'he') as language
        ${ELIGIBLE}
          and e.starts_at between now() - interval '5 minutes' and now() + make_interval(secs => $1)
-       order by e.starts_at
+       order by case when e.skip_reason = 'quota' then 1 else 0 end, e.starts_at
        limit 25`,
       [env.botJoinLeadSeconds],
     ),
@@ -930,6 +933,7 @@ export async function scanDispatchDue(): Promise<DispatchScan> {
       `update app.calendar_events set missed_at = now()
         where id in (select e.id ${ELIGIBLE}
                        and e.missed_at is null
+                       and e.skip_reason is distinct from 'quota'
                        and e.starts_at < now() - interval '5 minutes'
                        and e.starts_at > now() - interval '2 days'
                      limit 100)

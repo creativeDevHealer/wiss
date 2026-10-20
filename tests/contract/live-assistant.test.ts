@@ -1,3 +1,4 @@
+import {dispatchReservationFixture} from "./dispatch-reservation-fixture";
 import "./env/meetstream-bot";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -55,7 +56,7 @@ async function withDatabase(answer: (sql: string, params: readonly unknown[]) =>
         async query(sql: string, params: readonly unknown[] = []) {
           if (/^(begin|commit|rollback)/i.test(sql)) return { rows: [], rowCount: 0 };
           try {
-            const rows = answer(sql, params);
+            const rows = dispatchReservationFixture(sql) ?? answer(sql, params);
             return { rows, rowCount: rows.length };
           } catch (err) {
             unexpected.push(sql);

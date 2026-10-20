@@ -2,7 +2,7 @@ import "server-only";
 import { withServiceTx, type Db } from "./db";
 import { problem, type FailureCode } from "./problem";
 import { enqueue, idempotencyKey, QUEUES } from "./jobs";
-import { hasConsumed, release as releaseHold } from "./quota";
+import { hasConsumed, hold as holdQuota, release as releaseHold } from "./quota";
 import { audit } from "./audit";
 import { notify } from "./notify";
 import { bot } from "./adapters/bot";
@@ -83,6 +83,7 @@ export interface SessionRow {
   scheduled_at: Date | null;
   started_at: Date | null;
   ended_at: Date | null;
+  capture_budget_seconds?: number | null;
   duration_seconds: number | null;
   billable_seconds: number | null;
   has_video: boolean;
@@ -355,6 +356,9 @@ export async function retrySession(sessionId: string): Promise<SessionStatus | n
       return "transcribing";
     }
     if (row.source === "bot" && row.join_url) {
+      const plan = await db.one<{max_session_seconds:number}>(
+        "select p.max_session_seconds from app.workspaces w join app.plans p on p.code=w.plan_code where w.id=$1",[row.workspace_id]);
+      await holdQuota(db,row.workspace_id,sessionId,plan.max_session_seconds,true);
       // A fresh bot: the old handle belongs to a meeting that is over.
       await transition(db, sessionId, "failed", "dispatching", {
         external_bot_id: null,

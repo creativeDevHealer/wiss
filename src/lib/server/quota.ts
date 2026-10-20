@@ -11,8 +11,8 @@ import { problem, ProblemError } from "./problem";
  * is nothing to drift: grants and top-ups are positive, holds and consumes
  * negative, and a release is the positive inverse of its hold.
  *
- * A session's life in the ledger is at most three entries, all in the period
- * of its hold:
+ * Each recording attempt has a hold and release in the same period; a
+ * failed attempt keeps its history when explicitly retried:
  *
  *   hold      written in the same transaction that creates the session,
  *             under the per-workspace advisory lock (§14.3)
@@ -22,8 +22,8 @@ import { problem, ProblemError } from "./problem";
  *
  * Release-then-consume rather than a single adjustment keeps every entry
  * independently meaningful when reading the ledger to answer a billing dispute.
- * The partial unique index in 0005 permits at most one of each per session for
- * all time, so a redelivered job cannot double-charge; the lock plus the
+ * Unique reservations and a unique consume per session prevent double
+ * charging, including explicit retries; the lock plus the
  * "consume exists?" check make the first consume the only one, and a release
  * after a consume a no-op rather than a refund of real usage. [FR-BIL-007]
  *
@@ -105,7 +105,7 @@ export async function readMeetings(
 ): Promise<MeetingsState | null> {
   const row = await db.maybe<{ meetings_limit: number | null; used: number }>(
     `select p.quota_meetings as meetings_limit,
-            (select count(*)::int
+            (select count(distinct h.session_id)::int
                from app.quota_ledger h
               where h.workspace_id = w.id and h.period = app.quota_period() and h.kind = 'hold'
                 and h.session_id is distinct from $2
@@ -114,7 +114,7 @@ export async function readMeetings(
                                 and c.kind = 'consume')
                      or not exists (select 1 from app.quota_ledger r
                                      where r.workspace_id = h.workspace_id and r.session_id = h.session_id
-                                       and r.kind = 'release'))) as used
+                                       and r.kind = 'release' and r.hold_id = h.hold_id))) as used
        from app.workspaces w
        join app.plans p on p.code = w.plan_code
       where w.id = $1`,
@@ -204,9 +204,9 @@ export async function readQuota(db: Db, workspaceId: string): Promise<QuotaState
  * a single-digit-millisecond transaction, scoped per workspace, so it never
  * becomes a global bottleneck.
  *
- * Overdraw remains possible when a session runs longer than its estimate. That
- * is accepted, capped by the plan's maximum session length, and settled at
- * consume.
+ * Bot callers reserve a strict budget bounded by remaining seconds and stop
+ * at that budget. Other capture paths retain their estimated hold and verify
+ * the actual media duration before processing.
  *
  * A refused hold, or one that leaves the balance under the workspace's
  * auto-recharge threshold, asks for a recharge (FR-BIL-004). The request is
@@ -226,11 +226,17 @@ export async function hold(
   workspaceId: string,
   sessionId: string,
   estimatedSeconds: number,
+  strictBudget = false,
 ): Promise<void> {
   await lockWorkspace(db, workspaceId);
 
+  const prior = await sessionEntries(db, workspaceId, sessionId);
+  if (prior.consumed) throw problem.validation("A charged session cannot reserve another recording.");
+  if (prior.hold && !prior.released) return; // idempotent, including dispatch retries
   const state = await readQuota(db, workspaceId);
-  const estimate = Math.max(0, Math.round(estimatedSeconds));
+  const estimate = strictBudget
+    ? Math.min(Math.max(0, Math.floor(estimatedSeconds)), state.remaining_seconds)
+    : Math.max(0, Math.round(estimatedSeconds));
 
   const meetings = await readMeetings(db, workspaceId, sessionId);
   if (meetings && !meetingAllowed(meetings.used, meetings.limit)) {
@@ -248,14 +254,14 @@ export async function hold(
     );
   }
 
-  if (state.remaining_seconds <= 0) {
+  if (state.remaining_seconds <= 0 || (strictBudget && estimate < 60)) {
     await requestAutoRecharge(workspaceId, "exhausted");
     throw problem.quotaExceeded(estimate, state.remaining_seconds, state.period);
   }
 
   await db.query(
     `insert into app.quota_ledger (workspace_id, period, kind, seconds, session_id, hold_id)
-     values ($1, app.quota_period(), 'hold', $2, $3, $3)
+     values ($1, app.quota_period(), 'hold', $2, $3, app.ulid())
      on conflict do nothing`,
     [workspaceId, -estimate, sessionId],
   );
@@ -287,21 +293,22 @@ export function quotaCrossing(
 }
 
 interface SessionEntries {
-  hold: { seconds: number; period: string } | null;
+  hold: { seconds: number; period: string; hold_id: string } | null;
   released: boolean;
   consumed: boolean;
 }
 
 async function sessionEntries(db: Db, workspaceId: string, sessionId: string): Promise<SessionEntries> {
-  const res = await db.query<{ kind: string; seconds: number; period: string }>(
-    `select kind::text as kind, seconds, period from app.quota_ledger
-      where session_id = $1 and workspace_id = $2 and kind in ('hold','release','consume')`,
+  const res = await db.query<{ kind: string; seconds: number; period: string; hold_id: string }>(
+    `select kind::text as kind, seconds, period, hold_id from app.quota_ledger
+      where session_id = $1 and workspace_id = $2 and kind in ('hold','release','consume')
+      order by created_at desc, id desc`,
     [sessionId, workspaceId],
   );
   const hold = res.rows.find((r) => r.kind === "hold");
   return {
-    hold: hold ? { seconds: Number(hold.seconds), period: hold.period } : null,
-    released: res.rows.some((r) => r.kind === "release"),
+    hold: hold ? { seconds: Number(hold.seconds), period: hold.period, hold_id: hold.hold_id } : null,
+    released: res.rows.some((r) => r.kind === "release" && r.hold_id === hold?.hold_id),
     consumed: res.rows.some((r) => r.kind === "consume"),
   };
 }
@@ -339,16 +346,16 @@ export async function consume(
     if (entries.hold && !entries.released) {
       await db.query(
         `insert into app.quota_ledger (workspace_id, period, kind, seconds, session_id, hold_id)
-         values ($1, $2, 'release', $3, $4, $4)
+         values ($1, $2, 'release', $3, $4, $5)
          on conflict do nothing`,
-        [workspaceId, period, -entries.hold.seconds, sessionId],
+        [workspaceId, period, -entries.hold.seconds, sessionId, entries.hold.hold_id],
       );
     }
     const inserted = await db.query(
       `insert into app.quota_ledger (workspace_id, period, kind, seconds, session_id, hold_id)
-       values ($1, $2, 'consume', $3, $4, $4)
+       values ($1, $2, 'consume', $3, $4, $5)
        on conflict do nothing`,
-      [workspaceId, period, -seconds, sessionId],
+      [workspaceId, period, -seconds, sessionId, entries.hold?.hold_id ?? sessionId],
     );
     if (inserted.rowCount === 0) return;
 
@@ -428,9 +435,9 @@ export async function release(workspaceId: string, sessionId: string): Promise<v
     if (entries.consumed || !entries.hold || entries.released) return;
     await db.query(
       `insert into app.quota_ledger (workspace_id, period, kind, seconds, session_id, hold_id)
-       values ($1, $2, 'release', $3, $4, $4)
+       values ($1, $2, 'release', $3, $4, $5)
        on conflict do nothing`,
-      [workspaceId, entries.hold.period, -entries.hold.seconds, sessionId],
+      [workspaceId, entries.hold.period, -entries.hold.seconds, sessionId, entries.hold.hold_id],
     );
   });
 }
@@ -633,3 +640,23 @@ export async function hasConsumed(db: Db, workspaceId: string, sessionId: string
 // ---------------------------------------------------------------------------
 // [pipeline] may append exported functions below this line.
 // ---------------------------------------------------------------------------
+
+/** Re-check before external dispatch. Only an outstanding, current-period
+ * reservation can start a bot. Other meetings never borrow these seconds. */
+export async function botCaptureBudget(db: Db, workspaceId: string, sessionId: string, planCap: number): Promise<number> {
+  await lockWorkspace(db, workspaceId);
+  const meetings = await readMeetings(db, workspaceId, sessionId);
+  if (meetings && !meetingAllowed(meetings.used, meetings.limit)) return 0;
+  const reserved = await db.maybe<{ seconds: number }>(
+    `select -h.seconds as seconds from app.quota_ledger h
+      where h.workspace_id = $1 and h.session_id = $2 and h.kind = 'hold'
+        and h.period = app.quota_period()
+        and not exists (select 1 from app.quota_ledger r where r.session_id = h.session_id
+          and (r.kind = 'consume' or (r.kind = 'release' and r.hold_id = h.hold_id)))`,
+    [workspaceId, sessionId],
+  );
+  if (!reserved) return 0;
+  const available = await availableForSession(db, workspaceId, sessionId);
+  // The provider accepts whole minutes; never round past the reserved quota.
+  return Math.floor(Math.max(0, Math.min(planCap, Number(reserved.seconds), available)) / 60) * 60;
+}

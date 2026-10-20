@@ -608,7 +608,8 @@ export function skribbyAdapter(): BotAdapter {
           // Posted by Skribby once the bot is in; Wiss does not post it again.
           ...(nativeJoinMessage ? { initial_chat_message: input.joinMessage } : {}),
           stop_options: {
-            time_limit: MAX_UPTIME_MINUTES,
+            time_limit: input.maxDurationSeconds == null ? MAX_UPTIME_MINUTES
+              : Math.max(1, Math.min(MAX_UPTIME_MINUTES, Math.floor(input.maxDurationSeconds / 60))),
             waiting_room_timeout: minutes(env.botWaitingRoomSeconds),
             empty_meeting_timeout: minutes(env.botNoOneJoinedSeconds),
             last_person_detection: minutes(env.botEmptyLeaveSeconds),

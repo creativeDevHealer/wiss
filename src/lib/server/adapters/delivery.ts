@@ -541,7 +541,8 @@ export function verifySvixSignature(input: {
 // WhatsApp. §13.4 — transactional only, from a verified business number, using
 // pre-approved templates. Marketing content on this channel risks the business
 // account itself, which is not recoverable on a useful timescale. [FR-DLV-023]
-// There is no free-text path in this module.
+// Proactive summaries always use templates. Command replies below are limited
+// to the customer-initiated service window.
 // ---------------------------------------------------------------------------
 export type WhatsappTemplate = "meeting_summary";
 
@@ -753,3 +754,20 @@ export function whatsapp(): WhatsappAdapter {
  * opt-out is a policy breach.
  */
 export { isStopReply as isStopMessage } from "../optout";
+
+/** Replies only to a verified incoming command inside Meta's customer-service
+ * window. Proactive summaries continue to use the approved template path. */
+export async function sendWhatsappReply(input: {to:string;text:string;inboundAt:Date}): Promise<{messageId:string}> {
+  const age = Date.now() - input.inboundAt.getTime();
+  if (!Number.isFinite(age) || age < -60_000 || age >= 24*60*60_000) throw new DeliveryError("reply_window_expired","Reply window expired",false);
+  if (env.whatsappProvider !== "meta" || !env.whatsappPhoneId || !env.whatsappToken) throw new DeliveryError("not_configured","WhatsApp replies unavailable",false);
+  const res = await post("meta", `https://graph.facebook.com/${env.whatsappApiVersion}/${env.whatsappPhoneId}/messages`, {
+    headers:{authorization:`Bearer ${env.whatsappToken}`,"content-type":"application/json"},
+    body:JSON.stringify({messaging_product:"whatsapp",to:input.to.replace(/^\+/,""),type:"text",text:{body:input.text.slice(0,4000),preview_url:false}}),
+  });
+  if (!res.ok) throw new DeliveryError("reply_failed",`WhatsApp reply refused (${res.status})`,false);
+  const messages = (await acceptedBody("meta",res))?.messages;
+  const id = Array.isArray(messages) ? (messages[0] as {id?:unknown})?.id : null;
+  if (typeof id !== "string" || !id) throw unnamedMessage("meta",res.status,false);
+  return {messageId:id};
+}

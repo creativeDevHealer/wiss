@@ -198,3 +198,19 @@ test("a 200 that is not JSON, or has no messages[], is a non-retryable send_fail
   await expectDeliveryError({ text: "OK" }, "send_failed", false, "not JSON");
   await expectDeliveryError({ json: fixture("meta", "message-no-messages") }, "send_failed", false, "no messages[]");
 });
+
+import {sendWhatsappReply} from '../../src/lib/server/adapters/delivery';
+test('a fresh inbound command gets a free-text service reply, without changing summary templates',async()=>{
+  await withFetch([{method:'POST',url:ENDPOINT,response:{json:fixture('meta','message-sent')}}],async mock=>{
+    await sendWhatsappReply({to:'+972501234567',text:'Wiss בדרך לפגישה',inboundAt:new Date()});
+    assert.deepEqual(jsonBody(mock.calls[0]),{messaging_product:'whatsapp',to:'972501234567',type:'text',text:{body:'Wiss בדרך לפגישה',preview_url:false}});
+  });
+});
+test('out-of-window or invalid replies never contact Meta',async()=>{
+  await withFetch([],async mock=>{
+    for(const inboundAt of [new Date(Date.now()-86400001),new Date('invalid'),new Date(Date.now()+120000)]) {
+      await assert.rejects(sendWhatsappReply({to:'+972501234567',text:'test',inboundAt}),{code:'reply_window_expired'});
+    }
+    assert.equal(mock.calls.length,0);
+  });
+});

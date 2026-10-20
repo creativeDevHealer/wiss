@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
-import { hmacHex, safeEqual, sha256 } from "../crypto";
+import { encryptSecret, hmacHex, safeEqual, sha256 } from "../crypto";
 import { withServiceTx, type Db } from "../db";
 import { env } from "../env";
 import { drainSoon, enqueue, idempotencyKey, QUEUES, type QueueName } from "../jobs";
@@ -9,6 +9,7 @@ import { phoneLookupHash } from "../phone";
 import { isStopReply } from "../optout";
 import { meetstreamEvent } from "../adapters/meetstream-webhook";
 import { log } from "../log";
+import { freshWhatsappCommand } from "../whatsapp-join";
 
 /**
  * Inbound webhooks from the meeting, delivery and conferencing platforms. §13.4, §15.4
@@ -195,6 +196,7 @@ interface MetaPayload {
   entry?: {
     changes?: {
       value?: {
+        metadata?: { phone_number_id?: string };
         messages?: {
           id?: string;
           from?: string;
@@ -248,8 +250,7 @@ function twilioSignature(authToken: string, url: string, params: Record<string, 
 }
 
 /**
- * POST /webhooks/whatsapp — inbound messages and delivery reports. Of the
- * messages only STOP is acted on; reports settle the summary's delivery row.
+ * POST /webhooks/whatsapp — inbound messages and delivery reports. Messages support STOP and verified meeting commands; reports settle delivery rows.
  *
  * Meta sends no timestamp header, so replay protection is the message id: each
  * is recorded once in app.webhook_events. The stored payload holds the keyed
@@ -257,7 +258,7 @@ function twilioSignature(authToken: string, url: string, params: Record<string, 
  */
 export async function POST_whatsappInbound(request: Request): Promise<Response> {
   const raw = await request.text();
-  const inbound: { id: string; from: string; body: string; at: Date }[] = [];
+  const inbound: { id: string; from: string; body: string; at: Date; verifiedDestination?: boolean }[] = [];
   const statuses: MetaStatus[] = [];
 
   if (env.whatsappProvider === "twilio") {
@@ -286,6 +287,7 @@ export async function POST_whatsappInbound(request: Request): Promise<Response> 
     }
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
+        if (change.value?.metadata?.phone_number_id && change.value.metadata.phone_number_id !== env.whatsappPhoneId) continue;
         for (const m of change.value?.messages ?? []) {
           const body = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title;
           if (m.from && body) {
@@ -293,6 +295,7 @@ export async function POST_whatsappInbound(request: Request): Promise<Response> 
               id: m.id || sha256(`${m.from}|${m.timestamp ?? ""}|${body}`),
               from: `+${m.from.replace(/^\+/, "")}`,
               body,
+              verifiedDestination: change.value?.metadata?.phone_number_id === env.whatsappPhoneId && !!m.id && !!timestampFrom(m.timestamp ?? null),
               at: timestampFrom(m.timestamp ?? null) ?? new Date(),
             });
           }
@@ -319,6 +322,23 @@ export async function POST_whatsappInbound(request: Request): Promise<Response> 
         });
       }
     });
+  }
+
+  // Only Meta's signed, fresh text messages on this business number may
+  // create commands. No transcript/number is stored as plaintext in the queue.
+  const commands = env.whatsappProvider === "meta"
+    ? inbound.filter(m => m.verifiedDestination && !isStopReply(m.body) && /^\+[1-9]\d{7,14}$/.test(m.from) && m.body.length <= 8000 && freshWhatsappCommand(m.at)) : [];
+  if (commands.length) {
+    // Service pool: signed inbound event IDs on our business number; binding resolves the tenant later.
+    await withServiceTx(async db => {
+      for (const m of commands) await recordAndEnqueue(db, {
+        provider:"whatsapp",externalEventId:m.id,eventType:"join_command",occurredAt:m.at,
+        payload:{kind:"join_command",phone_hash:phoneLookupHash(m.from),
+          command_enc:encryptSecret(JSON.stringify({phone:m.from,body:m.body}))!.toString("base64")},
+        queue:QUEUES.integrationWebhook,
+      });
+    });
+    drainSoon([QUEUES.integrationWebhook]);
   }
 
   if (statuses.length) {

@@ -2,7 +2,7 @@ import "server-only";
 import { withService, withServiceTx } from "../db";
 import { enqueue, enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { failSession, transition, type SessionRow } from "../sessions";
-import { availableForSession } from "../quota";
+import { availableForSession, botCaptureBudget } from "../quota";
 import { BUCKETS, copyObject, getObject, getVerified, hashObject, objectLocation, ObjectTooLargeError, objectKey, putObject, putObjectStream, removeObjects } from "../storage";
 import { bot, botDisplayNameFor, BotError, type BotState, type RecordingFetch } from "../adapters/bot";
 import { looksLikeBot } from "../adapters/attendee";
@@ -13,6 +13,7 @@ import { log } from "../log";
 import { readLiveSnapshot } from "../live-transcripts";
 import { ownerZoomToken } from "../zoom-tokens";
 import { sha256 } from "../crypto";
+import { RECORDING_CONSENT_VERSION } from "@/lib/recording-consent";
 import { ProblemError, type FailureCode } from "../problem";
 import { chunkKey, MAX_UPLOAD_BYTES } from "../api/capture";
 import type { Handler, HandlerMap } from "./types";
@@ -75,6 +76,28 @@ const dispatchBot: Handler = async (payload) => {
     if (!moved) return { skipped: "moved" };
   }
 
+  // Tenant predicate: job sessionId, its workspace, and its active owner membership.
+  const budget = await withServiceTx(async (db) => {
+    // A revoked membership, removed owner, or deleted workspace cannot dispatch.
+    const allowed = await db.maybe(`select s.id from app.sessions s
+      join app.users u on u.id = s.owner_user_id and u.deleted_at is null
+      join app.workspaces w on w.id = s.workspace_id and w.deleted_at is null
+      join app.plans p on p.code = w.plan_code
+      join app.memberships m on m.user_id = u.id and m.workspace_id = w.id
+        and m.accepted_at is not null and m.revoked_at is null and m.role <> 'viewer'
+      where s.id = $1 and s.deleted_at is null and u.email_verified_at is not null
+        and u.recording_consent_accepted_at is not null and u.recording_consent_version = $2
+        and (s.calendar_event_id is null or coalesce((p.features->>'auto_join')::boolean,false))`, [sessionId, RECORDING_CONSENT_VERSION]);
+    if (!allowed) return 0;
+    const seconds = await botCaptureBudget(db, session.workspace_id, sessionId, session.plan_cap);
+    if (seconds > 0) await db.query('update app.sessions set capture_budget_seconds = $2 where id = $1', [sessionId, seconds]);
+    return seconds;
+  });
+  if (budget < 60) {
+    await failSession(sessionId, "quota_exceeded", "No available recording quota or active membership.");
+    return { failed: "quota_exceeded" };
+  }
+
   // Set by a user's retry (retrySession); the job's own retries keep it.
   const attempt = Number.isSafeInteger(payload.dispatch_attempt) && (payload.dispatch_attempt as number) > 0
     ? (payload.dispatch_attempt as number)
@@ -91,6 +114,7 @@ const dispatchBot: Handler = async (payload) => {
       language: session.language,
       joinMessage: await joinMessageForSession(session, session.owner_display_name),
       recordVideo: !!session.features?.video,
+      maxDurationSeconds: budget,
       // A calendar meeting's start; a link sent by hand joins at once.
       startsAt: session.calendar_event_id && session.scheduled_at ? new Date(session.scheduled_at).toISOString() : null,
       attempt,
@@ -608,7 +632,7 @@ async function enforceCaptureLimits(session: SessionWithPlan): Promise<string> {
   if (session.leave_requested_at) return "leaving";
   const now = Date.now();
   const started = new Date(session.started_at ?? session.status_changed_at).getTime();
-  if (now - started > session.plan_cap * 1000) return requestLeave(session, "hard_cap");
+  if (now - started >= Math.min(session.plan_cap, session.capture_budget_seconds ?? session.plan_cap) * 1000) return requestLeave(session, "hard_cap");
   const empty = await nobodyCame(session, started, now);
   if (empty) return empty;
   const alone = await aloneInMeeting(session);

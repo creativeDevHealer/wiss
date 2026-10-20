@@ -1,6 +1,6 @@
 import "server-only";
 import { readLivePreview, rememberBrowserSegments } from "../live-preview";
-import { withUser, withServiceTx, type Db } from "../db";
+import { withUser, withServiceTx, lockWorkspace, type Db } from "../db";
 import { route, readJson, field, clientIp } from "../http";
 import { problem, ProblemError } from "../problem";
 import { requireWriter, requireVerifiedEmail } from "../auth";
@@ -96,16 +96,18 @@ export async function findLiveBotSession(
   db: Db,
   ownerUserId: string,
   target: MeetingTarget,
+  workspaceId?: string,
 ): Promise<{ id: string; status: string } | null> {
   const recent = await db.query<{ id: string; status: string; join_url: string | null }>(
     `select id, status, join_url from app.sessions
       where owner_user_id = $1 and source = 'bot'
+        and ($2::char(26) is null or workspace_id = $2)
         and deleted_at is null
         and status in ('scheduled','dispatching','joining','waiting_room','capturing')
         and provider_completed_at is null and leave_requested_at is null
         and created_at > now() - interval '6 hours'
       order by created_at desc limit 25`,
-    [ownerUserId],
+    [ownerUserId, workspaceId ?? null],
   );
   const key = meetingKey(target);
   const live = recent.rows.find((row) => meetingKeyOfUrl(row.join_url) === key);
@@ -170,7 +172,8 @@ export const POST_dispatch = route(
     // workspace_id and owner_user_id, and the de-duplicating read is scoped to
     // owner_user_id = the caller.
     const session = await withServiceTx(async (db) => {
-      const existing = await findLiveBotSession(db, principal.userId, parsed.target);
+      await lockWorkspace(db, principal.workspaceId);
+      const existing = await findLiveBotSession(db, principal.userId, parsed.target, principal.workspaceId);
       if (existing) return { ...existing, reused: true };
 
       const row = await db.one<{ id: string; status: string }>(
@@ -193,7 +196,7 @@ export const POST_dispatch = route(
 
       // The hold is written in the same transaction that creates the session,
       // under the per-workspace advisory lock. §14.2, §14.3
-      await holdQuota(db, principal.workspaceId, row.id, estimateSeconds(null, null, plan.max_session_seconds));
+      await holdQuota(db, principal.workspaceId, row.id, plan.max_session_seconds, true);
 
       await enqueue(
         db,

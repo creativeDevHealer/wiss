@@ -723,3 +723,16 @@ test("the owner's ZAK comes from their own Zoom connection, and nothing comes wi
     });
   });
 });
+
+test('reserved quota sets a provider-side hard stop, across Zoom, Meet and Teams',async()=>{
+  for(const joinUrl of ['https://meet.google.com/abc-defg-hij','https://zoom.us/j/12345678901?pwd=example','https://teams.live.com/meet/1234567890123?p=example']) {
+    await withFetch([created()],async mock=>{
+      await bot().dispatch({...INPUT,joinUrl,maxDurationSeconds:7200});
+      assert.equal((createBody(mock).stop_options as {time_limit:number}).time_limit,120);
+    });
+  }
+  await withFetch([created()],async mock=>{
+    await bot().dispatch({...INPUT,maxDurationSeconds:659});
+    assert.equal((createBody(mock).stop_options as {time_limit:number}).time_limit,10);
+  });
+});
