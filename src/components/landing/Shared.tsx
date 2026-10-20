@@ -58,7 +58,7 @@ export function SectionHeading({
     );
 
   return (
-    <h2
+    <h2 data-reveal
       id={id}
       className={`text-[2rem] leading-[1.18] tracking-[-0.02em] text-[var(--landing-ink)] sm:text-[2.5rem] lg:text-[3rem] ${
         align === "center" ? "text-center" : "text-start"
@@ -88,7 +88,7 @@ export function SectionLead({
   className?: string;
 }) {
   return (
-    <p
+    <p data-reveal
       className={`max-w-[480px] text-[0.9375rem] leading-6 text-[var(--landing-quiet)] sm:text-[1rem] ${
         align === "center" ? "mx-auto text-center" : "text-start"
       } ${className}`}
@@ -108,7 +108,7 @@ export function CheckList({ items, className = "" }: { items: string[]; classNam
   return (
     <ul className={`flex flex-col gap-3 ${className}`}>
       {items.map((item) => (
-        <li key={item} className="flex items-start gap-2.5 text-[0.9375rem] leading-6 text-[var(--landing-quiet)] sm:text-[1rem]">
+        <li data-reveal key={item} className="flex items-start gap-2.5 text-[0.9375rem] leading-6 text-[var(--landing-quiet)] sm:text-[1rem]">
           <CheckMark className="mt-0.5" />
           {item}
         </li>
@@ -140,7 +140,7 @@ export function CtaLink({
   const destination = href.startsWith("/") ? `https://app.wiss.co.il${href}?lang=${t.locale}` : href;
   const solid = variant === "solid";
   return (
-    <Link
+    <Link data-reveal
       href={destination}
       className={`group relative isolate inline-flex h-[51px] items-center justify-center gap-2 overflow-hidden rounded-[16px] px-7 text-[0.9375rem] tracking-[-0.02em] transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4d6df2] ${
         solid

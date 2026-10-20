@@ -61,7 +61,7 @@ export function Metrics() {
                 {i > 0 ? (
                   <li aria-hidden className="hidden w-px self-center bg-[var(--line)] sm:block sm:h-[103px]" />
                 ) : null}
-                <li className="flex w-[calc(50%-1rem)] flex-col items-start gap-3 sm:w-[220px]">
+                <li data-reveal className="flex w-[calc(50%-1rem)] flex-col items-start gap-3 sm:w-[220px]">
                   <Rise />
                   <span className="text-[1.75rem] leading-tight text-[#476cff] sm:text-[2.25rem] sm:leading-[72px]">
                     <bdi>{t(`landing.metrics.${key}.value` as TKey)}</bdi>
@@ -98,7 +98,7 @@ export function Steps() {
 
         <ol className="mt-12 grid gap-8 sm:grid-cols-3 sm:gap-6 lg:gap-8">
           {STEPS.map((key, i) => (
-            <li key={key}>
+            <li data-reveal key={key}>
               <div className="relative aspect-[1.25/1] overflow-hidden rounded-[20px] bg-[#cfe6fb]">
                 <Image
                   src={`/landing/step-${["calendar", "assistant", "inbox"][i]}.webp`}
@@ -171,7 +171,7 @@ function Block({
             <CtaLink>{cta}</CtaLink>
           </div>
         </div>
-        <div className="w-full min-w-0 max-w-[540px] shrink-0 lg:w-[540px]">{children}</div>
+        <div data-reveal className="w-full min-w-0 max-w-[540px] shrink-0 lg:w-[540px]">{children}</div>
       </div>
     </section>
   );

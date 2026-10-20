@@ -86,7 +86,7 @@ function Toggle({ cycle, onChange }: { cycle: Cycle; onChange: (c: Cycle) => voi
 function Card({ view }: { view: CardView }) {
   const t = useT();
   return (
-    <li
+    <li data-reveal
       className={`flex flex-col rounded-[20px] p-6 sm:p-7 ${
         view.featured
           ? "bg-[var(--surface)] shadow-[0_24px_60px_-40px_rgba(15,23,42,0.5)]"
