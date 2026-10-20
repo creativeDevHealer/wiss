@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleCheck, CircleHelp, ClipboardText, FileText, Lightbulb, ListChecks, Mail, Send, Sparkles } from "@/components/icons";
+import { CircleCheck, CircleHelp, ClipboardText, FileText, Lightbulb, ListChecks, Mail, Send } from "@/components/icons";
+import { BrandMark } from "@/lib/brand";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatClock, formatDate } from "@/lib/format";
 import { useT } from "@/lib/i18n/client";
@@ -312,9 +313,7 @@ export function ChatPanel({
           // Before the first question: a short greeting at the foot of the
           // panel, right over the suggestions and the box — where the eye is.
           <div className="mt-auto flex items-start gap-3">
-            <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-xl bg-[image:var(--ai-gradient)] text-white forced-colors:bg-none">
-              <Sparkles size={18} />
-            </span>
+            <BrandMark size={28} className="mt-0.5" />
             <div className="min-w-0 pt-0.5">
               {/* The greeting only with a name: "Hi !" would read as a bug. */}
               {user.displayName ? (
@@ -345,9 +344,7 @@ export function ChatPanel({
                 </div>
               ) : (
                 <div key={m.key} className="flex items-start gap-2.5">
-                  <span aria-hidden className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-[image:var(--ai-gradient)] text-white forced-colors:bg-none">
-                    <Sparkles size={14} />
-                  </span>
+                  <BrandMark size={22} className="mt-1" />
                   <div
                     aria-busy={m.state === "streaming" || undefined}
                     className={`min-w-0 flex-1 rounded-2xl rounded-ss-md px-3.5 py-2.5 text-[0.875rem] leading-6 ${
