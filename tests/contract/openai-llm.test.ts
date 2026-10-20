@@ -388,3 +388,20 @@ test("a stream that closes without any content is a retryable LlmError, not an e
     );
   }
 });
+
+test("final Astra uses reasoning without unsupported sampling parameters; live Luna stays fast", async () => {
+  await withFetch([
+    { method: "POST", url: ENDPOINT, response: { json: fixture("openai", "chat-completion-structured") } },
+    { method: "POST", url: ENDPOINT, response: { json: fixture("openai", "chat-completion") } },
+  ], async (mock) => {
+    await llm().structured<Answer>(MESSAGES, SCHEMA, { model: "gpt-6-astra", temperature: 0 });
+    await llm().complete(MESSAGES, { model: "gpt-6-luna" });
+    const final = jsonBody(mock.calls[0]);
+    assert.equal(final.reasoning_effort, "medium");
+    assert.equal(final.temperature, undefined);
+    assert.equal(final.model, "gpt-6-astra");
+    const live = jsonBody(mock.calls[1]);
+    assert.equal(live.reasoning_effort, "none");
+    assert.equal(live.model, "gpt-6-luna");
+  });
+});

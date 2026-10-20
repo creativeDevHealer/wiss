@@ -45,6 +45,8 @@ export interface AsrSegment {
   speaker_label: string | null;
   /** Probability-like, 0..1, comparable across providers; null when unknown. */
   confidence: number | null;
+  /** Text-only recognisers estimate spans; never use those estimates to discard speech. */
+  approximate_timing?: boolean;
 }
 
 export interface AsrResult {
@@ -61,7 +63,7 @@ export function excludeSilentSegments(
   segments: AsrSegment[],
   silences: { start_ms: number; end_ms: number }[],
 ): AsrSegment[] {
-  return segments.filter(s => !silences.some(quiet =>
+  return segments.filter(s => s.approximate_timing || !silences.some(quiet =>
     quiet.end_ms - quiet.start_ms >= 1000 && s.end_ms > s.start_ms &&
     s.start_ms >= quiet.start_ms + (quiet.start_ms === 0 ? 0 : 200) &&
     s.end_ms <= quiet.end_ms - 200,
@@ -454,6 +456,43 @@ export function alignLinesToSegments(lines: { text: string }[], segments: { text
   return out;
 }
 
+/**
+ * Keep the quality recogniser's words, borrowing measured time/speaker only
+ * from a nearby, mutual text match. A sentence spanning several speakers is
+ * deliberately left unnamed. Unmatched text remains visible with an estimate.
+ */
+export function alignQualityTranscript(quality: AsrSegment[], reference: AsrSegment[]): AsrSegment[] {
+  return quality.map(segment => {
+    const nearby = reference.filter(r => r.end_ms >= segment.start_ms - 60_000 && r.start_ms <= segment.end_ms + 60_000);
+    const matches = [...alignLinesToSegments(nearby, [segment]).keys()].map(i => nearby[i]);
+    // Separate repetitions after a pause, rather than stretching one sentence
+    // across every occurrence of the same words in a meeting.
+    const groups: AsrSegment[][] = [];
+    for (const match of matches.sort((a, b) => a.start_ms - b.start_ms)) {
+      const previous = groups.at(-1);
+      if (previous && match.start_ms - previous.at(-1)!.end_ms <= 1500) previous.push(match);
+      else groups.push([match]);
+    }
+    const midpoint = (segment.start_ms + segment.end_ms) / 2;
+    const matched = groups.sort((a, b) =>
+      Math.abs((a[0].start_ms + a.at(-1)!.end_ms) / 2 - midpoint) -
+      Math.abs((b[0].start_ms + b.at(-1)!.end_ms) / 2 - midpoint),
+    )[0] ?? [];
+    const combined = matched.map(r => r.text).join(" ");
+    if (!matched.length || !alignLinesToSegments([segment], [{ text: combined }]).has(0)) {
+      return { ...segment, approximate_timing: true };
+    }
+    const names = new Set(matched.map(r => r.speaker_label));
+    return {
+      ...segment,
+      start_ms: Math.min(...matched.map(r => r.start_ms)),
+      end_ms: Math.max(...matched.map(r => r.end_ms)),
+      speaker_label: names.size === 1 ? matched[0].speaker_label : null,
+      approximate_timing: false,
+    };
+  });
+}
+
 /** How far from a matched line a recogniser segment may lie and still count as covered. */
 const COVERAGE_MS = 4_000;
 
@@ -674,6 +713,7 @@ function isOpenAiTranscription(json: Record<string, unknown>, mode: OpenAiMode):
 /** OpenAI's recogniser with ASR_MODEL, or another model (the bake-off's variants). */
 function openAiAdapter(model = env.asrModel): AsrAdapter {
   const mode = openAiMode(model);
+  const contextual = /^gpt-transcribe(?:$|-)/.test(model);
 
   async function transcribeWindow(
     chunk: { body: Buffer; mime: string; ext: string; offsetMs: number; durationMs: number },
@@ -687,7 +727,12 @@ function openAiAdapter(model = env.asrModel): AsrAdapter {
       const form = new FormData();
       form.append("file", new Blob([new Uint8Array(chunk.body)], { type: chunk.mime }), `audio.${chunk.ext}`);
       form.append("model", model);
-      form.append("language", options.language);
+      form.append(contextual ? "languages[]" : "language", options.language);
+      if (contextual) {
+        for (const term of prepareVocabulary(options.vocabulary, 60).filter(t => !/[<>\r\n]/.test(t))) {
+          form.append("keywords[]", term);
+        }
+      }
       if (mode === "verbose") {
         form.append("response_format", "verbose_json");
         form.append("timestamp_granularities[]", "segment");
@@ -696,7 +741,7 @@ function openAiAdapter(model = env.asrModel): AsrAdapter {
         form.append("chunking_strategy", "auto");
       } else {
         form.append("response_format", "json");
-        form.append("include[]", "logprobs");
+        if (!contextual) form.append("include[]", "logprobs");
       }
       if (prompt && mode !== "diarized") form.append("prompt", prompt);
 
@@ -766,6 +811,7 @@ function openAiAdapter(model = env.asrModel): AsrAdapter {
       const confidence = probabilityFromLogprobs((json.logprobs ?? []).map((l) => l.logprob));
       return spreadSentences(json.text ?? "", chunk.offsetMs, chunk.durationMs).map((s) => ({
         ...s,
+        approximate_timing: true,
         speaker_label: null,
         confidence,
       }));
@@ -774,7 +820,7 @@ function openAiAdapter(model = env.asrModel): AsrAdapter {
 
   return {
     name: `openai/${model}`,
-    diarizes: mode === "diarized",
+    diarizes: mode === "diarized" || (contextual && !!env.deepgramApiKey),
 
     async transcribe(audio, options) {
       if (!env.asrApiKey) throw problem.notConfigured("Transcription (ASR_API_KEY)");
@@ -818,19 +864,29 @@ function openAiAdapter(model = env.asrModel): AsrAdapter {
         for (const part of batch) segments.push(...part);
       }
 
-      const normalised = normaliseSegments(segments).sort((a, b) => a.start_ms - b.start_ms);
+      let normalised = normaliseSegments(segments).sort((a, b) => a.start_ms - b.start_ms);
       if (normalised.length === 0) {
         // A readable container that yielded nothing is a silent capture, which
         // is a distinct and non-retryable outcome from a failed recogniser.
         throw new AsrError("media_empty", "Recogniser returned no speech.", false);
       }
       const duration = chunks.reduce((max, c) => Math.max(max, c.offsetMs + c.durationMs), normalised.at(-1)!.end_ms);
+      // The final quality model supplies words, Nova supplies measured timing
+      // and recording-wide speaker IDs. Never pay for this second pass in live.
+      if (contextual && !options.slice && env.deepgramApiKey) {
+        try {
+          const reference = await deepgramAdapter(env.deepgramModel, true).transcribe(audio, options);
+          normalised = alignQualityTranscript(normalised, reference.segments);
+        } catch (err) {
+          log.warn("final transcript timing unavailable", { code: err instanceof AsrError ? err.code : "timing_failed" });
+        }
+      }
       return {
         language: options.language,
         duration_seconds: Math.round(duration / 1000),
         segments: normalised,
         model: `openai/${model}`,
-        diarized: keepSpeakers && normalised.some((s) => s.speaker_label !== null),
+        diarized: (keepSpeakers || contextual) && normalised.some((s) => s.speaker_label !== null),
       };
     },
   };
@@ -862,7 +918,7 @@ function isDeepgramResponse(json: Record<string, unknown>): boolean {
   return !!results && typeof results === "object" && (Array.isArray(results.channels) || Array.isArray(results.utterances));
 }
 
-function deepgramAdapter(model = env.deepgramModel): AsrAdapter {
+function deepgramAdapter(model = env.deepgramModel, sentenceTiming = false): AsrAdapter {
   return {
     name: `deepgram/${model}`,
     diarizes: true,
@@ -937,15 +993,17 @@ function deepgramAdapter(model = env.deepgramModel): AsrAdapter {
         confidence: typeof u.confidence === "number" ? clamp01(u.confidence) : null,
       }));
 
-      if (!segments.length) {
+      if (!segments.length || sentenceTiming) {
         // No utterances block: rebuild from words, breaking at speaker changes and pauses.
-        const words = json.results?.channels?.[0]?.alternatives?.[0]?.words ?? [];
+        const words = json.results?.channels?.[0]?.alternatives?.[0]?.words ??
+          (json.results?.utterances ?? []).flatMap(u => u.words ?? []);
         const built: AsrSegment[] = [];
         for (const w of words) {
           const label = diarize && typeof w.speaker === "number" ? `S${w.speaker + 1}` : null;
           const prev = built.at(-1);
           const token = w.punctuated_word ?? w.word ?? "";
-          if (prev && prev.speaker_label === label && w.start * 1000 - prev.end_ms < 800) {
+          if (prev && prev.speaker_label === label && w.start * 1000 - prev.end_ms < 800 &&
+              !(sentenceTiming && /[.!?؟…]$/u.test(prev.text))) {
             prev.text += ` ${token}`;
             prev.end_ms = Math.round(w.end * 1000);
           } else {
@@ -958,7 +1016,7 @@ function deepgramAdapter(model = env.deepgramModel): AsrAdapter {
             });
           }
         }
-        segments = built;
+        if (built.length) segments = built;
       }
 
       const normalised = normaliseSegments(segments);
@@ -1037,7 +1095,8 @@ export function asr(): AsrAdapter {
 /** Short live meeting slices may use a lower-latency provider than batch ingest. */
 export function liveAsr(): AsrAdapter {
   if (liveCached) return liveCached;
-  liveCached = env.useStubProviders ? stubAdapter() : (adapterFor(env.asrStreamProvider) ?? openAiAdapter());
+  liveCached = env.useStubProviders ? stubAdapter() : env.asrStreamProvider === "openai"
+    ? openAiAdapter(env.asrStreamModel) : (adapterFor(env.asrStreamProvider) ?? openAiAdapter(env.asrStreamModel));
   return liveCached;
 }
 

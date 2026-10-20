@@ -204,8 +204,11 @@ function dropInvalidExtras(value: unknown, schema: Schema, keys: readonly string
 // which is what keeps LLM_BASE_URL a configuration change rather than a rewrite.
 // ---------------------------------------------------------------------------
 function generationOptions(model: string, temperature: number) {
-  // Preserve the previous non-reasoning latency profile; Luna defaults to medium.
-  return model === "gpt-6-luna" ? { temperature, reasoning_effort: "none" } : { temperature };
+  // Final reasoning must not inherit live latency settings or send temperature
+  // to a reasoning-only model. Pinned snapshots share the same capability.
+  if (/^gpt-6(?:\.1)?-(?:astra|sol)(?:$|-)/.test(model)) return { reasoning_effort: "medium" };
+  if (/^gpt-6-luna(?:$|-)/.test(model)) return { temperature, reasoning_effort: "none" };
+  return { temperature };
 }
 
 function openAiAdapter(): LlmAdapter {

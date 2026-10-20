@@ -793,6 +793,7 @@ export async function handleInterim(
     window: all.text,
   });
   const result = await llm().structured<{ points: string[] }>([{ role: "user", content: text }], RECAP_SCHEMA, {
+    model: env.llmSuggestModel ?? env.llmTriggerModel,
     temperature: 0,
   });
   const points = (result.value.points ?? []).filter((p) => typeof p === "string" && p.trim()).slice(0, 6);
