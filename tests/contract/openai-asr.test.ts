@@ -251,3 +251,17 @@ test("a malformed success followed by a good one uses the good one", async () =>
     backoff.restore();
   }
 });
+
+test("GPT Transcribe uses language hints and safe keywords without legacy logprobs", async () => {
+  const { recogniserWithModel } = await import("../../src/lib/server/adapters/asr");
+  await withFetch([{ method: "POST", url: ENDPOINT, response: { json: { text: "דנה תשלח סקיצה ביום חמישי.", languages: [{ code: "he" }] } } }], async (mock) => {
+    const result = await recogniserWithModel("openai", "gpt-transcribe").transcribe(AUDIO, { ...OPTIONS, vocabulary: ["דנה כהן", "Wiss", "<unsafe>"] });
+    const form = mock.calls[0].form!;
+    assert.deepEqual(form.getAll("languages[]"), ["he"]);
+    assert.equal(form.get("language"), null);
+    assert.equal(form.get("include[]"), null);
+    assert.deepEqual(form.getAll("keywords[]"), ["דנה כהן", "Wiss"]);
+    assert.equal(result.model, "openai/gpt-transcribe");
+    assert.match(result.segments[0].text, /חמישי/);
+  });
+});

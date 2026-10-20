@@ -237,6 +237,7 @@ const transcribe: Handler = async (payload, job) => {
       result = { ...recognised.result, segments: audible };
       provenance.source = provenance.source ?? "asr";
       provenance.recogniser = result.model;
+      provenance.approximate_timing_segments = result.segments.filter(s => s.approximate_timing).length;
       provenance.vocabulary_terms = vocabulary.length;
       if (recognised.fallbackFrom) provenance.fallback_from = recognised.fallbackFrom;
 
@@ -249,7 +250,7 @@ const transcribe: Handler = async (payload, job) => {
         !!bot(session.external_bot_id).exactTranscriptTimes && snapshot.provider === bot(session.external_bot_id).name;
       if (diarize && snapshot?.segments?.length) {
         const lines = snapshot.segments.map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, speaker: s.speaker, text: s.text }));
-        if (exactTimes) {
+        if (exactTimes && !result.segments.some(s => s.approximate_timing)) {
           const named = assignSpeakersByOverlap(result.segments, lines);
           if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
           provenance.speaker_attribution = named.mapped > 0 ? "provider_time" : result.diarized ? "recogniser" : "none";

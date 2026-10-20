@@ -271,21 +271,14 @@ export const env = {
   // [ADR-09] keeps the recogniser behind an interface precisely because this is
   // the choice most likely to change.
   asrProvider: read("ASR_BATCH_PROVIDER") ?? read("ASR_PROVIDER") ?? "openai",
-  /**
-   * A bot meeting's transcript of record: the provider's live transcript, on
-   * the recording's clock ("provider", the owner's choice of 22 September 2026;
-   * see mergeProviderTranscript), or the recogniser's own ("recogniser").
-   */
-  // Unset, it follows the live feed: meeting captions (Attendee's default)
-  // are quick but rough, so the recording's own transcript is the record and
-  // the live lines lend it their speaker names; a Deepgram live feed stays
-  // the record, as chosen.
-  transcriptSource: (read("TRANSCRIPT_SOURCE") ??
-    (read("BOT_PROVIDER") === "attendee" && (read("ATTENDEE_TRANSCRIPTION") ?? "captions") === "captions" ? "recogniser" : "provider"))
+  // Final transcripts are reprocessed from the recording. Live captions remain
+  // available during capture and lend speaker names to the final transcript.
+  transcriptSource: (read("TRANSCRIPT_SOURCE") ?? "recogniser")
     .toLowerCase() === "recogniser" ? "recogniser" : "provider",
   asrStreamProvider: read("ASR_STREAM_PROVIDER") ?? "openai",
+  asrStreamModel: read("ASR_STREAM_MODEL") ?? "whisper-1",
   asrApiKey: read("ASR_API_KEY") ?? read("OPENAI_API_KEY"),
-  asrModel: read("ASR_MODEL") ?? read("OPENAI_TRANSCRIPTION_MODEL") ?? "whisper-1",
+  asrModel: read("ASR_MODEL") ?? read("OPENAI_TRANSCRIPTION_MODEL") ?? "gpt-transcribe",
   asrDefaultLanguage: read("ASR_DEFAULT_LANGUAGE") ?? "he",
   // [pipeline] FR-ASR-011: Deepgram's batch recogniser diarizes; ASR_BATCH_PROVIDER=deepgram selects it.
   deepgramApiKey: read("DEEPGRAM_API_KEY"),
@@ -308,7 +301,7 @@ export const env = {
   llmProvider: read("LLM_PROVIDER") ?? "openai",
   llmApiKey: read("LLM_API_KEY") ?? read("OPENAI_API_KEY"),
   llmBaseUrl: read("LLM_BASE_URL") ?? "https://api.openai.com/v1",
-  llmSummaryModel: read("LLM_SUMMARY_MODEL") ?? read("OPENAI_SUMMARY_MODEL") ?? "gpt-6-luna",
+  llmSummaryModel: read("LLM_SUMMARY_MODEL") ?? read("OPENAI_SUMMARY_MODEL") ?? "gpt-6-astra",
   llmTriggerModel: read("LLM_TRIGGER_MODEL") ?? "gpt-6-luna",
   llmMaxRetries: int("LLM_MAX_RETRIES", 1),
   /** Must match vector(1536) in app.embeddings or the column changes. */

@@ -9,7 +9,7 @@ import { drainSoon, enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { hold as holdQuota, readPlan, readQuota, requireFeature, requireSeconds } from "../quota";
 import { cancelSession, CANCELLABLE, estimateSeconds, readOwnedSession } from "../sessions";
 import { BUCKETS, objectKey, signUpload } from "../storage";
-import { asr, AsrError } from "../adapters/asr";
+import { liveAsr, AsrError } from "../adapters/asr";
 import { bot } from "../adapters/bot";
 import { capabilities, env } from "../env";
 import { log } from "../log";
@@ -624,7 +624,7 @@ export const POST_live = route(
     }
 
     try {
-      const result = await asr().transcribe(audio, {
+      const result = await liveAsr().transcribe(audio, {
         language: session.language,
         filename: `live.${mime.split("/")[1]}`,
         mime,
