@@ -548,7 +548,7 @@ export const platformHe = {
   consent: {
     title: "מה נשמר בדפדפן שלכם",
     body:
-      "בלי לשאול, נשמר רק מה שהשירות לא יעבוד בלעדיו: פרטי ההתחברות, והקלטה שעדיין לא הועלתה. אם תאשרו, נשמור גם את ערכת הנושא ואת רוחב סרגלי הצד, כדי שהמסך ייפתח כפי שהשארתם אותו. אין כאן עוגיות פרסום או מדידה.",
+      "פרטי התחברות והקלטות שטרם הועלו נשמרים לצורך הפעלת השירות. באישורכם נשמור גם העדפות תצוגה. אין עוגיות פרסום או מדידה.",
     details: "הפירוט המלא",
     current: "הבחירה הנוכחית: {choice}.",
     currentPreferences: "אחסון העדפות מאושר",
@@ -1525,7 +1525,7 @@ export const platformEn: Mirror<typeof platformHe> = {
   consent: {
     title: "What's stored in your browser",
     body:
-      "Without asking, we store only what the service can't work without: your sign-in, and any recording that hasn't been uploaded yet. If you agree, we'll also keep your theme and sidebar widths, so the screen opens the way you left it. There are no advertising or analytics cookies here.",
+      "Sign-in details and recordings awaiting upload are stored to run the service. With your permission, we'll also save display preferences. No advertising or analytics cookies.",
     details: "Full details",
     current: "Current choice: {choice}.",
     currentPreferences: "preference storage allowed",

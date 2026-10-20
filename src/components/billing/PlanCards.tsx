@@ -373,10 +373,6 @@ function PlanCard({
   const a = ACCENTS[accent];
   const name = planName(plan.code, plan.display_name, t.locale) ?? plan.display_name;
   const perMonth = planPrice(plan, cycle);
-  const monthly = planPrice(plan, "monthly");
-  // FR-BIL-010: the annual saving from the live prices, never a fixed label.
-  const saving = cycle === "annual" ? annualSaving(plan) : null;
-  const monthsFree = saving && monthly ? Math.floor(saving.agorotPerYear / monthly) : 0;
   // A card-gated trial only where the workspace can still have one (FR-BIL-016).
   const trialDays = plan.trial_days && trialEligible && !hasLiveSubscription ? plan.trial_days : null;
   const pooled = hasFeature(plan, "workspace");
@@ -385,20 +381,6 @@ function PlanCard({
   const lines = plan.code === "pro" && highlights.length === 7
     ? [highlights[0], highlights[5], highlights[3], highlights[1], highlights[2], highlights[4], highlights[6]]
     : highlights;
-
-  let savingText: string | null = null;
-  if (saving) {
-    savingText =
-      copy?.savingAsMonths && monthsFree >= 1
-        ? monthsFree === 1
-          ? t("plat.pricing.oneMonthFree")
-          : monthsFree === 2
-            ? t("plat.pricing.twoMonthsFree")
-            : t("plat.pricing.monthsFree", { n: monthsFree })
-        : t("plat.pricing.savingYear", {
-            saving: money(saving.agorotPerYear) ?? "",
-          });
-  }
 
   let action: React.ReactNode = null;
   if (current) {
@@ -455,17 +437,13 @@ function PlanCard({
             {t("plat.pricing.priceError")}
           </div>
         ) : (
-          <PriceBlock figure={money(perMonth) ?? ""} period={t(pooled ? "plat.pricing.perMonthTeam" : "plat.pricing.perMonth")}>
-            {savingText && monthly !== null ? (
-              <p className="mt-2 flex flex-wrap items-baseline gap-x-2 text-[0.75rem] leading-5">
-                <span className="text-[var(--muted)] line-through">
-                  <bdi>
-                    {t("plat.pricing.struckMonthly", {
-                      price: money(monthly) ?? "",
-                    })}
-                  </bdi>
-                </span>
-                <span className={a.saving}>{savingText}</span>
+          <PriceBlock
+            figure={money(perMonth) ?? ""}
+            period={t(!plan.is_free && cycle === "annual" ? "plat.pricing.perMonthYearly" : pooled ? "plat.pricing.perMonthTeam" : "plat.pricing.perMonth")}
+          >
+            {!plan.is_free && cycle === "annual" ? (
+              <p className="mt-2 text-[0.75rem] text-[var(--muted)]">
+                <bdi>{t("plat.pricing.yearTotal", { total: money(perMonth * 12) ?? "" })}</bdi>
               </p>
             ) : null}
           </PriceBlock>
