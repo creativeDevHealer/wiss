@@ -68,8 +68,8 @@ export function CalendarMeetingRow({
 
   const body = (
     <>
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[var(--tint-brand)] text-[var(--accent-brand)]">
-        {opening ? <Spinner size={16} /> : <Video size={16} />}
+      <span aria-hidden className="grid w-6 shrink-0 place-items-center text-[var(--muted)]">
+        {opening ? <Spinner size={18} /> : <Video size={18} />}
       </span>
 
       <span className="min-w-0 flex-1">

@@ -25,7 +25,7 @@ import {
   Zap,
 } from "@/components/icons";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { IconBadge, Pill, Textarea } from "@/components/ui/primitives";
+import { Pill, Textarea } from "@/components/ui/primitives";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { brand } from "@/lib/brand";
@@ -967,7 +967,7 @@ function Section({
   return (
     <section className="surface p-6">
       <header className="mb-4 flex items-center gap-3 border-b border-[var(--line)] pb-3.5">
-        <IconBadge>{icon}</IconBadge>
+        <span aria-hidden className="shrink-0 text-[var(--muted)]">{icon}</span>
         <div className="min-w-0">
           <h2 className="text-[0.9375rem] font-bold text-[var(--ink)]">{title}</h2>
           <p className="mt-0.5 text-[0.75rem] leading-5 text-[var(--muted)]">{subtitle}</p>
