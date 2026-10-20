@@ -11,7 +11,6 @@ import {
   Download,
   ListChecks,
   Mail,
-  Menu,
   Mic,
   Share2,
   Tour,
@@ -67,11 +66,9 @@ const PAGE = 15;
 export function TopBar({
   onJoinLink,
   onRestartTour,
-  onOpenMenu,
 }: {
   onJoinLink: () => void;
   onRestartTour: () => void;
-  onOpenMenu: () => void;
 }) {
   const t = useT();
   const { notificationFeed, set } = useStore();
@@ -169,16 +166,6 @@ export function TopBar({
       className="flex h-[3.75rem] items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--page)] px-4"
     >
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={onOpenMenu}
-          aria-label={t("cap.topBar.openMenu")}
-          data-tour="menu"
-          className="grid size-9 place-items-center rounded-lg text-[var(--ink-2)] transition hover:bg-[var(--sunken)] lg:hidden"
-        >
-          <Menu size={18} />
-        </button>
-
         <CaptureButton href="/record" icon={<Mic size={15} className="text-[var(--accent-brand)]" />} label={t("cap.topBar.record")} />
         <CaptureButton onClick={onJoinLink} icon={<Video size={15} />} label={t("cap.topBar.link")} />
         <CaptureButton href="/upload" icon={<Upload size={15} />} label={t("cap.topBar.upload")} />

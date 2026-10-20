@@ -566,7 +566,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   }
 
   return (
-    <div className="flex h-[calc(100dvh-var(--mobile-nav-height,0px))] min-h-0 flex-col bg-[var(--surface)]" data-testid="meeting-workspace">
+    <div className="flex h-[calc(100dvh-var(--mobile-nav-height,0px)-var(--mobile-header-height,0px))] min-h-0 flex-col bg-[var(--surface)]" data-testid="meeting-workspace">
       {/* Header: back, the title over its date and language, and "⋯". */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--line)] px-4 py-3 lg:px-6">
         <Link

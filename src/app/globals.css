@@ -760,6 +760,7 @@
    --------------------------------------------------------------- */
 .app-shell {
   --mobile-nav-height: calc(68px + env(safe-area-inset-bottom, 0px));
+  --mobile-header-height: calc(52px + env(safe-area-inset-top, 0px));
   padding-bottom: var(--mobile-nav-height);
 }
 
@@ -776,6 +777,7 @@
 @media (min-width: 1024px) {
   .app-shell {
     --mobile-nav-height: 0px;
+    --mobile-header-height: 0px;
     padding-bottom: 0;
   }
 }
@@ -783,6 +785,7 @@
 @media print {
   .app-shell {
     --mobile-nav-height: 0px;
+    --mobile-header-height: 0px;
     padding-bottom: 0;
   }
   @page {

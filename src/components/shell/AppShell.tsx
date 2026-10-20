@@ -7,10 +7,10 @@ import { NavSidebar, QuotaBanner } from "./NavSidebar";
 import { UtilityRail } from "./UtilityRail";
 import { TopBar } from "./TopBar";
 import { MobileBottomNav } from "./MobileBottomNav";
+import { MobileBrandHeader } from "./MobileBrandHeader";
 import { ModalHost, type ModalKey } from "@/components/modals";
 import { GuidedTour } from "@/components/tour/GuidedTour";
 import { ResizeHandle } from "./ResizeHandle";
-import { ShellMenuContext } from "./chromeRoutes";
 import { useDialogBehaviour } from "@/components/ui/Modal";
 import { useT } from "@/lib/i18n/client";
 import {
@@ -49,7 +49,6 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
   const [tourOpen, setTourOpen] = useState(false);
   const [tourPending, setTourPending] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
-  // Stable, so the page headers that read it do not re-render with the shell.
   const openMenu = useCallback(() => setDrawer(true), []);
 
   // The navigation sits at the inline start: on the right under RTL, where its
@@ -115,10 +114,8 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
 
   return (
     <div className="app-shell flex min-h-dvh">
-      {/* Navigation on every application page: persistent on large screens, a
-          drawer below (opened from the top bar on the home page, from the page
-          header everywhere else). It used to be the home page's alone, which
-          made every other page read as a separate site with only a back arrow. */}
+      {/* Desktop navigation stays persistent; the shared mobile brand header
+          opens the drawer on every application page. */}
       <div
         data-tour="nav"
         style={{ width: navWidth }}
@@ -168,15 +165,13 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* The top bar belongs to the home page, as in the existing app. Every
-            other page has its own header (PageHeader), which carries the menu
-            button on small screens. */}
+        <MobileBrandHeader onOpenMenu={openMenu} />
+        {/* Dashboard capture shortcuts sit below the compact mobile brand bar. */}
         {onDashboard ? (
           <header className="print:hidden">
             <TopBar
               onJoinLink={() => setModal("join")}
               onRestartTour={restartTour}
-              onOpenMenu={openMenu}
             />
           </header>
         ) : null}
@@ -185,7 +180,7 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
         <div className="min-w-0 flex-1">
           {/* FR-BIL-005: the 80% / exhausted quota warning above every application page. */}
           <QuotaBanner />
-          <ShellMenuContext.Provider value={openMenu}>{children}</ShellMenuContext.Provider>
+          {children}
         </div>
         {footer}
       </div>
