@@ -86,7 +86,7 @@ const CITED_BLOCK = {
   required: ["text", "citations"],
   additionalProperties: false,
   properties: {
-    text: { type: "string", maxLength: 300 },
+    text: { type: "string", maxLength: 900 },
     citations: CITATIONS,
   },
 } as const;
@@ -98,7 +98,7 @@ const PERSON_BLOCK = {
   additionalProperties: false,
   properties: {
     person: { type: "string", maxLength: 80 },
-    text: { type: "string", maxLength: 300 },
+    text: { type: "string", maxLength: 900 },
     citations: CITATIONS,
   },
 } as const;
@@ -107,7 +107,7 @@ export type SummaryLength = "brief" | "standard" | "detailed";
 export const SUMMARY_LENGTHS: readonly SummaryLength[] = ["brief", "standard", "detailed"];
 
 /** The most items any one list may carry at each length. FR-SUM-007 */
-export const LENGTH_CAPS: Record<SummaryLength, number> = { brief: 4, standard: 8, detailed: 12 };
+export const LENGTH_CAPS: Record<SummaryLength, number> = { brief: 4, standard: 12, detailed: 24 };
 
 export function isSummaryLength(value: unknown): value is SummaryLength {
   return typeof value === "string" && (SUMMARY_LENGTHS as readonly string[]).includes(value);
@@ -129,11 +129,10 @@ interface TemplateSpec {
   sections: SectionSpec[];
 }
 
-// Each template's version moved on with the base prompt when the summary began
-// naming the meeting (suggested_title): every template's output changed.
+// All template versions advance when shared depth guidance or schema changes.
 const TEMPLATES: Record<string, TemplateSpec> = {
   general: {
-    version: "summary/general.v6",
+    version: "summary/general.v7",
     guidance: `
 Produce a general summary. The overview answers "what was this meeting for and
 what came of it". Key points are the substantive content. Decisions are only
@@ -142,7 +141,7 @@ things actually settled. Open questions are things explicitly left unresolved.`.
   },
 
   sales: {
-    version: "summary/sales.v5",
+    version: "summary/sales.v6",
     guidance: `
 This is a sales conversation. In the key points, capture: the prospect's stated
 problem in their own words, budget and timeline signals, and who else is
@@ -165,7 +164,7 @@ not score the deal or predict an outcome.`.trim(),
   },
 
   interview: {
-    version: "summary/interview.v4",
+    version: "summary/interview.v5",
     guidance: `
 This is an interview. Capture the candidate's stated experience and the concrete
 examples they gave. Every section is evidence from the transcript, not a verdict:
@@ -195,7 +194,7 @@ carry authority it has not earned.`.trim(),
   },
 
   one_to_one: {
-    version: "summary/one_to_one.v4",
+    version: "summary/one_to_one.v5",
     guidance: `
 This is a one-to-one. Capture what was raised, what was agreed, and blockers
 named. Keep personal or sensitive disclosures out of every list unless they
@@ -215,7 +214,7 @@ carry an action.`.trim(),
   },
 
   standup: {
-    version: "summary/standup.v4",
+    version: "summary/standup.v5",
     guidance: `
 This is a standup. Keep it short — a standup summary longer than the standup has
 failed. The key points are only what matters beyond one person's update.`.trim(),
@@ -235,7 +234,7 @@ failed. The key points are only what matters beyond one person's update.`.trim()
   },
 
   support: {
-    version: "summary/support.v4",
+    version: "summary/support.v5",
     guidance: `
 This is a support call. Keep to what was reported, tried and promised.`.trim(),
     sections: [
@@ -273,9 +272,10 @@ export const SUMMARY_PROMPT_VERSIONS: Record<string, string> = Object.fromEntrie
  * prompt lets a transcript be summarised again instead of colliding with the
  * old run's key.
  *
- * v6: the summary also names the meeting (suggested_title).
+ * v7: preserve topic context, reasoning and unresolved dependencies; allow
+ * substantive paragraphs and more topics without padding short meetings.
  */
-export const SUMMARY_PROMPT_VERSION = "summary.v6";
+export const SUMMARY_PROMPT_VERSION = "summary.v7";
 
 export function isSummaryTemplate(value: unknown): value is string {
   return typeof value === "string" && value in TEMPLATES;
@@ -341,9 +341,9 @@ export function summarySchema(template: string): { name: string; schema: Record<
         citations: CITATIONS,
       },
     },
-    key_points: { type: "array", maxItems: 12, items: CITED_BLOCK },
-    decisions: { type: "array", maxItems: 12, items: CITED_BLOCK },
-    open_questions: { type: "array", maxItems: 12, items: CITED_BLOCK },
+    key_points: { type: "array", maxItems: LENGTH_CAPS.detailed, items: CITED_BLOCK },
+    decisions: { type: "array", maxItems: LENGTH_CAPS.detailed, items: CITED_BLOCK },
+    open_questions: { type: "array", maxItems: LENGTH_CAPS.detailed, items: CITED_BLOCK },
   };
   const required = ["overview", "key_points", "decisions", "open_questions"];
   if (sections.length) {
@@ -354,7 +354,7 @@ export function summarySchema(template: string): { name: string; schema: Record<
       properties: Object.fromEntries(
         sections.map((s) => [
           s.key,
-          { type: "array", maxItems: 12, items: s.kind === "people" ? PERSON_BLOCK : CITED_BLOCK },
+          { type: "array", maxItems: LENGTH_CAPS.detailed, items: s.kind === "people" ? PERSON_BLOCK : CITED_BLOCK },
         ]),
       ),
     };
@@ -379,12 +379,20 @@ Length: brief. The overview is one or two sentences. At most ${LENGTH_CAPS.brief
 points, and at most ${LENGTH_CAPS.brief} items in every other list — only the most
 consequential.`.trim(),
   standard: `
-Length: standard. The overview is two or three sentences. At most
-${LENGTH_CAPS.standard} key points.`.trim(),
+Length: standard. Write a compact overview of the purpose, current situation and
+outcome, followed by topic-based notes. Up to ${LENGTH_CAPS.standard} key points;
+use 2–4 concrete sentences per substantive topic where the transcript supports
+that detail. Include the relevant context, reasoning and result, not just a
+headline. Other lists have at most ${LENGTH_CAPS.standard} items each.`.trim(),
   detailed: `
-Length: detailed. The overview is a full paragraph of up to six sentences. Up to
-${LENGTH_CAPS.detailed} key points covering every substantive topic in the order it was
-discussed, including the reasoning behind each decision.`.trim(),
+Length: detailed. Produce thorough meeting notes that let an absent colleague
+understand and continue the work. The overview is a full paragraph of up to six
+sentences. Use up to ${LENGTH_CAPS.detailed} topic-based key points and at most
+${LENGTH_CAPS.detailed} items per other list. Develop substantive topics in 3–5
+sentences where supported, including context, alternatives, reasoning, constraints
+and the outcome. Group repeated discussion of the same topic, preserving how the
+position changed and the final state. Cover the beginning, middle and end of the
+meeting; do not spend the entire allowance on the opening discussion.`.trim(),
 };
 
 const SUMMARY_BASE = `
@@ -405,6 +413,29 @@ An incomplete promise such as "I will do it" does not establish what "it" is.
 Do not invent its object, connect it to another topic, or imply a deadline such
 as "soon". State that the action was unspecified if it is worth mentioning, and
 leave decisions and next steps empty unless a concrete commitment is supported.
+
+Depth and coverage:
+- Make key_points useful working notes, not a list of topic names. Start each
+  with a short descriptive topic label, then explain what was discussed, why it
+  matters as stated by the speakers, and what resulted.
+- Preserve stated requirements, examples, figures, prices with currency, dates,
+  alternatives and reasons for accepting or rejecting them. Distinguish a
+  proposal, estimate, objection and confirmed decision; never upgrade one into
+  another. If a proposal was later withdrawn or superseded, reflect the final
+  position rather than presenting both as current decisions.
+- Capture explicit risks, blockers, dependencies and unanswered questions. Record
+  who committed to what and by when only when actually stated; otherwise leave
+  ownership or timing unspecified. Do not assign tasks to the speaker merely
+  because they mentioned the problem.
+- Use decisions for settled outcomes with their stated rationale and conditions;
+  open_questions for unresolved issues with the missing information or dependency.
+  Do not repeat the same paragraph across lists.
+- Scale detail to the evidence, not to the item limits. These are ceilings, not
+  quotas. A short or repetitive meeting should stay short. Never add generic
+  advice, invented background, recommendations or filler to make it look thorough.
+- Before returning, check that every material topic and concrete commitment is
+  represented and every claim has supporting transcript citations. This is a
+  coverage check, not permission to infer anything absent from the transcript.
 
 {{template_guidance}}
 
