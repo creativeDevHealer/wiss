@@ -33,7 +33,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
   // floating assistant popup is a tool window of /live/[id], not a page; every
   // other page keeps the legal links.
   const footer =
-    mode === "print" || pathname === "/dashboard" || pathname === "/" || /^\/live\/[^/]+\/float\/?$/.test(pathname)
+    mode === "print" || pathname === "/dashboard" || pathname === "/" || pathname === "/welcome" || /^\/live\/[^/]+\/float\/?$/.test(pathname)
       ? null
       : <LegalFooter />;
 

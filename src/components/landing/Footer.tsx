@@ -79,7 +79,7 @@ export function LandingFooter() {
             {LINKS.map(([href, key]) => (
               <Link
                 key={href}
-                href={href}
+                href={`https://app.wiss.co.il${href}`}
                 className="rounded text-[0.875rem] text-[var(--landing-quiet)] transition-colors hover:text-[var(--landing-ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
               >
                 {t(`landing.footer.${key}` as TKey)}
