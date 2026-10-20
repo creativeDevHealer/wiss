@@ -73,7 +73,8 @@ export async function middleware(request: NextRequest) {
 
 async function guard(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const hostname = request.nextUrl.hostname.toLowerCase();
+  const hostname = (request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host)
+    .split(":")[0].toLowerCase();
   if (hostname === "wiss.co.il" || hostname === "www.wiss.co.il") {
     if (pathname === "/") {
       const landing = request.nextUrl.clone();
