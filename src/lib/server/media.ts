@@ -561,6 +561,19 @@ export async function detectSilences(
   return withInput(media, (input) => silencesOnPath(input, noise, min));
 }
 
+/** Reject only an entirely near-digital-silent file, not pauses or quiet speech. */
+export async function isNearDigitalSilence(media: Buffer): Promise<boolean> {
+  return withInput(media, async (input) => {
+    const { stderr } = await run(FFMPEG, [
+      "-hide_banner", "-nostdin", "-i", input, "-vn", "-af", "volumedetect", "-f", "null", "-",
+    ]);
+    const match = stderr.match(/max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/);
+    // Missing diagnostics are not evidence of silence. -85 dB is close to
+    // the 16-bit quantisation floor, far below the normal pause detector.
+    return match !== null && Number(match[1]) <= -85;
+  });
+}
+
 /** silencedetect over a file already on disk — shared by skip-silence and chunk planning. */
 async function silencesOnPath(
   input: string,
