@@ -480,6 +480,14 @@
     line-height: 1.65;
   }
 
+  /* A shared, restrained frame for meeting glyphs and compact controls. */
+  .icon-surface {
+    border: 1px solid color-mix(in oklab, var(--accent-brand) 18%, var(--line));
+    background-color: color-mix(in oklab, var(--tint-brand) 65%, var(--surface));
+    color: var(--accent-brand-strong);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  }
+
   .chip {
     display: inline-flex;
     align-items: center;

@@ -68,7 +68,7 @@ export function CalendarMeetingRow({
 
   const body = (
     <>
-      <span aria-hidden className="grid w-6 shrink-0 place-items-center text-[var(--muted)]">
+      <span aria-hidden className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
         {opening ? <Spinner size={18} /> : <Video size={18} />}
       </span>
 

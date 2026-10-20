@@ -967,7 +967,7 @@ function Section({
   return (
     <section className="surface p-6">
       <header className="mb-4 flex items-center gap-3 border-b border-[var(--line)] pb-3.5">
-        <span aria-hidden className="shrink-0 text-[var(--muted)]">{icon}</span>
+        <span aria-hidden className="icon-surface grid size-10 shrink-0 place-items-center rounded-xl">{icon}</span>
         <div className="min-w-0">
           <h2 className="text-[0.9375rem] font-bold text-[var(--ink)]">{title}</h2>
           <p className="mt-0.5 text-[0.75rem] leading-5 text-[var(--muted)]">{subtitle}</p>

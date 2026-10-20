@@ -463,7 +463,7 @@ export function Avatar({
   return (
     <span
       aria-hidden
-      className="grid shrink-0 place-items-center rounded-full border border-[var(--line)] bg-[var(--sunken)] font-medium text-[var(--ink-2)]"
+      className="grid shrink-0 place-items-center rounded-full icon-surface font-semibold"
       style={{ width: size, height: size, fontSize: size * 0.38 }}
     >
       {initials || "?"}

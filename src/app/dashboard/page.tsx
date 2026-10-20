@@ -322,7 +322,7 @@ function DashboardBody() {
               className={`grid size-8 shrink-0 place-items-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 dictation.listening
                   ? "animate-pulse bg-[var(--color-danger-solid)] text-white"
-                  : "text-[var(--muted)] hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
+                  : "icon-surface hover:bg-[var(--tint-brand-strong)]"
               }`}
             >
               <Mic size={15} />
@@ -337,7 +337,7 @@ function DashboardBody() {
             <button
               type="submit"
               aria-label={t("mtg.common.send")}
-              className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--ink-2)] transition hover:bg-[var(--sunken)] hover:text-[var(--ink)]"
+              className="grid size-8 shrink-0 place-items-center rounded-lg icon-surface transition hover:bg-[var(--tint-brand-strong)]"
             >
               <Send size={15} className="rtl:-scale-x-100" />
             </button>
