@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { unchangedWordPrefix } from "@/lib/live-lines";
 import styles from "./LiveText.module.css";
 
@@ -17,8 +17,18 @@ export function LiveText({ text }: { text: string }) {
   return (
     <>
       {shown.text.slice(0, shown.prefix)}
-      <span key={shown.revision} className={styles.arriving}>
-        {shown.text.slice(shown.prefix)}
+      <span key={shown.revision}>
+        {shown.text.slice(shown.prefix).split(/(\s+)/u).map((word, index) =>
+          /^\s*$/u.test(word) ? word : (
+            <span
+              key={index}
+              className={styles.arriving}
+              style={{ "--arrival-delay": `${Math.min(Math.floor(index / 2) * 24, 180)}ms` } as CSSProperties}
+            >
+              {word}
+            </span>
+          ),
+        )}
       </span>
     </>
   );

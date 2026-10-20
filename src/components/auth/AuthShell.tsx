@@ -6,6 +6,7 @@ import { BrandLockup } from "@/lib/brand";
 import { GoogleG } from "@/components/icons/brands";
 import { useT } from "@/lib/i18n/client";
 import { LocaleSwitch } from "./LocaleSwitch";
+import styles from "./AuthShell.module.css";
 
 /**
  * The signed-out frame of the reference captures (signin1/2, signup1/2): the
@@ -23,7 +24,7 @@ export function AuthShell({
 }) {
   const t = useT();
   return (
-    <main id="main" className="bg-clouds-light relative min-h-dvh">
+    <main id="main" className={`${styles.shell} bg-clouds-light relative min-h-dvh`}>
       {/* C22: the interface-language switch for signed-out pages. The
           reference footer has only the three legal links, so it sits in the corner. */}
       <div className="absolute end-4 top-4 z-10">

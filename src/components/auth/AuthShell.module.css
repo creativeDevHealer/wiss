@@ -1,0 +1,18 @@
+/* The cloud auth screens use a white card in every application theme. Keep
+   native controls and inherited text/field tokens in that same light palette. */
+.shell {
+  color-scheme: light;
+  --page: #f6f7f9;
+  --surface: #ffffff;
+  --sunken: #eef1f6;
+  --line: #e5eaf1;
+  --line-strong: #7c8a9e;
+  --ink: #0f172a;
+  --ink-2: #334155;
+  --muted: #4f5d70;
+  --faint: #5b6b82;
+  --field-bg: #f1f4f9;
+  --accent-brand: var(--color-brand-600);
+  --accent-brand-strong: var(--color-brand-700);
+  color: var(--ink);
+}
