@@ -647,7 +647,7 @@ export function BulkBar({
       <div
         role="toolbar"
         aria-label={t("mtg.bulk.toolbar")}
-        className="fixed inset-x-0 bottom-6 z-40 mx-auto flex w-fit max-w-[calc(100%-2rem)] flex-wrap items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 shadow-[var(--shadow-pop)] animate-fade-up"
+        className="mobile-bottom-clearance fixed inset-x-0 bottom-6 z-40 mx-auto flex w-fit max-w-[calc(100%-2rem)] flex-wrap items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 shadow-[var(--shadow-pop)] animate-fade-up"
       >
         <span className="px-1 text-[0.8125rem] font-bold text-[var(--ink)]">
           {t.rich("mtg.bulk.selected", { count: <bdi>{items.length}</bdi> })}

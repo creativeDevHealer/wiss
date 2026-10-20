@@ -103,7 +103,7 @@ export function UndoToast({ message, onUndo, onDone }: { message: string; onUndo
   return (
     <div
       role="status"
-      className="fixed inset-x-0 bottom-6 z-50 mx-auto flex w-fit max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl bg-[var(--ink)] px-4 py-2.5 text-[0.8125rem] text-[var(--surface)] shadow-[var(--shadow-pop)]"
+      className="mobile-bottom-clearance fixed inset-x-0 bottom-6 z-50 mx-auto flex w-fit max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl bg-[var(--ink)] px-4 py-2.5 text-[0.8125rem] text-[var(--surface)] shadow-[var(--shadow-pop)]"
     >
       {message}
       <button type="button" onClick={onUndo} className="font-bold underline underline-offset-2">

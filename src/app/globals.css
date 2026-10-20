@@ -758,7 +758,33 @@
    Print — NFR-005. A printed page keeps its reading direction, its
    Latin runs stay isolated, and the application chrome stays off it.
    --------------------------------------------------------------- */
+.app-shell {
+  --mobile-nav-height: calc(68px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--mobile-nav-height);
+}
+
+.mobile-bottom-nav {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+.app-shell .mobile-bottom-clearance {
+  bottom: calc(var(--mobile-nav-height) + 1.5rem);
+}
+
+@media (min-width: 1024px) {
+  .app-shell {
+    --mobile-nav-height: 0px;
+    padding-bottom: 0;
+  }
+}
+
 @media print {
+  .app-shell {
+    --mobile-nav-height: 0px;
+    padding-bottom: 0;
+  }
   @page {
     margin: 16mm 14mm;
   }

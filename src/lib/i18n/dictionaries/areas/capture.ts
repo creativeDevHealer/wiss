@@ -909,6 +909,8 @@ export const captureHe = {
   nav: {
     dashboard: "ראשי",
     meetings: "הפגישות שלי",
+    mobileMeetings: "פגישות",
+    mobileAssistant: "עוזר",
     tasks: "המשימות שלי",
     assistant: "הלוחש · {brand}",
     upload: "העלאת קובץ",
@@ -2175,6 +2177,8 @@ export const captureEn: Mirror<typeof captureHe> = {
   nav: {
     dashboard: "Home",
     meetings: "My meetings",
+    mobileMeetings: "Meetings",
+    mobileAssistant: "Assistant",
     tasks: "My tasks",
     assistant: "Whisperer · {brand}",
     upload: "Upload a file",

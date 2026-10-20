@@ -566,7 +566,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
   }
 
   return (
-    <div className="flex h-dvh min-h-0 flex-col bg-[var(--surface)]" data-testid="meeting-workspace">
+    <div className="flex h-[calc(100dvh-var(--mobile-nav-height,0px))] min-h-0 flex-col bg-[var(--surface)]" data-testid="meeting-workspace">
       {/* Header: back, the title over its date and language, and "⋯". */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--line)] px-4 py-3 lg:px-6">
         <Link
@@ -887,7 +887,7 @@ function Workspace({ detail, ws }: { detail: ReturnType<typeof useMeetingDetail>
           type="button"
           role="alert"
           onClick={() => setError(null)}
-          className="fixed inset-x-0 bottom-6 z-50 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-[var(--color-danger-solid)] px-4 py-2.5 text-[0.8125rem] text-white shadow-[var(--shadow-pop)]"
+          className="mobile-bottom-clearance fixed inset-x-0 bottom-6 z-50 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-[var(--color-danger-solid)] px-4 py-2.5 text-[0.8125rem] text-white shadow-[var(--shadow-pop)]"
         >
           {error}
         </button>

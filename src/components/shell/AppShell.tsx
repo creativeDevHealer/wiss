@@ -6,6 +6,7 @@ import { Close } from "@/components/icons";
 import { NavSidebar, QuotaBanner } from "./NavSidebar";
 import { UtilityRail } from "./UtilityRail";
 import { TopBar } from "./TopBar";
+import { MobileBottomNav } from "./MobileBottomNav";
 import { ModalHost, type ModalKey } from "@/components/modals";
 import { GuidedTour } from "@/components/tour/GuidedTour";
 import { ResizeHandle } from "./ResizeHandle";
@@ -113,7 +114,7 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
   };
 
   return (
-    <div className="flex min-h-dvh">
+    <div className="app-shell flex min-h-dvh">
       {/* Navigation on every application page: persistent on large screens, a
           drawer below (opened from the top bar on the home page, from the page
           header everywhere else). It used to be the home page's alone, which
@@ -211,6 +212,7 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
         </aside>
       ) : null}
 
+      <MobileBottomNav />
       <ModalHost modal={modal} onClose={() => setModal(null)} />
       <GuidedTour open={showTour} onClose={closeTour} />
     </div>
