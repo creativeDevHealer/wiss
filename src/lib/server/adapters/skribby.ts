@@ -50,8 +50,10 @@ export interface SkribbyBot {
   detected_lang?: string | null;
   custom_metadata?: Record<string, unknown> | null;
   transcript?: unknown;
+  transcription_model?: string | null;
+  transcription_model_key?: string | null;
   participants?: unknown;
-  events?: { event?: string; data?: Record<string, unknown> | null; created_at?: string | null }[];
+  events?: { event?: string; type?: string; data?: Record<string, unknown> | null; created_at?: string | null }[];
   finished_at?: string | null;
 }
 
@@ -107,8 +109,10 @@ function date(value: unknown): string | null {
 
 /** When the bot started recording: its first status change to "recording". */
 function recordingStart(bot: SkribbyBot): string | null {
-  const hit = (bot.events ?? []).find((e) => e?.event === "status_update" && e.data?.new_status === "recording");
-  return hit ? date(hit.created_at) : null;
+  const starts = (bot.events ?? [])
+    .filter(e => (e?.event ?? e?.type) === "status_update" && e.data?.new_status === "recording")
+    .map(e => date(e.created_at)).filter((s): s is string => s !== null).sort();
+  return starts[0] ?? null;
 }
 
 /** Skribby's bot status in the closed set capture understands. Recording is available once finished. */
@@ -213,7 +217,7 @@ function speakingTimelines(participants: unknown, nowMs: number): { name: string
     let open: number | null = null;
     for (const e of events) {
       if (e.type === "started-speaking") open ??= e.timestamp;
-      else if (e.type === "stopped-speaking" && open !== null) {
+      else if (["stopped-speaking", "muted", "left"].includes(e.type) && open !== null) {
         spans.push([open, e.timestamp]);
         open = null;
       }
@@ -226,8 +230,8 @@ function speakingTimelines(participants: unknown, nowMs: number): { name: string
 
 /**
  * Names for the lines Skribby left anonymous. Each takes the person the
- * meeting platform showed speaking for most of it; a voice label (S2) none of
- * whose lines overlap anyone takes the person its other lines point to. With
+ * meeting platform showed speaking for most of it. Numeric labels are local
+ * to recogniser windows and must never be propagated across the meeting. With
  * one person in the meeting, every line is theirs. With no evidence, the line
  * keeps its anonymous label: a name is never guessed.
  */
@@ -245,19 +249,13 @@ export function attributeSpeakers(
   ));
   const best = (scores: number[]) => {
     const top = Math.max(...scores);
-    return top > 0 ? people[scores.indexOf(top)].name : null;
+    const total = scores.reduce((a, b) => a + b, 0);
+    return top > 0 && top / total >= 0.8 ? people[scores.indexOf(top)].name : null;
   };
-  // Per voice label, the person its lines overlap most in total.
-  const byLabel = new Map<string, number[]>();
-  for (const s of segments) {
-    if (!s.speaker || !ANONYMOUS.test(s.speaker)) continue;
-    const scores = overlaps(s);
-    const sum = byLabel.get(s.speaker) ?? people.map(() => 0);
-    byLabel.set(s.speaker, sum.map((v, i) => v + scores[i]));
-  }
   return segments.map((s) => {
     if (s.speaker && !ANONYMOUS.test(s.speaker)) return s;
-    const name = best(overlaps(s)) ?? (s.speaker ? best(byLabel.get(s.speaker) ?? []) : null);
+    const scores = overlaps(s);
+    const name = Math.max(...scores) >= (s.end_ms - s.start_ms) * 0.5 ? best(scores) : null;
     return name ? { ...s, speaker: name } : s;
   });
 }
@@ -736,7 +734,13 @@ export function skribbyAdapter(): BotAdapter {
           if (!stored.length) throw err;
         }
       }
-      return { ...EMPTY_TRANSCRIPT, segments: named(stored), startedAt, endedAt: date(value.finished_at) };
+      const model = value.transcription_model_key ?? value.transcription_model;
+      return {
+        ...EMPTY_TRANSCRIPT, segments: named(stored), startedAt, endedAt: date(value.finished_at),
+        // Soniox realtime timestamps are audio offsets. Older providers had
+        // processing-time stamps; never upgrade them from today's env setting.
+        ...(model?.startsWith("soniox/stt-rt-") ? { timing: "recording" as const, final: value.status === "finished" } : {}),
+      };
     },
 
     async participants(id) {

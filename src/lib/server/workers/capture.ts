@@ -392,6 +392,8 @@ async function writeProviderSnapshot(
       provenance,
       started_at: transcript?.startedAt ?? null,
       ended_at: transcript?.endedAt ?? null,
+      timing: transcript?.timing,
+      final: transcript?.final,
       segments: transcript?.segments ?? [],
       participants,
     }),

@@ -428,13 +428,13 @@ test("lines Skribby left anonymous take the name of whoever the platform showed 
   const named = attributeSpeakers([
     line(500, 3500, "S1"),
     line(4500, 8000, "S2"),
-    // No speaking indicator at this moment: S2's other lines say who it is.
+    // No speaking indicator here: a reused S2 label cannot identify this turn.
     line(20_000, 22_000, "S2"),
     line(30_000, 31_000, null),
     // Skribby's own match stands.
     line(500, 3500, "Maya Levi"),
   ], people, origin);
-  assert.deepEqual(named.map((s) => s.speaker), ["Maya Levi", "Dan Cohen", "Dan Cohen", null, "Maya Levi"]);
+  assert.deepEqual(named.map((s) => s.speaker), ["Maya Levi", "Dan Cohen", "S2", null, "Maya Levi"]);
 
   // One person in the meeting (another notetaker aside): every line is theirs, as in a solo test call.
   assert.deepEqual(
@@ -781,4 +781,39 @@ test('reserved quota sets a provider-side hard stop, across Zoom, Meet and Teams
     await bot().dispatch({...INPUT,maxDurationSeconds:659});
     assert.equal((createBody(mock).stop_options as {time_limit:number}).time_limit,10);
   });
+});
+
+test("current REST type events establish the original recording clock and final Soniox turns", async () => {
+  await withFetch([detail({
+    status: "finished", transcription_model: "soniox/stt-rt-v5",
+    events: [
+      { type: "status_update", data: { new_status: "recording" }, created_at: "2026-10-21T08:05:00Z" },
+      { type: "status_update", data: { new_status: "recording" }, created_at: "2026-10-21T08:01:34Z" },
+    ],
+    transcript: [{ start: 145, end: 146, transcript: "שלום", speaker_name: "Speaker 2" }],
+    participants: [{ name: "Maya Levi", events: [
+      { type: "started-speaking", timestamp: Date.parse("2026-10-21T08:03:59Z") },
+      { type: "stopped-speaking", timestamp: Date.parse("2026-10-21T08:04:00Z") },
+    ] }, { name: "Dan Cohen", events: [] }],
+  })], async () => {
+    const t = await bot().transcript(ID);
+    assert.equal(t.startedAt, "2026-10-21T08:01:34.000Z");
+    assert.equal(t.timing, "recording");
+    assert.equal(t.final, true);
+    assert.equal(t.segments[0].speaker, "Maya Levi");
+  });
+  await withFetch([detail({ status: "finished", transcription_model: "legacy/model" })], async () => {
+    assert.equal((await bot().transcript(ID)).timing, undefined);
+  });
+});
+
+test("overlapping speaking indicators cannot invent an identity or propagate a reused voice label", () => {
+  const line = (start: number, end: number) => ({start_ms:start,end_ms:end,text:"שלום",speaker:"S2",confidence:null,language:"he"});
+  const p = (name:string, spans:number[][]) => ({name,events:spans.flatMap(([a,b])=>[
+    {type:"started-speaking",timestamp:a},{type:"stopped-speaking",timestamp:b},
+  ])});
+  const result = attributeSpeakers([line(0,1000),line(2000,3000),line(4000,5000),line(6000,7000)], [
+    p("Maya",[[0,1000],[2000,3000]]),p("Dan",[[2000,3000],[4000,5000]]),
+  ],0);
+  assert.deepEqual(result.map(s=>s.speaker),["Maya","S2","Dan","S2"]);
 });

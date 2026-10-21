@@ -55,6 +55,16 @@ export interface ProviderSnapshot {
   provider?: string;
   segments?: ProviderSegment[];
   participants?: ProviderParticipant[];
+  timing?: "recording";
+  final?: boolean;
+}
+
+/** A completed, audio-timed bot transcript keeps its original speaker turns. */
+export function hasRecordedSpeakerTurns(snapshot: ProviderSnapshot | null): boolean {
+  return snapshot?.provider === "skribby" && snapshot.timing === "recording" && snapshot.final === true &&
+    !!snapshot.segments?.length && snapshot.segments.every(s =>
+      Number.isFinite(s.start_ms) && Number.isFinite(s.end_ms) && s.start_ms >= 0 && s.end_ms > s.start_ms,
+    );
 }
 
 /**
@@ -122,7 +132,7 @@ function providerTranscript(session: TranscribeSession, snapshot: ProviderSnapsh
       start_ms: s.start_ms,
       end_ms: Math.max(s.start_ms, s.end_ms),
       text: normaliseForStorage(s.text),
-      speaker_label: diarize ? s.speaker : null,
+      speaker_label: diarize && !(snapshot?.provider === "skribby" && /^S\d+$/.test(s.speaker ?? "")) ? s.speaker : null,
       confidence: s.confidence ?? null,
     }))
     .filter((s) => s.text.length > 0);
@@ -217,80 +227,91 @@ const transcribe: Handler = async (payload, job) => {
       return { failed: empty.code };
     }
 
-    const recognised = await recognise(
-      audio,
-      { language: session.language, filename: `${sessionId}.flac`, mime: "audio/flac", diarize, vocabulary },
-      job,
-    );
-    if ("failure" in recognised) {
-      // The recogniser refused the recording (a request it rejects, audio it
-      // cannot read), but the bot's own transcript is stored: that is the
-      // record, rather than a meeting failed for want of a second transcript.
-      const only = session.source === "bot" ? providerTranscript(session, snapshot, diarize) : null;
-      if (!only) {
-        const failure = recognised.failure === "media_empty"
-          ? emptyOutcome(session, snapshot, recognised.detail)
-          : { code: recognised.failure, detail: recognised.detail };
-        await failSession(sessionId, failure.code, failure.detail);
-        return { failed: failure.code };
-      }
-      console.warn(`[asr] ${sessionId}: recogniser failed (${recognised.failure}); keeping the provider transcript`);
-      result = only;
+    if (hasRecordedSpeakerTurns(snapshot)) {
+      // A second text-only recogniser loses turn boundaries and estimates
+      // sentence times. Do not replace measured speech with that reconstruction.
+      result = providerTranscript(session, snapshot, diarize)!;
       provenance.source = "provider_transcript";
-      provenance.recogniser_failed = recognised.failure;
-    } else {
-      // The recogniser's confidence alone does not exclude hallucinations on silence.
-      const silences = await detectSilences(audio, { noiseDb: -55, minSeconds: 1 });
-      const audible = excludeSilentSegments(recognised.result.segments, silences);
-      provenance.silence_segments_removed = recognised.result.segments.length - audible.length;
-      result = { ...recognised.result, segments: audible };
-      provenance.source = provenance.source ?? "asr";
+      provenance.timing = "provider_recording";
+      provenance.speaker_attribution = "provider_turns";
       provenance.recogniser = result.model;
-      provenance.approximate_timing_segments = result.segments.filter(s => s.approximate_timing).length;
-      provenance.vocabulary_terms = vocabulary.length;
-      if (recognised.fallbackFrom) provenance.fallback_from = recognised.fallbackFrom;
-
-      // §9.3 provider attribution: the bot knows who spoke, and what they said.
-      // Lagging provider timestamps cannot identify speakers when word
-      // alignment fails. Keep recogniser labels for those unmatched segments.
-      // A provider that times each line from the speaker's own audio (Attendee)
-      // is matched by time; one whose times lag is matched by words.
-      const exactTimes = !!snapshot && !!session.external_bot_id &&
-        !!bot(session.external_bot_id).exactTranscriptTimes && snapshot.provider === bot(session.external_bot_id).name;
-      if (diarize && snapshot?.segments?.length) {
-        const lines = snapshot.segments.map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, speaker: s.speaker, text: s.text }));
-        if (exactTimes && !result.segments.some(s => s.approximate_timing)) {
-          const named = assignSpeakersByOverlap(result.segments, lines);
-          if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
-          provenance.speaker_attribution = named.mapped > 0 ? "provider_time" : result.diarized ? "recogniser" : "none";
-        } else {
-          const named = assignSpeakersByText(result.segments, lines);
-          if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
-          provenance.speaker_attribution = named.mapped > 0 ? "provider_text" : result.diarized ? "recogniser" : "none";
+      provenance.approximate_timing_segments = 0;
+    } else {
+      const recognised = await recognise(
+        audio,
+        { language: session.language, filename: `${sessionId}.flac`, mime: "audio/flac", diarize, vocabulary },
+        job,
+      );
+      if ("failure" in recognised) {
+        // The recogniser refused the recording (a request it rejects, audio it
+        // cannot read), but the bot's own transcript is stored: that is the
+        // record, rather than a meeting failed for want of a second transcript.
+        const only = session.source === "bot" ? providerTranscript(session, snapshot, diarize) : null;
+        if (!only) {
+          const failure = recognised.failure === "media_empty"
+            ? emptyOutcome(session, snapshot, recognised.detail)
+            : { code: recognised.failure, detail: recognised.detail };
+          await failSession(sessionId, failure.code, failure.detail);
+          return { failed: failure.code };
         }
+        console.warn(`[asr] ${sessionId}: recogniser failed (${recognised.failure}); keeping the provider transcript`);
+        result = only;
+        provenance.source = "provider_transcript";
+        provenance.recogniser_failed = recognised.failure;
       } else {
-        provenance.speaker_attribution = result.diarized ? "recogniser" : "none";
-      }
+        // The recogniser's confidence alone does not exclude hallucinations on silence.
+        const silences = await detectSilences(audio, { noiseDb: -55, minSeconds: 1 });
+        const audible = excludeSilentSegments(recognised.result.segments, silences);
+        provenance.silence_segments_removed = recognised.result.segments.length - audible.length;
+        result = { ...recognised.result, segments: audible };
+        provenance.source = provenance.source ?? "asr";
+        provenance.recogniser = result.model;
+        provenance.approximate_timing_segments = result.segments.filter(s => s.approximate_timing).length;
+        provenance.vocabulary_terms = vocabulary.length;
+        if (recognised.fallbackFrom) provenance.fallback_from = recognised.fallbackFrom;
 
-      // The live transcript as the record, timed by the recogniser (env.ts
-      // transcriptSource; mergeProviderTranscript says what is kept from each).
-      if (env.transcriptSource === "provider" && session.source === "bot" && snapshot?.segments?.length) {
-        const lines = snapshot.segments.map((s) => ({
-          start_ms: s.start_ms,
-          end_ms: s.end_ms,
-          speaker: diarize ? s.speaker : null,
-          text: normaliseForStorage(s.text),
-          confidence: s.confidence ?? null,
-        }));
-        const merged = exactTimes ? mergeTimedProviderTranscript(result.segments, lines) : mergeProviderTranscript(result.segments, lines);
-        if (merged) {
-          result = { ...result, segments: merged.segments, diarized: merged.segments.some((s) => s.speaker_label !== null) };
-          provenance.source = "provider_transcript";
-          provenance.timing = exactTimes ? "provider" : "recogniser";
-          provenance.provider_lines_matched = merged.matched;
-          provenance.filled_from_recogniser = merged.filled;
+        // §9.3 provider attribution: the bot knows who spoke, and what they said.
+        // Lagging provider timestamps cannot identify speakers when word
+        // alignment fails. Keep recogniser labels for those unmatched segments.
+        // A provider that times each line from the speaker's own audio (Attendee)
+        // is matched by time; one whose times lag is matched by words.
+        const exactTimes = !!snapshot && !!session.external_bot_id &&
+          !!bot(session.external_bot_id).exactTranscriptTimes && snapshot.provider === bot(session.external_bot_id).name;
+        if (diarize && snapshot?.segments?.length) {
+          const lines = snapshot.segments.map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, speaker: s.speaker, text: s.text }));
+          if (exactTimes && !result.segments.some(s => s.approximate_timing)) {
+            const named = assignSpeakersByOverlap(result.segments, lines);
+            if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
+            provenance.speaker_attribution = named.mapped > 0 ? "provider_time" : result.diarized ? "recogniser" : "none";
+          } else {
+            const named = assignSpeakersByText(result.segments, lines);
+            if (named.mapped > 0) result = { ...result, segments: named.segments, diarized: true };
+            provenance.speaker_attribution = named.mapped > 0 ? "provider_text" : result.diarized ? "recogniser" : "none";
+          }
         } else {
-          provenance.provider_transcript = "unaligned";
+          provenance.speaker_attribution = result.diarized ? "recogniser" : "none";
+        }
+
+        // The live transcript as the record, timed by the recogniser (env.ts
+        // transcriptSource; mergeProviderTranscript says what is kept from each).
+        if (env.transcriptSource === "provider" && session.source === "bot" && snapshot?.segments?.length) {
+          const lines = snapshot.segments.map((s) => ({
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+            speaker: diarize ? s.speaker : null,
+            text: normaliseForStorage(s.text),
+            confidence: s.confidence ?? null,
+          }));
+          const merged = exactTimes ? mergeTimedProviderTranscript(result.segments, lines) : mergeProviderTranscript(result.segments, lines);
+          if (merged) {
+            result = { ...result, segments: merged.segments, diarized: merged.segments.some((s) => s.speaker_label !== null) };
+            provenance.source = "provider_transcript";
+            provenance.timing = exactTimes ? "provider" : "recogniser";
+            provenance.provider_lines_matched = merged.matched;
+            provenance.filled_from_recogniser = merged.filled;
+          } else {
+            provenance.provider_transcript = "unaligned";
+          }
         }
       }
     }
