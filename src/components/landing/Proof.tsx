@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import styles from "./Landing.module.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "@/components/icons";
 import { useT } from "@/lib/i18n/client";
@@ -232,8 +233,8 @@ export function Faq() {
                     <Sign open={isOpen} />
                   </button>
                 </h3>
-                <div id={`faq-${key}`} hidden={!isOpen} className="px-6 pb-6 text-[1rem] leading-6 text-[var(--landing-quiet)]">
-                  {t(`landing.faq.${key}.a` as TKey)}
+                <div id={`faq-${key}`} aria-hidden={!isOpen} className={styles.faqAnswer} data-open={isOpen}>
+                  <div className="overflow-hidden"><p className="px-6 pb-6 text-[1rem] leading-6 text-[var(--landing-quiet)]">{t(`landing.faq.${key}.a` as TKey)}</p></div>
                 </div>
               </li>
             );
