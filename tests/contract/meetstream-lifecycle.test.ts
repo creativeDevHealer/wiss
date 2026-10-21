@@ -283,7 +283,7 @@ test("a bot created for a session cancelled during dispatch is removed, and that
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
   await withDatabase((sql) => {
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching", external_bot_id: null }];
-    if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+    if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
     // The cancel won: the guarded dispatching -> joining transition matches nothing.
     return undefined;
   }, async () => {
@@ -316,7 +316,7 @@ test("a permanent dispatch refusal is logged with its code and detail before the
     let loggedFirst: boolean | null = null;
     await withDatabase((sql) => {
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching", external_bot_id: null, join_url: joinUrl }];
-      if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+      if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
       if (sql.startsWith("with prior as")) {
         loggedFirst = refusals().length > before;
         return [{ ...row, status: "failed", prior_status: "dispatching", external_bot_id: null }];

@@ -126,7 +126,7 @@ test("a tick sends the calendar's bot before any other work, instead of queueing
     }
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [row];
     if (sql.startsWith("update app.sessions set status")) return [{ ...row, status: params[2], external_bot_id: params[3] ?? null }];
-    if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+    if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
     return quotaRows(sql);
   }, async (timeline) => {
     await withFetch([created(timeline)], async () => {
@@ -288,7 +288,7 @@ test("a user's retry sends a bot with its own deduplication key, never the finis
   const job: JobRow = { id: 9, queue: QUEUES.captureDispatch, payload, idempotency_key: key, attempts: 1, max_attempts: 6 };
   await withDatabase((sql, params) => {
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-    if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+    if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
     if (sql.startsWith("update app.sessions set status")) return [{ ...row, status: params[2] }];
     return undefined;
   }, async (timeline) => {
@@ -304,7 +304,7 @@ test("the first dispatch keeps the session's deduplication key, and a malformed 
     const job: JobRow = { id: 9, queue: QUEUES.captureDispatch, payload, idempotency_key: "test", attempts: 1, max_attempts: 6 };
     await withDatabase((sql, params) => {
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-      if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+      if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
       if (sql.startsWith("update app.sessions set status")) return [{ ...row, status: params[2] }];
       return undefined;
     }, async (timeline) => {

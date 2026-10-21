@@ -53,10 +53,10 @@ export class BotError extends Error {
 
 }
 
-/** The meeting bot is recognisable to participants as the owner's notetaker. */
+/** One owner-facing name across every meeting provider and entry point. */
 export function botDisplayNameFor(ownerName: string | null | undefined): string {
-  const name = ownerName?.trim();
-  return name ? `${name} - Wiss Notetaker - recording` : env.botDisplayName;
+  const name = ownerName?.replace(/\s+/g, " ").trim();
+  return `העוזר של ${name || "Wiss"}`;
 }
 
 export interface BotDispatchInput {

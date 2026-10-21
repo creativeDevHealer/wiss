@@ -180,7 +180,7 @@ const PRESENT_FLAG_KEY = /^(is_?)?(in_?(meeting|call)|present)$/i;
  * Other notetakers. Two recording bots would otherwise keep each other in an
  * empty meeting; "notetaker" also covers this bot under any display name.
  */
-const BOT_NAME = /(^|[^a-z])(notetaker|note taker|otter(\.ai)?|fireflies|fathom|read\.ai|tl;?dv|meetgeek|avoma|bot)([^a-z]|$)/i;
+const BOT_NAME = /^העוזר של\s+|(^|[^a-z])(notetaker|note taker|otter(\.ai)?|fireflies|fathom|read\.ai|tl;?dv|meetgeek|avoma|bot)([^a-z]|$)/i;
 
 /** A timestamp as milliseconds, or null for a placeholder ("None", "", 0) that names no time. */
 function instant(value: unknown): number | null {

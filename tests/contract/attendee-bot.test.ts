@@ -359,7 +359,7 @@ const OWNER = "01H00000000000000000000005";
 const WORKSPACE = "01H00000000000000000000004";
 
 test("other notetakers are told apart from people by name, word by word", () => {
-  for (const name of ["Ron's Fathom Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Fred from Fireflies.ai", "Wiss Notetaker (recording)", "tl;dv Recorder", "Read.ai meeting notes bot"]) {
+  for (const name of ["העוזר של Adir Cohen", "העוזר של אדיר כהן", "Ron's Fathom Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Fred from Fireflies.ai", "Wiss Notetaker (recording)", "tl;dv Recorder", "Read.ai meeting notes bot"]) {
     assert.equal(looksLikeBot(name), true, name);
   }
   // A person named Fred is a person: the 1:1 with him must not read as an empty room.
@@ -448,7 +448,7 @@ test("a person joining is remembered for the no-one-came check; another notetake
     writes.push({ sql, params });
     return [];
   }, async () => {
-    for (const name of ["Ron's Fathom Notetaker", "Adir Cohen"]) {
+    for (const name of ["העוזר של Adir Cohen", "העוזר של אדיר כהן", "Ron's Fathom Notetaker", "Adir Cohen"]) {
       const res = await post({
         idempotency_key: `p-${name}`, bot_id: BOT, trigger: "participant_events.join_leave", bot_metadata: { wiss_session_id: SESSION },
         data: { event_type: "join", participant_name: name, participant_is_host: false },
