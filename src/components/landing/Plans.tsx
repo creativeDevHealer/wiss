@@ -3,7 +3,7 @@
 import { useState } from "react";
 import styles from "./Landing.module.css";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
-import { ENTERPRISE_YEARLY_PER_MONTH, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
+import { CREDITS_PER_MINUTE, ENTERPRISE_YEARLY_PER_MONTH, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import { CheckMark, CtaLink } from "./Shared";
@@ -145,7 +145,7 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
       price: money(0),
       period: null,
       note: t("landing.pricing.free.noCard"),
-      lines: freePlanLines(free, t.locale),
+      lines: freePlanLines(free, t.locale, "credits"),
       cta: { label: t("landing.pricing.cta"), href: "/register" },
       featured: false,
     });
@@ -161,7 +161,7 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
       period: yearly ? t("plat.pricing.perMonthYearly") : t("plat.pricing.perMonth"),
       // Billed yearly means charged once for the year: say what that charge is.
       note: yearly ? t("plat.pricing.yearTotal", { total: money(perMonth * 12) ?? "" }) : null,
-      lines: planHighlights(plan, t.locale),
+      lines: planHighlights(plan, t.locale, "credits"),
       cta: { label: t("landing.pricing.cta"), href: "/register" },
       featured: planCopy(plan.code, t.locale)?.accent === "brand",
     });
@@ -206,6 +206,9 @@ export function LandingPlans({ className = "" }: { className?: string }) {
   return (
     <div className={className}>
       <Toggle cycle={cycle} onChange={setCycle} />
+      <p className="mx-auto mt-4 max-w-xl text-center text-[0.9375rem] leading-6 text-[var(--landing-quiet)]">
+        {t("landing.pricing.creditExplanation", { credits: CREDITS_PER_MINUTE })}
+      </p>
 
       {error ? (
         <p role="alert" className="mt-8 text-center text-[0.9375rem] text-[var(--color-danger)]">
