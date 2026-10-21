@@ -392,6 +392,8 @@ export const env = {
   /** Meta: the approved template's name and language for the same message. */
   whatsappTemplateSummary: read("WHATSAPP_TEMPLATE_SUMMARY") ?? read("WHATSAPP_TEMPLATE_NAME") ?? "meeting_summary",
   whatsappTemplateLanguage: read("WHATSAPP_TEMPLATE_LANG") ?? "he",
+  /** Enable only after Meta approves the eight-field summary + meeting URL button. */
+  whatsappTemplateRichSummary: read("WHATSAPP_TEMPLATE_RICH_SUMMARY"),
   /**
    * The assistant's generation stage (§12.2). The classifier in front of it is
    * LLM_TRIGGER_MODEL; unset, generation uses the same model.

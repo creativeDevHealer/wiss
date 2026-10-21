@@ -15,6 +15,7 @@ import { translate, type Vars } from "@/lib/i18n/translate";
 import { sectionLabel } from "../exportDocx";
 import { templateSections } from "../prompts";
 import { localizeWhatsappSummary } from "../whatsapp-summary";
+import { richWhatsappSummary } from "../whatsapp-summary-message";
 import type { Handler, HandlerMap, Payload } from "./types";
 
 /**
@@ -335,15 +336,17 @@ const deliverWhatsapp: Handler = async (payload) => {
       workspace_id: string;
       status: string;
       owner_user_id: string;
+      owner_name: string;
       paused: boolean;
       stale: boolean;
     }>(
       `select d.recipient, d.recipient_enc, d.session_id, d.workspace_id, d.status::text as status,
-              s.owner_user_id,
+              s.owner_user_id, u.display_name as owner_name,
               w.deliveries_paused_at is not null as paused,
               d.created_at < now() - interval '48 hours' as stale
          from app.deliveries d
          join app.sessions s on s.id = d.session_id
+         join app.users u on u.id = s.owner_user_id
          join app.workspaces w on w.id = d.workspace_id
         where d.id = $1`,
       [deliveryId],
@@ -404,8 +407,8 @@ const deliverWhatsapp: Handler = async (payload) => {
         where id = $1 and workspace_id = $2 and deleted_at is null`,
       [delivery.session_id, delivery.workspace_id],
     );
-    const summary = await db.maybe<{ key_points: unknown }>(
-      `select key_points from app.summaries where id = app.primary_summary_id($1) and workspace_id = $2`,
+    const summary = await db.maybe<{ key_points: unknown; overview: string }>(
+      `select key_points, overview from app.summaries where id = app.primary_summary_id($1) and workspace_id = $2`,
       [delivery.session_id, delivery.workspace_id],
     );
     const actions = await db.one<{ count: number }>(
@@ -413,7 +416,13 @@ const deliverWhatsapp: Handler = async (payload) => {
         where session_id = $1 and workspace_id = $2 and status = 'open' and deleted_at is null`,
       [delivery.session_id, delivery.workspace_id],
     );
-    return { session, summary, actionCount: actions.count };
+    const participants = await db.query<{ display_name: string }>(
+      `select distinct display_name from app.participants
+        where session_id = $1 and workspace_id = $2 and nullif(trim(display_name), '') is not null
+        order by display_name limit 20`,
+      [delivery.session_id, delivery.workspace_id],
+    );
+    return { session, summary, actionCount: actions.count, participants: participants.rows.map(p => p.display_name) };
   });
   if (!content.session) {
     await settleDelivery(deliveryId, "suppressed", { errorCode: "session_gone" });
@@ -422,17 +431,23 @@ const deliverWhatsapp: Handler = async (payload) => {
 
   const summaryLocale: Locale = "he";
   const meetingLocale: Locale = content.session.language === "en" ? "en" : "he";
+  const rich = env.whatsappProvider === "meta" && !!env.whatsappTemplateRichSummary;
   try {
     const summary = await localizeWhatsappSummary(
       {
         title: content.session.title || mail(summaryLocale, "whatsappFallbackTitle"),
         keyPoints: blockTexts(content.summary?.key_points).slice(0, 3),
+        ...(rich ? { overview: content.summary?.overview ?? "" } : {}),
       },
       meetingLocale,
       summaryLocale,
     );
-    // A pre-approved template with five variables, never free text. §13.4, FR-DLV-023
-    const sent = await whatsapp().sendTemplate({
+    // Keep the legacy path until the separate rich template is approved and enabled.
+    const sent = await whatsapp().sendTemplate(rich ? richWhatsappSummary({
+      to: phone, recipientName: delivery.owner_name, title: summary.title,
+      participants: content.participants, keyPoints: summary.keyPoints, overview: summary.overview ?? "",
+      actionCount: content.actionCount, sessionId: delivery.session_id, idempotencyKey: deliveryId,
+    }) : {
       to: phone,
       template: "meeting_summary",
       language: summaryLocale,

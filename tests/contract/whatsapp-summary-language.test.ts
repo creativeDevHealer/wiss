@@ -64,3 +64,14 @@ test("fails explicitly when the translator changes the number of key points", as
     },
   );
 });
+
+
+test("rich summaries translate the overview with the title and points", async () => {
+  const translated = {title:"תכנון",key_points:["לשלוח עדכון"],overview:"הצוות קבע לשלוח עדכון מחר."};
+  await withFetch([{method:"POST",url:ENDPOINT,response:{json:{choices:[{index:0,message:{role:"assistant",content:JSON.stringify(translated)},finish_reason:"stop"}],usage:{prompt_tokens:10,completion_tokens:8}}}}], async mock => {
+    const result=await localizeWhatsappSummary({title:"Planning",keyPoints:["Send update"],overview:"Team agreed to send an update tomorrow."},"en","he");
+    assert.equal(result.overview, translated.overview);
+    const request=jsonBody<{response_format:{json_schema:{schema:{required:string[]}}}}>(mock.calls[0]);
+    assert.ok(request.response_format.json_schema.schema.required.includes("overview"));
+  });
+});
