@@ -166,3 +166,15 @@
 .plansGrid { display: grid; grid-template-columns: minmax(0,1fr); align-items: stretch; gap: 20px; }
 @media (min-width: 640px) { .plansGrid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (min-width: 1200px) { .plansGrid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+
+/* Mobile artwork keeps a phone-sized composition on wider/narrower panels.
+   Framer's 390px view renders step art at 335px; don't stretch it to 520px
+   when the mobile breakpoint is previewed in a wider browser panel. */
+@media (max-width: 809px) {
+  .steps { max-width: 360px; }
+  .featureArt { max-width: 360px; }
+  .heroStage { max-width: 390px; margin-inline: auto; }
+  .heroAssistant { max-width: 360px; }
+  .heroDemo { margin-top: 48px; }
+  .heroWhatsapp { width: 176px; max-width: 50%; top: -48px; left: -10px; }
+}

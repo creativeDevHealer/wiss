@@ -92,7 +92,7 @@ export function Steps() {
                   src={`/landing/step-${["calendar", "assistant", "inbox"][i]}.webp`}
                   alt={t(`landing.steps.${key}.alt` as TKey)}
                   fill
-                  sizes="(max-width: 809px) 90vw, 400px"
+                  sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 809px) 360px, 400px"
                   className="object-cover object-top"
                 />
               </div>
@@ -184,7 +184,7 @@ export function FeatureBlocks() {
           alt={t("landing.blocks.assistant.alt")}
           width={622}
           height={532}
-          sizes="(max-width: 540px) calc(100vw - 40px), 500px"
+          sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 809px) 360px, 500px"
           className="h-auto w-full"
         />
       </Block>
@@ -223,7 +223,7 @@ export function FeatureBlocks() {
           alt={t("landing.blocks.chat.alt")}
           width={1169}
           height={856}
-          sizes="(max-width: 540px) calc(100vw - 40px), 500px"
+          sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 809px) 360px, 500px"
           className="h-auto w-full"
         />
       </Block>

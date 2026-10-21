@@ -91,6 +91,7 @@ export function Testimonials() {
           {QUOTES.map((key) => (
             <li
               key={key}
+              dir={t.dir}
               className="flex w-[86%] shrink-0 snap-start flex-col gap-5 rounded-[20px] bg-[var(--surface)] px-8 py-9 shadow-[0_18px_40px_-30px_rgba(15,23,42,0.6)] sm:w-[calc((100%-1.25rem)/2)] lg:w-[calc((100%-2.5rem)/3.15)]"
             >
               <Quote />
