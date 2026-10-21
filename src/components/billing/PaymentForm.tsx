@@ -228,6 +228,8 @@ const ACCORDION_OPTIONS: StripeCheckoutPaymentElementOptions = {
 
 /** How long to wait for the wallet row before assuming none is coming. */
 const WALLET_READY_TIMEOUT_MS = 6000;
+/** A blocked SDK or card iframe must expose the hosted checkout fallback. */
+const FORM_READY_TIMEOUT_MS = 20000;
 
 /**
  * The session's total due now, in agorot — read from the fields Stripe
@@ -446,6 +448,10 @@ export function PaymentForm({
     let teardown: (() => void) | null = null;
     let walletTimer: number | undefined;
     setState("loading");
+    const formTimer = window.setTimeout(() => {
+      cancelled = true;
+      setState("failed");
+    }, FORM_READY_TIMEOUT_MS);
     stripeFor(publishableKey, locale)
       .then((stripe) => {
         // Closed while the script loaded: build nothing nobody will see.
@@ -492,6 +498,7 @@ export function PaymentForm({
         }
         return sdk.actions.then((actions) => {
           if (cancelled) return;
+          window.clearTimeout(formTimer);
           actionsRef.current = actions;
           sdkRef.current = checkout;
           report(actions.getSession());
@@ -499,10 +506,12 @@ export function PaymentForm({
         });
       })
       .catch(() => {
+        window.clearTimeout(formTimer);
         if (!cancelled) setState("failed");
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(formTimer);
       window.clearTimeout(walletTimer);
       actionsRef.current = null;
       sdkRef.current = null;
@@ -514,14 +523,26 @@ export function PaymentForm({
   useEffect(() => {
     const sdk = sdkRef.current;
     if (state !== "ready" || !cardOpen || !sdk || !cardHost) return;
+    let disposed = false;
+    const cardTimer = window.setTimeout(() => {
+      disposed = true;
+      setState("failed");
+    }, FORM_READY_TIMEOUT_MS);
     const card = sdk.createPaymentElement(layout === "accordion" ? ACCORDION_OPTIONS : CARD_OPTIONS);
     card.on("ready", () => {
+      if (disposed) return;
+      window.clearTimeout(cardTimer);
       setCardReady(true);
       if (focusCardRef.current) card.focus();
     });
-    card.on("loaderror", () => setState("failed"));
+    card.on("loaderror", () => {
+      window.clearTimeout(cardTimer);
+      if (!disposed) setState("failed");
+    });
     card.mount(cardHost);
     return () => {
+      disposed = true;
+      window.clearTimeout(cardTimer);
       card.destroy();
       setCardReady(false);
     };

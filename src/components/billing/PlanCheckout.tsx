@@ -6,6 +6,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { closeCheckout, returnPathOf } from "@/lib/checkout";
 import { planName } from "@/lib/plans";
+import { formatDate } from "@/lib/format";
 import { formatAgorot, type Cycle } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
@@ -650,6 +651,22 @@ function NewSubscription({
 
   return (
     <div>
+      <div className="mb-5 space-y-2 rounded-xl bg-[var(--sunken)] p-4 text-[0.875rem] leading-6">
+        <p className="font-bold text-[var(--ink)]">
+          <bdi>{name}</bdi> · {money(q.period_charge_agorot)} {t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly")}
+        </p>
+        <p className="text-[var(--ink-2)]">{t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}</p>
+        {trial ? (
+          <p className="text-[var(--muted)]">
+            {t("plat.checkout.trialLine", {
+              days: q.trial_days ?? 0,
+              amount: money(q.first_charge_agorot),
+              date: formatDate(q.first_charge_at, t.locale),
+              cadence: t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly"),
+            })}
+          </p>
+        ) : null}
+      </div>
       {session ? (
         <PaymentForm
           layout="accordion"
