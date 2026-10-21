@@ -119,6 +119,9 @@ export interface ProviderTranscript {
   segments: ProviderSegment[];
   startedAt: string | null;
   endedAt: string | null;
+  /** Verified per-recording capability, not inferred from the current account settings. */
+  timing?: "recording";
+  final?: boolean;
 }
 
 export interface ProviderParticipant {
