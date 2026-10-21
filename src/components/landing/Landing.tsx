@@ -44,16 +44,16 @@ export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolea
   }, [ready, signedIn, router, redirectSignedIn]);
 
   return (
-    <div ref={shell} className={`${styles.shell} relative min-h-dvh bg-[var(--page)] text-[var(--ink)]`}>
+    <div ref={shell} dir={t.dir} lang={t.locale} className={`${styles.shell} relative min-h-dvh bg-[var(--page)] text-[var(--ink)]`}>
       {/* The header floats over the hero's sky rather than sitting above it, so
           it carries the hero's pinned light colours (see LandingHero) instead
           of the theme's. */}
-      <header data-scrolled={scrolled} className={`${styles.header} fixed inset-x-0 top-0 z-20 mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-4 py-4 sm:gap-3 sm:px-7`}>
+      <header data-reveal-load data-motion-y="-150" data-motion-delay="1000" data-scrolled={scrolled} className={`${styles.header} fixed inset-x-0 top-0 z-20 mx-auto flex max-w-[1280px] items-center justify-between gap-2 px-4 py-4 sm:gap-3 sm:px-7`}>
         <Link href="/" className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[#30325b]">
           <BrandLockup size={62} variant="light" priority className={styles.logo} />
         </Link>
         <nav className="flex items-center gap-1 sm:gap-3">
-          <div className="hidden sm:block"><LocaleSwitch className="text-[#30325b]" /></div>
+          <div className="hidden min-[1440px]:block"><LocaleSwitch className="text-[#30325b]" /></div>
           {/* The reference's gradient ring: a 4px lit edge around a pale pill. */}
           <Link
             href={`https://app.wiss.co.il/register?lang=${t.locale}`}

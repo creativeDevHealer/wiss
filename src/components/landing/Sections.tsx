@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import styles from "./Landing.module.css";
 import { Fragment } from "react";
 import { Clip, Download, Expand, FileText, Sparkles } from "@/components/icons";
 import { GmailMark, WhatsAppMark } from "@/components/icons/brands";
@@ -61,7 +62,7 @@ export function Metrics() {
                 {i > 0 ? (
                   <li aria-hidden className="hidden w-px self-center bg-[var(--line)] sm:block sm:h-[103px]" />
                 ) : null}
-                <li data-reveal className="flex w-[calc(50%-1rem)] flex-col items-start gap-3 sm:w-[220px]">
+                <li data-reveal data-motion-delay={100 + i * 100} className="flex w-[calc(50%-1rem)] flex-col items-start gap-3 sm:w-[220px]">
                   <Rise />
                   <span className="text-[1.75rem] leading-tight text-[#476cff] sm:text-[2.25rem] sm:leading-[72px]">
                     <bdi>{t(`landing.metrics.${key}.value` as TKey)}</bdi>
@@ -96,9 +97,9 @@ export function Steps() {
         />
         <SectionLead className="mt-5">{t("landing.steps.sub")}</SectionLead>
 
-        <ol className="mt-12 grid gap-8 sm:grid-cols-3 sm:gap-6 lg:gap-8">
+        <ol className={styles.steps}>
           {STEPS.map((key, i) => (
-            <li data-reveal key={key}>
+            <li data-reveal data-motion-spring="soft" data-motion-delay={200 + i * 200} key={key} className={styles.step}>
               <div className="relative aspect-[1.25/1] overflow-hidden rounded-[20px] bg-[#cfe6fb]">
                 <Image
                   src={`/landing/step-${["calendar", "assistant", "inbox"][i]}.webp`}
@@ -108,11 +109,11 @@ export function Steps() {
                   className="object-cover object-top"
                 />
               </div>
-              <div className="mt-5 flex items-center gap-2.5">
+              <div className={styles.stepHeading}>
                 <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#4d6df2] text-[0.8125rem] text-white">
                   <bdi>{i + 1}</bdi>
                 </span>
-                <h3 className="text-[1.25rem] text-[var(--landing-ink)] sm:text-[1.5rem]">
+                <h3 className="min-w-0 text-[1.5rem] leading-tight text-[var(--landing-ink)]">
                   {t(`landing.steps.${key}.title` as TKey)}
                 </h3>
               </div>
@@ -157,11 +158,9 @@ function Block({
   return (
     <section aria-labelledby={id} className="bg-[var(--page)] px-4 py-14 sm:px-10 lg:py-20">
       <div
-        className={`mx-auto flex max-w-[1280px] flex-col items-center gap-10 lg:justify-between lg:gap-16 ${
-          flip ? "lg:flex-row-reverse" : "lg:flex-row"
-        }`}
+        className={`${styles.featureRow} ${flip ? styles.featureReversed : ""}`}
       >
-        <div className="w-full max-w-[520px] shrink-0 lg:w-[45%]">
+        <div className={styles.featureCopy}>
           <SectionHeading id={id} first={first} second={second} highlight={highlight} inline={inline} align="start" />
           <SectionLead align="start" className="mt-5">
             {body}
@@ -171,7 +170,7 @@ function Block({
             <CtaLink>{cta}</CtaLink>
           </div>
         </div>
-        <div data-reveal className="w-full min-w-0 max-w-[540px] shrink-0 lg:w-[540px]">{children}</div>
+        <div data-reveal data-motion-delay="200" className={styles.featureArt}>{children}</div>
       </div>
     </section>
   );
@@ -267,12 +266,12 @@ function SummaryStill() {
             <Expand size={12} className="text-[var(--faint)]" />
           </div>
           <p
-            dir="auto"
-            className="bg-[var(--tint-brand)] px-3 py-2 text-end text-[0.625rem] text-[var(--ink)] sm:text-[0.75rem]"
+            dir={t.dir}
+            className="bg-[var(--tint-brand)] px-3 py-2 text-start text-[0.625rem] text-[var(--ink)] sm:text-[0.75rem]"
           >
             {t("landing.summaryCard.title")}
           </p>
-          <div dir="auto" className="px-3 pb-4 pt-3 text-end">
+          <div dir={t.dir} className="px-3 pb-4 pt-3 text-start">
             <p className="text-[0.5625rem] text-[var(--landing-quiet)] sm:text-[0.6875rem]">
               {t("landing.summaryCard.date")}
             </p>
@@ -313,7 +312,7 @@ function SummaryStill() {
 
       {/* Back to the call the summary came from. */}
       {/* lint-logical-ignore: placed inside the dir="ltr" still, where left is the picture's left in either language. */}
-      <svg viewBox="0 0 90 46" aria-hidden className="absolute left-[60%] top-[87%] w-[20%] text-[#4d6df2]">
+      <svg viewBox="0 0 90 58" aria-hidden className="absolute left-[60%] top-[87%] w-[20%] text-[#4d6df2]">
         <path
           d="M86 4c-6 26-30 38-58 38"
           fill="none"

@@ -60,7 +60,7 @@ export function LandingFooter() {
   return (
     <footer className="relative isolate overflow-hidden bg-[var(--page)] px-4 sm:px-10">
       <div className="mx-auto max-w-[1280px] border-t border-[var(--line)] py-8">
-        <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-between">
+        <div className="flex flex-col items-center gap-6 min-[1200px]:flex-row min-[1200px]:justify-between">
           <Link
             href="/"
             className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
@@ -109,7 +109,7 @@ export function LandingFooter() {
           alt=""
           fill
           sizes="100vw"
-          className={`object-cover object-center transition-[opacity,transform] duration-700 ease-out motion-reduce:transition-none ${
+          className={`object-contain object-center transition-[opacity,transform] duration-700 ease-out motion-reduce:transition-none ${
             shown ? "translate-y-0 opacity-100" : "translate-y-10 opacity-0"
           }`}
         />
