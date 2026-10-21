@@ -132,7 +132,7 @@ interface TemplateSpec {
 // All template versions advance when shared depth guidance or schema changes.
 const TEMPLATES: Record<string, TemplateSpec> = {
   general: {
-    version: "summary/general.v8",
+    version: "summary/general.v9",
     guidance: `
 Produce a general summary. The overview answers "what was this meeting for and
 what came of it". Key points are the substantive content. Decisions are only
@@ -141,7 +141,7 @@ things actually settled. Open questions are things explicitly left unresolved.`.
   },
 
   sales: {
-    version: "summary/sales.v7",
+    version: "summary/sales.v8",
     guidance: `
 This is a sales conversation. In the key points, capture: the prospect's stated
 problem in their own words, budget and timeline signals, and who else is
@@ -164,7 +164,7 @@ not score the deal or predict an outcome.`.trim(),
   },
 
   interview: {
-    version: "summary/interview.v6",
+    version: "summary/interview.v7",
     guidance: `
 This is an interview. Capture the candidate's stated experience and the concrete
 examples they gave. Every section is evidence from the transcript, not a verdict:
@@ -194,7 +194,7 @@ carry authority it has not earned.`.trim(),
   },
 
   one_to_one: {
-    version: "summary/one_to_one.v6",
+    version: "summary/one_to_one.v7",
     guidance: `
 This is a one-to-one. Capture what was raised, what was agreed, and blockers
 named. Keep personal or sensitive disclosures out of every list unless they
@@ -214,7 +214,7 @@ carry an action.`.trim(),
   },
 
   standup: {
-    version: "summary/standup.v6",
+    version: "summary/standup.v7",
     guidance: `
 This is a standup. Keep it short — a standup summary longer than the standup has
 failed. The key points are only what matters beyond one person's update.`.trim(),
@@ -234,7 +234,7 @@ failed. The key points are only what matters beyond one person's update.`.trim()
   },
 
   support: {
-    version: "summary/support.v6",
+    version: "summary/support.v7",
     guidance: `
 This is a support call. Keep to what was reported, tried and promised.`.trim(),
     sections: [
@@ -272,10 +272,10 @@ export const SUMMARY_PROMPT_VERSIONS: Record<string, string> = Object.fromEntrie
  * prompt lets a transcript be summarised again instead of colliding with the
  * old run's key.
  *
- * v8: executive takeaway lines followed by labeled topic notes and distinct
- * decisions/open questions; preserve depth and evidence without padding.
+ * v9: category/subtopic notes with compact bullets, real source timestamps in
+ * the UI, and a short overview instead of dense executive paragraphs.
  */
-export const SUMMARY_PROMPT_VERSION = "summary.v8";
+export const SUMMARY_PROMPT_VERSION = "summary.v9";
 
 export function isSummaryTemplate(value: unknown): value is string {
   return typeof value === "string" && value in TEMPLATES;
@@ -379,21 +379,20 @@ Length: brief. The overview is one or two sentences. At most ${LENGTH_CAPS.brief
 points, and at most ${LENGTH_CAPS.brief} items in every other list — only the most
 consequential.`.trim(),
   standard: `
-Length: standard. Write a scan-friendly overview of up to 3–6 short lines, one
-material takeaway per line, followed by deeper topic-based notes. Use fewer lines
-when the evidence is sparse. Up to ${LENGTH_CAPS.standard} key points;
-use 2–4 concrete sentences per substantive topic where the transcript supports
-that detail. Include the relevant context, reasoning and result, not just a
-headline. Other lists have at most ${LENGTH_CAPS.standard} items each.`.trim(),
+Length: standard. Start with a short 1–2 sentence overview. Group notes into
+subject categories with concise subtopic headings. Up to ${LENGTH_CAPS.standard}
+subtopics, each with 2–4 short bullet lines. Other lists have at most
+${LENGTH_CAPS.standard} items each. Scale to the meeting; do not pad.`.trim(),
   detailed: `
-Length: detailed. Produce thorough meeting notes that let an absent colleague
-understand and continue the work. The overview has up to six short takeaway lines, each with a topic label and
-one concrete sentence. Use up to ${LENGTH_CAPS.detailed} topic-based key points and at most
-${LENGTH_CAPS.detailed} items per other list. Develop substantive topics in 3–5
-sentences where supported, including context, alternatives, reasoning, constraints
-and the outcome. Group repeated discussion of the same topic, preserving how the
-position changed and the final state. Cover the beginning, middle and end of the
-meeting; do not spend the entire allowance on the opening discussion.`.trim(),
+Length: detailed. Start with a short 1–2 sentence overview, not an executive essay.
+Create subject categories with specific subtopic headings. For a long,
+substantive meeting, cover its distinct subtopics across the beginning, middle
+and end, up to ${LENGTH_CAPS.detailed} subtopics. Each subtopic has 2–4 compact
+bullet lines: one concrete fact, requirement, constraint or outcome per line.
+Preserve the important specifics without combining several issues into one
+paragraph. Group repeated discussion of the same subject and preserve its final
+state. Other lists have at most ${LENGTH_CAPS.detailed} items each. These are
+ceilings, not a requirement to invent or pad content.`.trim(),
 };
 
 const SUMMARY_BASE = `
@@ -415,24 +414,37 @@ Do not invent its object, connect it to another topic, or imply a deadline such
 as "soon". State that the action was unspecified if it is worth mentioning, and
 leave decisions and next steps empty unless a concrete commitment is supported.
 
-Presentation hierarchy:
-- overview.text is the quick executive recap: short lines separated by newline,
-  each starting with a specific topic label and a colon, then the concrete result
-  or current state. Lead with the most consequential outcomes. A short meeting
-  can have just one line. Keep all lines together within the overview size limit.
-- key_points is the detailed notes layer, grouped by subject rather than by each
-  speaker turn. Start each item with a short topic label and colon on its own
-  line, then 2–4 short factual sentences (up to 5 for detailed notes). Separate
-  distinct supporting details with newlines for readability. The notes explain
-  the recap with specifics; they must not merely repeat it.
-- Labels describe actual subjects, for example scope, budget or integration,
-  only if discussed. Do not impose those examples on every meeting. No emoji,
-  Markdown headings, asterisks, HTML or hand-written timestamps. The application
-  renders labels and links the real transcript citations.
-- decisions is the settled-outcomes layer; open_questions is the unresolved-work
-  layer. Keep these short and actionable. Ownership, timing and dependencies may
-  appear only when stated. Action extraction is separate: do not invent tasks to
-  make the summary feel complete.
+Presentation hierarchy — meeting notes that can be scanned and acted on:
+- overview.text: one short paragraph (1–2 sentences) explaining the meeting's
+  purpose and main outcome. Do not put all of the detailed notes in the recap.
+- key_points: group the notes under a small set of natural SUBJECT CATEGORIES,
+  with several specific SUBTOPICS under each category. These names must come
+  from this meeting, not a fixed generic template. Keep related items adjacent.
+- Each key_points item's text MUST have this plain-text shape:
+  Category / Subtopic:
+  • One short, concrete detail.
+  • A separate relevant detail or requirement.
+  • The outcome, constraint or next step, only if supported.
+  Use the EXACT SAME category label on items belonging to the same category.
+  The application groups these items under one category heading and shows the
+  subtopic with a clickable timestamp derived from its original citations.
+- Write 2–4 compact bullet lines per subtopic when the evidence supports them.
+  ONE short sentence per bullet, usually 10–22 words, never a multi-sentence
+  paragraph. Split different requirements into separate subtopics instead of
+  compressing them together. Prefer direct working notes ("Editing requires permission")
+  over narration ("The participants discussed the need to consider editing").
+  Do not repeatedly start bullets with a participant name + said/asked/explained.
+  Use names only where ownership, disagreement or attribution matters.
+  Prefer a small set of broad categories (typically 4–8 for a long meeting),
+  with multiple specific subtopics inside each. For example, permissions,
+  editing notes, and attachments are separate subtopics, not one dense block.
+  The examples illustrate FORMAT only; never add those topics if absent.
+  Do not create a long paragraph or retell the conversation chronologically.
+- No emoji, Markdown heading markers, asterisks, HTML or hand-written timestamps.
+  Only the category/subtopic heading, newlines and • bullet markers above.
+- decisions contains only actual settled outcomes and open_questions only
+  unresolved issues. Keep each brief. Do not repeat whole notes in these lists.
+  Action extraction is separate; do not invent tasks to fill out the format.
 
 Depth and coverage:
 - Make key_points useful working notes, not a list of topic names. Start each
@@ -536,7 +548,7 @@ export const ACTION_ITEMS_SCHEMA = {
   },
 } as const;
 
-export const ACTION_ITEMS_VERSION = "extraction/action_items.v7";
+export const ACTION_ITEMS_VERSION = "extraction/action_items.v8";
 
 const ACTION_ITEMS = `
 Extract the commitments made in this meeting: things a specific person agreed to

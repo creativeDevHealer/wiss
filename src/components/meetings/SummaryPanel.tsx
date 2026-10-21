@@ -20,10 +20,12 @@ import {
   type Workspace,
   type WsSummary,
   type WsParticipant,
+  type WsAction,
+  type WsUtterance,
 } from "./detail";
 import { PanelEmpty } from "./PanelEmpty";
 import { summaryMentions } from "./summaryPeople";
-import { summaryTextLines } from "@/lib/summaryText";
+import { summaryTextLines, summaryTopicGroups, summaryTimestamp } from "@/lib/summaryText";
 import { HUES, SECTION_HUES, type Hue } from "./hues";
 
 /**
@@ -95,11 +97,72 @@ function Section({ label, items, onCite, renderText, hue, icon }: { label: strin
   );
 }
 
-export function SummaryBody({ summary, onCite, participants = [], viewerUserId = null }: {
+function TopicNotes({ blocks, onCite, renderText, utterances }: {
+  blocks: Block[]; onCite: (uid: string) => void; renderText: (text: string) => ReactNode;
+  utterances: readonly WsUtterance[];
+}) {
+  const t = useT();
+  const { groups, legacy } = summaryTopicGroups(blocks);
+  const times = new Map(utterances.map(u => [u.id, u.startMs]));
+  return <>
+    {groups.map(([category, items]) => <section key={category} dir={t.locale === "he" ? "rtl" : "ltr"} className="space-y-5">
+      <h3 dir="auto" className="text-lg font-bold text-[var(--ink)]">{renderText(category)}</h3>
+      {items.map(({ block, topic }, index) => <div key={index} className="space-y-2">
+        <h4 className="flex flex-wrap items-baseline gap-x-2 text-[0.9375rem] font-semibold text-[var(--ink)]">
+          {renderText(topic.title)}
+          {block.citations.slice(0, 1).map((id, i) => <button key={`${id}-${i}`} type="button" onClick={() => onCite(id)}
+            title={t("mtg.summary.jumpToMoment")} aria-label={t("mtg.summary.sourceLabel", { n: i + 1 })}
+            className="rounded text-xs font-medium text-[var(--accent-brand-strong)] hover:underline focus-visible:outline-2">
+            <bdi>({times.has(id) ? summaryTimestamp(times.get(id)!) : i + 1})</bdi>
+          </button>)}
+        </h4>
+        <ul className="list-disc space-y-1.5 ps-5 text-[0.875rem] leading-6 text-[var(--ink-2)] marker:text-[var(--muted)]">
+          {topic.bullets.map((text, i) => <li key={i}>{renderText(text)}</li>)}
+        </ul>
+      </div>)}
+    </section>)}
+    <Section label={t("mtg.parts.keyPoints")} items={legacy} onCite={onCite} renderText={renderText} hue="blue" icon={<Lightbulb size={15} />} />
+  </>;
+}
+
+function ActionRecap({ actions, participants, utterances, onCite }: {
+  actions: readonly WsAction[]; participants: readonly WsParticipant[]; utterances: readonly WsUtterance[];
+  onCite: (uid: string) => void;
+}) {
+  const t = useT();
+  const groups = new Map<string | null, WsAction[]>();
+  for (const action of actions) {
+    if (action.status === "dismissed") continue;
+    const owner = participants.some(p => p.id === action.ownerParticipantId) ? action.ownerParticipantId : null;
+    groups.set(owner, [...(groups.get(owner) ?? []), action]);
+  }
+  const times = new Map(utterances.map(u => [u.id, u.startMs]));
+  if (!groups.size) return null;
+  return <section dir={t.locale === "he" ? "rtl" : "ltr"} className="space-y-5 border-t border-[var(--line)] pt-6">
+    <h3 className="text-lg font-bold text-[var(--ink)]">{t.locale === "he" ? "משימות לביצוע" : "Action items"}</h3>
+    {[...groups.entries()].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : 0).map(([owner, items]) => <div key={owner ?? "unassigned"} className="space-y-2">
+      <h4 dir="auto" className="text-[0.9375rem] font-semibold text-[var(--ink)]">{participants.find(p => p.id === owner)?.displayName ?? (t.locale === "he" ? "ללא אחראי מאומת" : "Owner unconfirmed")}</h4>
+      <ul className="list-disc space-y-2 ps-5 text-[0.875rem] leading-6 text-[var(--ink-2)]">
+        {items.map(action => <li key={action.id}>
+          <span className={action.status === "done" ? "line-through opacity-60" : undefined}>{action.text}</span>
+          {action.sourceUtteranceId && times.has(action.sourceUtteranceId) ? <> <button type="button"
+            onClick={() => onCite(action.sourceUtteranceId!)} title={t("mtg.summary.jumpToMoment")}
+            className="rounded text-xs text-[var(--accent-brand-strong)] hover:underline">
+            <bdi>({summaryTimestamp(times.get(action.sourceUtteranceId)!)})</bdi>
+          </button></> : null}
+        </li>)}
+      </ul>
+    </div>)}
+  </section>;
+}
+
+export function SummaryBody({ summary, onCite, participants = [], viewerUserId = null, utterances = [], actions = [] }: {
   summary: WsSummary;
   onCite: (uid: string) => void;
   participants?: readonly WsParticipant[];
   viewerUserId?: string | null;
+  utterances?: readonly WsUtterance[];
+  actions?: readonly WsAction[];
 }) {
   const t = useT();
   const renderText = (text: string) => summaryMentions(text, participants, viewerUserId).map((part, i) => (
@@ -119,13 +182,14 @@ export function SummaryBody({ summary, onCite, participants = [], viewerUserId =
           <Line block={summary.overview} onCite={onCite} renderText={renderText} />
         </ul>
       </section>
-      <Section label={t("mtg.parts.keyPoints")} items={summary.keyPoints} onCite={onCite} renderText={renderText} hue="blue" icon={<Lightbulb size={15} />} />
+      <TopicNotes blocks={summary.keyPoints} onCite={onCite} renderText={renderText} utterances={utterances} />
       <Section label={t("mtg.parts.decisions")} items={summary.decisions} onCite={onCite} renderText={renderText} hue="teal" icon={<CircleCheck size={15} />} />
       <Section label={t("mtg.parts.openQuestions")} items={summary.openQuestions} onCite={onCite} renderText={renderText} hue="pink" icon={<CircleHelp size={15} />} />
       {orderedSections(summary.template, summary.sections).map(([key, items], i) => (
         <Section key={key} label={sectionLabel(key, t.locale)} items={items} onCite={onCite} renderText={renderText}
           hue={SECTION_HUES[i % SECTION_HUES.length]} icon={<ListChecks size={15} />} />
       ))}
+      <ActionRecap actions={actions} participants={participants} utterances={utterances} onCite={onCite} />
     </div>
   );
 }
@@ -425,7 +489,7 @@ export function SummaryPanel({
         </Notice>
       ) : null}
 
-      <SummaryBody summary={shown} onCite={onCite} participants={ws.participants} viewerUserId={signedIn ? user.id : null} />
+      <SummaryBody summary={shown} onCite={onCite} participants={ws.participants} viewerUserId={signedIn ? user.id : null} utterances={ws.utterances} actions={viewing ? [] : ws.actions} />
 
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-4">
         {ws.canWrite ? (
