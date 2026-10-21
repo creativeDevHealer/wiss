@@ -14,7 +14,7 @@
  * the live plan row.
  */
 
-import type { Locale } from "./i18n/config";
+import { INTL_LOCALE, type Locale } from "./i18n/config";
 import { translate } from "./i18n/translate";
 import { formatAgorot, formatHours, formatSessionLength, hasFeature, type LivePlan } from "./usePlans";
 
@@ -112,17 +112,33 @@ export function planCopy(code: string | null | undefined, locale: Locale = "he")
  * The pricing card's lines for a live plan, in order, with its numbers — hours,
  * session length, seats and the extra-seat price — read from the row.
  */
-export function planHighlights(plan: LivePlan, locale: Locale = "he"): string[] {
+/** Display conversion only: metering and entitlements remain in seconds. */
+export const CREDITS_PER_MINUTE = 10;
+
+function creditAllowance(plan: LivePlan, locale: Locale): string {
+  const credits = (plan.quota_seconds / 60) * CREDITS_PER_MINUTE;
+  return translate(locale, plan.code === "business"
+    ? "landing.pricing.sharedCreditsPerMonth"
+    : "landing.pricing.creditsPerMonth", {
+    credits: credits.toLocaleString(INTL_LOCALE[locale], { maximumFractionDigits: 2 }),
+  });
+}
+
+export function planHighlights(plan: LivePlan, locale: Locale = "he", unit: "hours" | "credits" = "hours"): string[] {
   if (!isPlanCode(plan.code)) return [];
   const code = plan.code;
   const vars = {
     hours: formatHours(plan.quota_seconds, locale),
-    length: formatSessionLength(plan.max_session_seconds, locale),
+    length: unit === "credits"
+      ? translate(locale, "plat.format.minutes", { n: plan.max_session_seconds / 60 })
+      : formatSessionLength(plan.max_session_seconds, locale),
     seats: plan.seats_included,
     seatPrice: formatAgorot(plan.extra_seat_cents, locale) ?? "",
   };
   return Array.from({ length: HIGHLIGHT_COUNT[code] }, (_, i) =>
-    translate(locale, `plat.plans.copy.${code}.highlights.h${i + 1}`, vars),
+    i === 0 && unit === "credits"
+      ? creditAllowance(plan, locale)
+      : translate(locale, `plat.plans.copy.${code}.highlights.h${i + 1}`, vars),
   );
 }
 
@@ -142,8 +158,9 @@ const FREE_CARD_FEATURES: FeatureKey[] = ["transcript", "summary", "chat", "auto
  * The Free card's lines — the trial row, the tier every workspace starts on.
  * It has no written highlights: its allowance and features are read off the row.
  */
-export function freePlanLines(plan: LivePlan, locale: Locale = "he"): string[] {
+export function freePlanLines(plan: LivePlan, locale: Locale = "he", unit: "hours" | "credits" = "hours"): string[] {
   return [
+    ...(unit === "credits" ? [creditAllowance(plan, locale)] : []),
     ...(plan.quota_meetings ? [translate(locale, "plat.plans.meetingsPerMonth", { n: plan.quota_meetings })] : []),
     ...FREE_CARD_FEATURES.filter((f) => hasFeature(plan, f)).map((f) => featureLabel(f, locale)),
   ];

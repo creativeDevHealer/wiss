@@ -884,6 +884,9 @@ export const he = {
     },
     pricing: {
       title: "בוחרים את המסלול שלכם",
+      creditsPerMonth: "{credits} קרדיטים בחודש",
+      sharedCreditsPerMonth: "{credits} קרדיטים בחודש לכל הצוות",
+      creditExplanation: "{credits} קרדיטים = דקת פגישה אחת. המכסה מתחדשת מדי חודש.",
       sub: "מתחילים בחינם, בלי כרטיס אשראי. בוחרים מסלול כשצריך יותר.",
       cta: "התחילו בחינם",
       free: { noCard: "ללא כרטיס אשראי" },
