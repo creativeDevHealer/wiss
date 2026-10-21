@@ -72,7 +72,7 @@ interface Outcome {
 async function summariseMeeting(
   title: string,
   completion: Completion,
-  options: { actions?: ExtractedAction[]; handledSources?: string[] } = {},
+  options: { actions?: ExtractedAction[]; handledSources?: string[]; assertParallel?: boolean } = {},
 ): Promise<Outcome> {
   const pools = (globalThis as typeof globalThis & { __wissPools: { api: Pool | null; service: Pool | null } }).__wissPools;
   const original = { ...pools };
@@ -80,8 +80,10 @@ async function summariseMeeting(
   const state = { title };
   const seen = { titleWrites: [] as unknown[][], actionWrites: [] as unknown[][], summariesStored: 0, runStatus: [] as string[], notices: [] as string[] };
   const summaryCalls: RecordedCall[] = [];
+  let validationWrites = 0;
 
   function answer(sql: string, params: readonly unknown[]): unknown[] {
+    if (sql.includes("insert into app.sli_samples")) validationWrites++;
     if (/^(begin|commit|rollback)/i.test(sql) || sql.includes("set_config")) return [];
     if (sql.includes("to_jsonb(s) -> 'assistant_override'")) {
       assert.deepEqual(params, [SESSION]);
@@ -165,8 +167,9 @@ async function summariseMeeting(
             const name = jsonBody<{ response_format: { json_schema: { name: string } } }>(call).response_format.json_schema.name;
             if (name === "meeting_summary") {
               summaryCalls.push(call);
-              return { json: completion };
+              return { json: completion, delayMs: options.assertParallel ? 30 : undefined };
             }
+            if (options.assertParallel) assert.equal(validationWrites, 0, "actions start before the summary response is validated");
             if (options.actions) {
               const recorded = fixture<Completion>("openai", "chat-completion-action-items");
               return { json: {
@@ -321,4 +324,12 @@ test("cleanTitle makes a suggestion fit to be a meeting's name, or refuses it", 
   for (const junk of [undefined, null, 42, {}, ["a title"], "", "   ", '""', ".", "‏"]) {
     assert.equal(cleanTitle(junk), null, JSON.stringify(junk));
   }
+});
+
+
+test("summary and actions start together, and are stored only after both validate", async () => {
+  const out = await summariseMeeting("בדיקה", summaryCompletion(), { assertParallel: true });
+  assert.equal(out.summariesStored, 1);
+  assert.ok(out.actionWrites.length > 0);
+  assert.ok(out.runStatus.includes("done"));
 });

@@ -160,27 +160,33 @@ const summariseSession: Handler = async (payload, job) => {
   let summary;
   let actions;
   try {
-    try {
-      summary = await summariseWith(settings.template);
-    } catch (err) {
-      // A specialised template asks for sections the meeting may not have — a
-      // sales template's "objections" of a feedback call — and a model made to
-      // fill them writes claims the transcript cannot support, which validation
-      // then refuses. The meeting still deserves its summary: the general
-      // template, which asks only for what every meeting has, is tried once.
-      if (!(err instanceof LlmInvalidOutputError) || settings.template === "general") throw err;
-      console.warn(`[summarise] ${sessionId}: ${settings.template} template refused, trying general: ${err.detail.slice(0, 200)}`);
-      settings.template = "general";
-      await retemplateRun(workspaceId, runId, "general");
-      summary = await summariseWith("general");
-    }
-    actions = await extractActionItems({
-      language: loaded.session.language,
-      startedAt: loaded.session.started_at,
-      participants: loaded.participants,
-      utterances: loaded.utterances,
-      context: { workspaceId, sessionId },
-    });
+    // Independent reads of the same transcript: parallel work keeps the two
+    // model calls from consuming the serverless window back to back. Settle
+    // both before handling an error so no late rejection escapes the worker.
+    const results = await Promise.allSettled([
+      (async () => {
+        try {
+          return await summariseWith(settings.template);
+        } catch (err) {
+          if (!(err instanceof LlmInvalidOutputError) || settings.template === "general") throw err;
+          console.warn(`[summarise] ${sessionId}: ${settings.template} template refused, trying general: ${err.detail.slice(0, 200)}`);
+          settings.template = "general";
+          await retemplateRun(workspaceId, runId, "general");
+          return summariseWith("general");
+        }
+      })(),
+      extractActionItems({
+        language: loaded.session.language,
+        startedAt: loaded.session.started_at,
+        participants: loaded.participants,
+        utterances: loaded.utterances,
+        context: { workspaceId, sessionId },
+      }),
+    ]);
+    if (results[0].status === "rejected") throw results[0].reason;
+    if (results[1].status === "rejected") throw results[1].reason;
+    summary = results[0].value;
+    actions = results[1].value;
   } catch (err) {
     if (err instanceof LlmInvalidOutputError) {
       // §10.2 step 5: nothing is stored, and the failure has its own code — on
