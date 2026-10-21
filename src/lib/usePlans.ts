@@ -49,7 +49,7 @@ export interface LivePlan {
   display_name: string;
   currency: string;
   quota_seconds: number;
-  /** Meetings a month for a plan metered in meetings (the trial); null = hours only. */
+  /** Lifetime meetings for the free trial; monthly for other meeting-metered plans; null = hours only. */
   quota_meetings: number | null;
   seats_included: number;
   /** Agorot per extra seat per month; null = extra seats are not sold on this plan. */

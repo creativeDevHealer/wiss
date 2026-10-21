@@ -397,9 +397,9 @@ export function QuotaBanner() {
           : exhausted
             ? t("cap.nav.banner.exhausted")
             : t("cap.nav.banner.warning", { hours: formatHours(quota.remaining_seconds, t.locale) })}{" "}
-        <span className="font-normal">
+        {!meetings ? <span className="font-normal">
           {t.rich("cap.nav.banner.resets", { date: <bdi>{formatIsraelDate(quota.resets_at, t.locale)}</bdi> })}
-        </span>
+        </span> : null}
         {offerTrial ? <span className="mt-1 block font-normal">{t("cap.nav.banner.proTrialBody")}</span> : null}
       </span>
       {meetings ? (

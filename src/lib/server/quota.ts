@@ -49,7 +49,7 @@ export interface QuotaState {
   warning: "none" | "warning" | "exhausted";
   /** 00:00 on the next 1st, Asia/Jerusalem. FR-BIL-002 */
   resets_at: string;
-  /** This month's meetings, for a plan metered in meetings (the trial); null otherwise. */
+  /** Lifetime free meetings; monthly meetings for other count-metered plans; null otherwise. */
   meetings: MeetingsState | null;
 }
 
@@ -58,8 +58,8 @@ export const WARNING_RATIO = 0.8;
 
 /**
  * A plan metered in meetings (app.plans.quota_meetings, 0043) — the trial's
- * "5 meetings a month". Counted, not summed: every session held in the current
- * Asia/Jerusalem month, except one whose hold was given back without a charge —
+ * "5 meetings total". Free workspaces count their complete ledger history; other
+ * meeting-metered plans count the current month. A refunded failed attempt does not count —
  * a meeting that failed before a usable transcript existed, or was cancelled
  * or discarded first (FR-BIL-007). The seconds ledger still runs underneath,
  * capped at count × maximum meeting length.
@@ -93,10 +93,11 @@ export function meetingAllowed(used: number, limit: number | null): boolean {
 const WARNING_RANK: Record<QuotaState["warning"], number> = { none: 0, warning: 1, exhausted: 2 };
 
 /**
- * The workspace's meetings this month, or null when its plan is not metered in
+ * The workspace's lifetime free meetings (monthly for other plans), or null when not metered in
  * meetings. `excludeSessionId` leaves one session's own hold out of the count —
  * hold() passes the session it is holding for, so a redelivered hold is not
- * counted against itself.
+ * counted against itself. Ledger hold IDs survive deletion of the recording,
+ * so deleting a used session cannot replenish the free allowance.
  */
 export async function readMeetings(
   db: Db,
@@ -105,15 +106,17 @@ export async function readMeetings(
 ): Promise<MeetingsState | null> {
   const row = await db.maybe<{ meetings_limit: number | null; used: number }>(
     `select p.quota_meetings as meetings_limit,
-            (select count(distinct h.session_id)::int
+            (select count(distinct coalesce(h.session_id, h.hold_id, h.id))::int
                from app.quota_ledger h
-              where h.workspace_id = w.id and h.period = app.quota_period() and h.kind = 'hold'
-                and h.session_id is distinct from $2
+              where h.workspace_id = w.id and h.kind = 'hold'
+                and (p.code = 'trial' or h.period = app.quota_period())
+                and ($2::text is null or h.session_id is distinct from $2)
                 and (exists (select 1 from app.quota_ledger c
-                              where c.workspace_id = h.workspace_id and c.session_id = h.session_id
+                              where c.workspace_id = h.workspace_id
+                                and (c.session_id = h.session_id or c.hold_id = h.hold_id)
                                 and c.kind = 'consume')
                      or not exists (select 1 from app.quota_ledger r
-                                     where r.workspace_id = h.workspace_id and r.session_id = h.session_id
+                                     where r.workspace_id = h.workspace_id
                                        and r.kind = 'release' and r.hold_id = h.hold_id))) as used
        from app.workspaces w
        join app.plans p on p.code = w.plan_code
@@ -214,7 +217,7 @@ export async function readQuota(db: Db, workspaceId: string): Promise<QuotaState
  * transaction does not take the request with it; the worker re-checks
  * everything before it charges.
  *
- * A plan metered in meetings (the trial) is also refused once this month's
+ * A plan metered in meetings (the trial) is also refused once its applicable
  * count is reached — under the same lock, so two dispatches at once cannot both
  * take the last meeting. Every capture path (dispatch, upload, browser
  * recording, calendar auto-join) creates its session through here, which is
@@ -242,7 +245,7 @@ export async function hold(
   if (meetings && !meetingAllowed(meetings.used, meetings.limit)) {
     throw new ProblemError(
       "quota_exceeded",
-      `All ${meetings.limit} meetings of period ${state.period} are used.`,
+      `All ${meetings.limit} included meetings are used.`,
       {
         requested_seconds: estimate,
         remaining_seconds: state.remaining_seconds,

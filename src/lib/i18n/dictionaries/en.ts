@@ -346,8 +346,8 @@ export const en: Mirror<typeof he> = {
         hours: "Search every meeting in one place",
       },
       start: "Start the free trial",
-      basic: "Continue with Basic, 5 meetings a month free",
-      basicNote: "Basic: 5 meetings a month, no Whisperer, audio up to an hour.",
+      basic: "Continue free — 5 meetings in total",
+      basicNote: "Free: 5 meetings in total, no Whisperer, audio up to an hour.",
       finishing: "Saving…",
       finishFailed: "We couldn't finish setting up. Please try again.",
       unverified: "Before we process meetings, your email address needs to be verified.",
@@ -369,7 +369,7 @@ export const en: Mirror<typeof he> = {
     freeTitle: "Continue on {plan}",
     freePrice: "Free",
     hours: "{hours} transcription hours a month",
-    meetings: "{n} meetings a month",
+    meetings: "{n} meetings in total",
     maxLength: "Meetings up to {length}",
     noCard: "No credit card",
     freeCta: "Continue for free",
@@ -895,7 +895,7 @@ export const en: Mirror<typeof he> = {
       },
       two: {
         q: "What happens when my free meetings run out?",
-        a: "The trial includes 5 meetings with no credit card. When your allowance runs out, joining new meetings stops until you upgrade. Current plans and prices are shown above.",
+        a: "The free plan includes 5 meetings in total, with no credit card and no monthly renewal. When your allowance runs out, joining new meetings stops until you upgrade. Current plans and prices are shown above.",
       },
       three: {
         q: "Are transcripts and summaries in Hebrew?",

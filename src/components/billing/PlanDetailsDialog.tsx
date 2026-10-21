@@ -130,7 +130,7 @@ export function PlanDetailsDialog({
         <section aria-labelledby="plan-details-usage">
           <div className="flex items-baseline justify-between gap-3">
             <h3 id="plan-details-usage" className="text-[0.875rem] font-bold text-[var(--ink)]">
-              {t("cap.nav.plan.usage")}
+              {t(meetings ? "cap.nav.plan.usageMeetings" : "cap.nav.plan.usage")}
             </h3>
             {quota ? (
               <span className="text-[0.8125rem] font-bold text-[var(--ink)]">
@@ -290,7 +290,7 @@ function UsageFigures({ quota }: { quota: QuotaStatus }) {
         </p>
         {/* FR-BIL-002, stated where the quota is. */}
         <p className="mt-1 text-[0.75rem] leading-5 text-[var(--faint)]">
-          {t.rich("cap.nav.plan.resetsMeetings", { date: <bdi>{formatIsraelDate(quota.resets_at, t.locale)}</bdi> })}
+          {t("cap.nav.plan.resetsMeetings")}
         </p>
       </>
     );

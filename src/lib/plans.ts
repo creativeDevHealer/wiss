@@ -149,10 +149,9 @@ const FREE_CARD_FEATURES: FeatureKey[] = ["transcript", "summary", "chat", "auto
  * The Free card's lines — the trial row, the tier every workspace starts on.
  * It has no written highlights: its allowance and features are read off the row.
  */
-export function freePlanLines(plan: LivePlan, locale: Locale = "he", unit: "hours" | "credits" = "hours"): string[] {
+export function freePlanLines(plan: LivePlan, locale: Locale = "he", _unit: "hours" | "credits" = "hours"): string[] {
   return [
-    ...(unit === "credits" ? [creditAllowance(plan, locale)] : []),
-    ...(plan.quota_meetings ? [translate(locale, "plat.plans.meetingsPerMonth", { n: plan.quota_meetings })] : []),
+    ...(plan.quota_meetings ? [translate(locale, "plat.plans.meetingsTotal", { n: plan.quota_meetings })] : []),
     ...FREE_CARD_FEATURES.filter((f) => hasFeature(plan, f)).map((f) => featureLabel(f, locale)),
   ];
 }
