@@ -555,13 +555,16 @@ export const ACTION_ITEMS_SCHEMA = {
   },
 } as const;
 
-export const ACTION_ITEMS_VERSION = "extraction/action_items.v8";
+export const ACTION_ITEMS_VERSION = "extraction/action_items.v9";
 
 const ACTION_ITEMS = `
 Extract the commitments made in this meeting: things a specific person agreed to
 do, or that the group agreed would be done.
 
-${GROUNDING}
+Every action must be supported by the original transcript. Cite the exact
+utterance id ONLY in source_utterance_id. Never put ids, citation timestamps,
+or labels such as "אסמכתה" inside the human-readable text. Do not add a citations
+array: this schema uses source_utterance_id instead. Never invent facts or ids.
 
 ${STYLE}
 
@@ -570,6 +573,13 @@ for the owner to act without rereading the transcript. One item per independentl
 trackable commitment; merge repeated promises for the same deliverable. Preserve
 explicit dependencies and uncertainty. Keep owner and due date in their dedicated
 fields; never turn an unresolved question or recommendation into an assigned task.
+
+An explicit statement of assigned responsibility ("Dana is responsible for the
+images", "דנה אחראית להכין שלוש תמונות") or a settled next step ("we will test
+the cancelled meeting") also establishes a commitment; a separate "yes" is NOT
+required. Extract every independent deliverable, even when several appear in one
+utterance or the responsible person is not a participant. A question remaining
+open is not itself a task, but an explicit commitment to obtain its answer is.
 
 Review the beginning, middle and end of the meeting before returning the list.
 A concrete request followed by an explicit acceptance (including a short "yes",
@@ -592,6 +602,10 @@ Ownership rules:
   item, the second takes two seconds to fix.
 - owner_confidence is your confidence in the attribution, 0 to 1. Set it to null
   when the owner is null.
+- Use only participant ids from the list below. If an explicitly named owner
+  is absent from that list, keep owner_participant_id and owner_confidence null
+  and retain that person's name naturally in text (e.g. "דנה: להכין 3 תמונות").
+  Never assign the speaker or requester instead of the named responsible person.
 - due_date only when a date or a clear relative deadline was actually stated.
   Format as YYYY-MM-DD, resolved against the meeting date {{meeting_date}}.
 - source_utterance_id is the single utterance where the commitment was made.

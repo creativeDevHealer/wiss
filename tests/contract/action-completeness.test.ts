@@ -27,7 +27,7 @@ test("long-meeting review recovers separate commitments and still repairs invent
   ] }], async (mock) => {
     const out = await extractActionItems({ ...base, utterances });
     assert.deepEqual(out.items, [edited, today]);
-    assert.equal(out.promptVersion, "extraction/action_items.v8");
+    assert.equal(out.promptVersion, "extraction/action_items.v9");
     assert.equal(mock.calls.length, 3);
     assert.ok(out.items.every(item => item.owner_participant_id === null && item.due_date === null));
   });
@@ -38,6 +38,18 @@ test("short meetings keep a single validated extraction pass", async () => {
     const out = await extractActionItems({ ...base, utterances: utterances.slice(1) });
     assert.equal(out.items.length, 0);
     assert.equal(mock.calls.length, 1);
+  });
+});
+
+test("repairs source ids in visible task text and retains an explicitly named nonparticipant", async () => {
+  const named = action("דנה: להכין 3 תמונות", "accepted");
+  await withFetch([{ method: "POST", url: "https://api.openai.com/v1/chat/completions", response: [
+    completion([{ ...named, text: named.text + " אסמכתה: accepted", owner_participant_id: "not-a-participant", owner_confidence: 0.99 }]),
+    completion([{ ...named, owner_participant_id: "not-a-participant", owner_confidence: 0.99 }]),
+  ] }], async (mock) => {
+    const out = await extractActionItems({ ...base, utterances: utterances.slice(1) });
+    assert.equal(mock.calls.length, 2);
+    assert.deepEqual(out.items, [named]);
   });
 });
 

@@ -485,6 +485,18 @@ export async function extractActionItems(input: {
   const known = new Set(input.utterances.map((u) => u.id));
   const participantIds = new Set(input.participants.map((p) => p.id));
   const ctx = input.context ?? {};
+  const validateActions = (value: { action_items: ExtractedAction[] }) => citationChecked(ctx, () => {
+    for (const item of value.action_items) {
+      if (!known.has(item.source_utterance_id)) {
+        throw new ValidationError(`source_utterance_id ${item.source_utterance_id} is not in this transcript.`);
+      }
+      // Source links belong in the dedicated field, never in the task the user
+      // reads. Repair the output rather than deleting potentially useful text.
+      if ([...known].some((id) => item.text.includes(id))) {
+        throw new ValidationError("Put utterance ids only in source_utterance_id, not in action text.");
+      }
+    }
+  });
 
   // Relative dates resolve against the meeting, in Asia/Jerusalem — never
   // against processing time. A meeting transcribed after midnight would
@@ -503,14 +515,7 @@ export async function extractActionItems(input: {
   let result = await structuredWithRepair<{ action_items: ExtractedAction[] }>(
     [{ role: "user", content: text }],
     ACTION_ITEMS_SCHEMA as unknown as { name: string; schema: Record<string, unknown> },
-    (value) =>
-      citationChecked(ctx, () => {
-        for (const item of value.action_items) {
-          if (!known.has(item.source_utterance_id)) {
-            throw new ValidationError(`source_utterance_id ${item.source_utterance_id} is not in this transcript.`);
-          }
-        }
-      }),
+    validateActions,
     { model: undefined, onSchemaCheck: schemaSampler(ctx) },
   );
 
@@ -524,8 +529,9 @@ export async function extractActionItems(input: {
           { role: "user", content: text },
           { role: "assistant", content: JSON.stringify(result.value) },
           { role: "user", content: `Audit the draft action list against the ORIGINAL transcript above.
-  Check every concrete request and the following acceptance, including short answers
-  by unnamed speakers. Recover any accepted commitment omitted from the draft,
+  Check explicit assignments of responsibility, settled next steps, and concrete
+  requests with a following acceptance, including short answers by unnamed speakers.
+  An explicit assignment does not require a separate acceptance. Recover commitments omitted from the draft,
   using a null owner when attribution is uncertain. Check the final portion too.
   Merge broad and specific promises concerning the SAME problem into one actionable
   item with its concrete details. Keep genuinely independent deliverables separate.
@@ -536,13 +542,7 @@ export async function extractActionItems(input: {
   id must belong to the original transcript, preferably the acceptance turn.` },
         ],
         ACTION_ITEMS_SCHEMA as unknown as { name: string; schema: Record<string, unknown> },
-        (value) => citationChecked(ctx, () => {
-          for (const item of value.action_items) {
-            if (!known.has(item.source_utterance_id)) {
-              throw new ValidationError(`source_utterance_id ${item.source_utterance_id} is not in this transcript.`);
-            }
-          }
-        }),
+        validateActions,
         { onSchemaCheck: schemaSampler(ctx) },
       );
     } catch {
