@@ -15,7 +15,7 @@ import { translate, type Vars } from "@/lib/i18n/translate";
 import { sectionLabel } from "../exportDocx";
 import { templateSections } from "../prompts";
 import { localizeWhatsappSummary } from "../whatsapp-summary";
-import { richWhatsappSummary } from "../whatsapp-summary-message";
+import { richWhatsappSummary, legacyWhatsappHighlights, whatsappExcerpt } from "../whatsapp-summary-message";
 import type { Handler, HandlerMap, Payload } from "./types";
 
 /**
@@ -452,9 +452,9 @@ const deliverWhatsapp: Handler = async (payload) => {
       template: "meeting_summary",
       language: summaryLocale,
       variables: [
-        summary.title,
+        whatsappExcerpt(summary.title, 60),
         formatDuration(content.session.duration_seconds ?? 0, summaryLocale) || "-",
-        summary.keyPoints.join(" · ") || "-",
+        legacyWhatsappHighlights(summary.keyPoints),
         String(content.actionCount),
         `${env.appUrl}/meetings/${delivery.session_id}`,
       ],
