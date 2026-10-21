@@ -16,7 +16,7 @@ import { AppChromeContext, chromeFor } from "./chromeRoutes";
  * The global chrome, mounted once in the root layout. NFR-013, NFR-044, §14.
  *
  * Every page gets the legal footer (the requirements: "linked from every page
- * footer") and the storage-consent banner until the visitor has answered it.
+ * footer") and on-demand storage settings opened from that footer.
  * Signed-in application pages also get the application shell — navigation,
  * top bar with the capture controls, notification centre and tour restart.
  * Which pages are which is `chromeFor` (chromeRoutes.ts).
