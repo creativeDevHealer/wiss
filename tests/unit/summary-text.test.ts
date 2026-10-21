@@ -25,3 +25,18 @@ test("generated labels and bodies remain escaped text in summary email", () => {
   assert.ok(!html.includes("<img"));
   assert.ok(html.includes("&lt;"));
 });
+
+test("topic notes group repeated categories, preserve every bullet and retain legacy edits", async () => {
+  const { summaryTopic, summaryTopicGroups, summaryTimestamp } = await import("../../src/lib/summaryText");
+  const a = { text: "תמחור / פריסת תשלומים:\n• 12 תשלומים באשראי.\n• 36 תשלומים עדיין בבדיקה.", citations: ["real-1"] };
+  const b = { text: "תמחור / תחזוקה:\n• להפריד תחזוקה בסיסית ומתקדמת.", citations: ["real-2"] };
+  const legacy = { text: "הערה שנערכה ידנית ולא תואמת לתבנית.", citations: [] };
+  assert.deepEqual(summaryTopic(a.text), { category: "תמחור", title: "פריסת תשלומים", bullets: ["12 תשלומים באשראי.", "36 תשלומים עדיין בבדיקה."] });
+  const grouped = summaryTopicGroups([a, legacy, b]);
+  assert.equal(grouped.groups.length, 1);
+  assert.deepEqual(grouped.groups[0][1].map(x => x.block.citations), [["real-1"], ["real-2"]]);
+  assert.deepEqual(grouped.legacy, [legacy]);
+  assert.equal(summaryTopic("קטגוריה / נושא:\nטקסט ידני"), null);
+  assert.equal(summaryTimestamp(904500), "15:04");
+  assert.equal(summaryTimestamp(0), "00:00");
+});

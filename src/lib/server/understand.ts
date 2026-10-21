@@ -2,6 +2,7 @@ import "server-only";
 import { withServiceTx, withWorkspace, type Db } from "./db";
 import { structuredWithRepair } from "./adapters/llm";
 import { searchKey } from "./hebrew";
+import { log } from "./log";
 import { recordValidation } from "./metrics";
 import {
   ACTION_ITEMS_SCHEMA,
@@ -499,7 +500,7 @@ export async function extractActionItems(input: {
     transcript: renderTranscript(input.utterances),
   });
 
-  const result = await structuredWithRepair<{ action_items: ExtractedAction[] }>(
+  let result = await structuredWithRepair<{ action_items: ExtractedAction[] }>(
     [{ role: "user", content: text }],
     ACTION_ITEMS_SCHEMA as unknown as { name: string; schema: Record<string, unknown> },
     (value) =>
@@ -512,6 +513,44 @@ export async function extractActionItems(input: {
       }),
     { model: undefined, onSchemaCheck: schemaSampler(ctx) },
   );
+
+  // Long conversations repeatedly revisit the same work and use short
+  // acceptances. Audit the draft against the original turns before storing it:
+  // recover omissions and merge repetitions without inventing owners or dates.
+  if (estimateTokens(renderTranscript(input.utterances)) > 8_000) {
+    try {
+      result = await structuredWithRepair<{ action_items: ExtractedAction[] }>(
+        [
+          { role: "user", content: text },
+          { role: "assistant", content: JSON.stringify(result.value) },
+          { role: "user", content: `Audit the draft action list against the ORIGINAL transcript above.
+  Check every concrete request and the following acceptance, including short answers
+  by unnamed speakers. Recover any accepted commitment omitted from the draft,
+  using a null owner when attribution is uncertain. Check the final portion too.
+  Merge broad and specific promises concerning the SAME problem into one actionable
+  item with its concrete details. Keep genuinely independent deliverables separate.
+  Remove proposals that were declined or deferred, and requests never accepted.
+  Do not assign the requester as the owner merely because they requested the work.
+  Do not invent deadlines from hopes or estimates. A missing owner is acceptable.
+  Return the COMPLETE corrected action_items list, not just additions. Every source
+  id must belong to the original transcript, preferably the acceptance turn.` },
+        ],
+        ACTION_ITEMS_SCHEMA as unknown as { name: string; schema: Record<string, unknown> },
+        (value) => citationChecked(ctx, () => {
+          for (const item of value.action_items) {
+            if (!known.has(item.source_utterance_id)) {
+              throw new ValidationError(`source_utterance_id ${item.source_utterance_id} is not in this transcript.`);
+            }
+          }
+        }),
+        { onSchemaCheck: schemaSampler(ctx) },
+      );
+    } catch {
+      // A supplemental review must not discard already validated commitments
+      // or prevent the meeting summary from becoming available.
+      log.warn("Action completeness review unavailable; retaining validated extraction", { sessionId: ctx.sessionId });
+    }
+  }
 
   // The post-processor enforces the attribution rule the prompt states. A model
   // that returns a confident-looking owner it was not entitled to infer is
