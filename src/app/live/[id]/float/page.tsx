@@ -3,9 +3,7 @@
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Expand } from "@/components/icons";
 import { LiveAssistant } from "@/components/record/LiveAssistant";
-import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { ASSISTANT_WINDOW_READY, ASSISTANT_WINDOW_SIZE, assistantWindowPath, openAssistantWindow, reportAssistantWindowAttempt } from "@/lib/assistant-window";
 import { BrandLockup, brand } from "@/lib/brand";
@@ -50,6 +48,7 @@ function AssistantEntry({ id }: { id: string }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const floating = useFloatingWindow();
   const [popupOpened, setPopupOpened] = useState(false);
+  const [popupReady, setPopupReady] = useState(false);
   const [settled, setSettled] = useState(false);
   const [failed, setFailed] = useState(false);
   const opened = popupOpened || !!floating.win;
@@ -107,7 +106,13 @@ function AssistantEntry({ id }: { id: string }) {
   useEffect(() => {
     const onReady = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== popup.current || !popup.current) return;
-      if (event.data?.type === ASSISTANT_WINDOW_READY && event.data?.sessionId === id) window.close();
+      if (event.data?.type === ASSISTANT_WINDOW_READY && event.data?.sessionId === id) {
+        setPopupReady(true);
+        // Focus again after navigation: the initial about:blank focus may be lost
+        // when a native meeting app sends the link to the browser.
+        try { popup.current.focus(); } catch { /* Browser controls focus. */ }
+        window.close();
+      }
     };
     window.addEventListener("message", onReady);
     // Attempt once on mount, including under Strict Mode.
@@ -144,6 +149,7 @@ function AssistantEntry({ id }: { id: string }) {
       if (popup.current?.closed) {
         popup.current = null;
         setPopupOpened(false);
+        setPopupReady(false);
       }
     }, 500);
     return () => {
@@ -161,10 +167,10 @@ function AssistantEntry({ id }: { id: string }) {
         <main id="main" className="flex min-h-dvh flex-col items-center justify-center gap-5 px-5 text-center">
           <BrandLockup size={44} priority />
           <h1 className="text-lg font-bold text-[var(--ink)]">{t("cap.common.assistantTitle")}</h1>
-          <p role="status" className="text-sm text-[var(--muted)]">{t("cap.live.floatingOpen")}</p>
-          <Button onClick={() => void launch()} icon={<Expand size={16} />}>
-            {t("cap.liveAssistant.focusWindow")}
-          </Button>
+          <p role="status" className="flex items-center gap-2 text-sm text-[var(--muted)]">
+            {!popupReady && !floating.win ? <Spinner size={14} /> : null}
+            {t(popupReady || floating.win ? "cap.live.floatingOpen" : "cap.liveAssistant.connectingAssistant")}
+          </p>
         </main>
       ) : settled && host ? (
         <>
@@ -205,6 +211,8 @@ function AssistantWindow({ id, hostWindow, standalone = false, onPopOut }: {
     // PiP is hosted by the launcher and closes with it; only standalone popups
     // may tell their launcher to close.
     if (!standalone) return;
+    // This is already the small window; no second click or launcher screen.
+    try { window.focus(); } catch { /* Browser controls focus. */ }
     window.opener?.postMessage({ type: ASSISTANT_WINDOW_READY, sessionId: id }, window.location.origin);
   }, [id, standalone]);
 
