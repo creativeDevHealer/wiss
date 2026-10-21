@@ -49,9 +49,33 @@ test("a recording over the limit is refused by its declared length before any of
 });
 
 test("an undeclared recording is cut off where it passes the limit", async () => {
-  await withFetch([{ method: "POST", url: `${STORE}/object/media-raw/${KEY}`, response: (call) => ({ json: { size: call.body?.length } }) }], async () => {
+  await withFetch([], async (mock) => {
     const err = await rejection(putObjectStream("media-raw", KEY, streamOf(Buffer.alloc(6000), Buffer.alloc(6000)), "video/mp4", { maxBytes: 10_000 }));
     assert.ok(err instanceof ObjectTooLargeError, String(err));
+    assert.equal(mock.calls.length, 0);
+  });
+});
+
+test("an undeclared recording uploads real bytes even when fetch cannot consume a stream body", async () => {
+  const whole = Buffer.alloc(5_000, 7);
+  await withFetch([{ method: "POST", url: `${STORE}/object/media-raw/${KEY}`, response: { json: { Key: KEY } } }], async (mock) => {
+    const fetchBytes = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      assert.ok(!(init?.body instanceof ReadableStream), "serverless upload must receive bytes, not an upstream stream");
+      return fetchBytes(input, init);
+    };
+    const stored = await putObjectStream("media-raw", KEY, streamOf(whole), "video/mp4", { maxBytes: 10_000 });
+    assert.equal(stored.bytes, whole.length);
+    assert.equal(stored.sha256, createHash("sha256").update(whole).digest("hex"));
+    assert.deepEqual(mock.calls[0].body, whole);
+  });
+});
+
+test("an empty undeclared recording never replaces a stored recording", async () => {
+  await withFetch([], async (mock) => {
+    const err = await rejection(putObjectStream("media-raw", KEY, streamOf(), "video/mp4"));
+    assert.match(String(err), /zero-length/);
+    assert.equal(mock.calls.length, 0);
   });
 });
 
@@ -86,7 +110,7 @@ test("verification reads the stored object as a stream; a playback copy is made 
 const TUS = `${STORE}/upload/resumable`;
 const UPLOAD = `${TUS}/dXBsb2FkLWlk`;
 
-test("a large recording goes up resumably: announced with its length, then sent in 6 MB pieces", async () => {
+for (const declared of [true, false]) test(`a large ${declared ? "declared" : "undeclared"} recording goes up resumably in 6 MB pieces`, async () => {
   const whole = Buffer.alloc(TUS_CHUNK_BYTES + 1_000_000, 3);
   let acknowledged = 0;
   await withFetch([
@@ -98,7 +122,7 @@ test("a large recording goes up resumably: announced with its length, then sent 
   ], async (mock) => {
     // Delivered in uneven pieces, as a download is.
     const parts = [whole.subarray(0, 4_000_000), whole.subarray(4_000_000, 5_000_000), whole.subarray(5_000_000)];
-    const stored = await putObjectStream("media-raw", KEY, streamOf(...parts), "video/mp4", { length: whole.length, maxBytes: 50_000_000 });
+    const stored = await putObjectStream("media-raw", KEY, streamOf(...parts), "video/mp4", { length: declared ? whole.length : null, maxBytes: 50_000_000 });
     assert.equal(stored.bytes, whole.length);
     assert.equal(stored.sha256, createHash("sha256").update(whole).digest("hex"));
 

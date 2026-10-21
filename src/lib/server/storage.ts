@@ -1,7 +1,8 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -234,6 +235,29 @@ function supabaseDriver(): Driver {
     },
 
     async putStream(bucket, key, body, contentType, length) {
+      // Some provider downloads omit Content-Length in production. Passing
+      // their live stream through the serverless fetch wrapper can report a
+      // successful upload without consuming it. Determine its size on disk,
+      // then use the same bounded-byte/TUS path as known-length downloads.
+      // putObjectStream still counts, hashes and enforces the cap as we spool.
+      if (length === null) {
+        const dir = await mkdtemp(path.join(tmpdir(), "wiss-storage-"));
+        const file = path.join(dir, "recording");
+        try {
+          await pipeline(Readable.fromWeb(body as NodeWebReadableStream<Uint8Array>), createWriteStream(file, { flags: "wx", mode: 0o600 }));
+          const size = (await stat(file)).size;
+          if (size === 0) throw problem.validation("Refusing to store a zero-length object.", { code: "media_empty" });
+          const stored = Readable.toWeb(createReadStream(file)) as ReadableStream<Uint8Array>;
+          try {
+            await this.putStream(bucket, key, stored, contentType, size);
+          } finally {
+            await stored.cancel().catch(() => {});
+          }
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+        return;
+      }
       // A large object of known size goes up resumably: announced first with
       // its length, so a refusal (the project's upload size limit) is a clear
       // 413 before any bytes move, then sent in 6 MB requests that each get
@@ -269,19 +293,6 @@ function supabaseDriver(): Driver {
         await expectOk(res, `put ${bucket}/${key}`);
         return;
       }
-      const res = await fetch(`${base()}/object/${bucketName(bucket)}/${key}`, {
-        method: "POST",
-        headers: {
-          ...headers(),
-          "content-type": contentType,
-          "x-upsert": "true",
-          ...(length !== null ? { "content-length": String(length) } : {}),
-        },
-        body,
-        // Node's fetch sends a stream body only half-duplex, and says so.
-        duplex: "half",
-      } as RequestInit & { duplex: "half" });
-      await expectOk(res, `put ${bucket}/${key}`);
     },
 
     async get(bucket, key) {
