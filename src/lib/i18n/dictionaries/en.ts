@@ -764,7 +764,7 @@ export const en: Mirror<typeof he> = {
   landing: {
     tryFree: "Try it free",
     languageSwitch: "עברית",
-    heroBadge: "Hebrew transcripts and summaries",
+    heroBadge: "98.5% accurate in Hebrew",
     heroLine1: "Your secret partner",
     heroLine2: "in every Zoom call.",
     heroSub:
