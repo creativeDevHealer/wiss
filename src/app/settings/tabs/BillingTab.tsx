@@ -584,7 +584,7 @@ function QuotaCard() {
           <div
             className="h-2 overflow-hidden rounded-full bg-[var(--sunken)]"
             role="progressbar"
-            aria-label={t("plat.billing.quota.progressLabel")}
+            aria-label={t(meetings ? "cap.nav.quota.ariaMeetings" : "plat.billing.quota.progressLabel")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(pct)}
@@ -620,7 +620,7 @@ function QuotaCard() {
                 }`}
               >
                 <TriangleAlert size={15} className="mt-0.5 shrink-0" />
-                {t(
+                {meetings && quota.warning === "warning" ? t("cap.nav.banner.warningMeetings", { used: meetings.used, total: meetings.limit, n: meetings.remaining }) : t(
                   quota.warning === "exhausted"
                     ? meetings
                       ? "plat.billing.quota.exhaustedMeetings"

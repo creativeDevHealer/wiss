@@ -38,11 +38,11 @@ export const platformHe = {
     loading: "טוען תוכניות",
     unavailable:
       "לא הצלחנו לטעון את פרטי התוכניות. רעננו את הדף או נסו שוב בעוד רגע — לא נגבה תשלום עד שהמחירים יוצגו.",
-    quotaReset: "המכסה מתחדשת ב־1 בכל חודש (שעון ישראל). שעות שלא נוצלו אינן עוברות לחודש הבא.",
+    quotaReset: "במסלולים בתשלום המכסה מתחדשת ב־1 בכל חודש (שעון ישראל). שעות שלא נוצלו אינן עוברות לחודש הבא.",
     topupExpiry:
       "שעות שנרכשות תקפות רק בחודש הקלנדרי שבו נרכשו, ופגות באיפוס ב־1 לחודש — גם אם לא נוצלו.",
     hoursPerMonth: "{hours} שעות תמלול בחודש",
-    meetingsPerMonth: "{n} פגישות בחודש",
+    meetingsTotal: "{n} פגישות בסך הכול",
     sessionUpTo: "פגישה עד {length}",
     oneUser: "משתמש אחד",
     upToUsers: "עד {n} חברי צוות",
@@ -391,7 +391,7 @@ export const platformHe = {
       exhausted:
         "המכסה נוצלה. הקלטות, העלאות והצטרפות אוטומטית לפגישות מושהות עד שיתווספו שעות או עד האיפוס.",
       exhaustedMeetings:
-        "כל הפגישות החינמיות של החודש נוצלו. הקלטות, העלאות והצטרפות לפגישות מושהות עד השדרוג או עד האיפוס.",
+        "כל הפגישות החינמיות נוצלו. הקלטות, העלאות והצטרפות לפגישות מושהות עד לשדרוג.",
       warning: "נוצלו 80% ממכסת החודש.",
       nextReset: "האיפוס הבא: {date}.",
     },
@@ -1015,11 +1015,11 @@ export const platformEn: Mirror<typeof platformHe> = {
     unavailable:
       "We couldn't load the plan details. Refresh the page or try again in a moment — you won't be charged until prices are shown.",
     quotaReset:
-      "Your quota renews on the 1st of every month (Israel time). Unused hours don't carry over to the next month.",
+      "Paid-plan quotas renew on the 1st of every month (Israel time). Unused hours don't carry over to the next month.",
     topupExpiry:
       "Purchased hours are valid only in the calendar month you buy them, and expire at the reset on the 1st — even if you haven't used them.",
     hoursPerMonth: "{hours} transcription hours a month",
-    meetingsPerMonth: "{n} meetings a month",
+    meetingsTotal: "{n} meetings in total",
     sessionUpTo: "Meetings up to {length}",
     oneUser: "1 user",
     upToUsers: "Up to {n} team members",
@@ -1366,7 +1366,7 @@ export const platformEn: Mirror<typeof platformHe> = {
       exhausted:
         "Your quota is used up. Recording, uploads and automatic meeting joins are paused until hours are added or the quota resets.",
       exhaustedMeetings:
-        "This month's free meetings are used up. Recording, uploads and meeting joins are paused until you upgrade or the quota resets.",
+        "Your free meetings are used up. Recording, uploads and meeting joins are paused until you upgrade.",
       warning: "80% of this month's quota is used.",
       nextReset: "Next reset: {date}.",
     },

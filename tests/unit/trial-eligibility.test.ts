@@ -20,7 +20,7 @@ test('exhausting five free meetings blocks recording but does not consume the pa
   assert.equal(quota?.remaining, 0);
   assert.equal(await trialEligible(db, 'workspace-under-test'), true);
 });
-test('a previously used paid-plan trial is not offered again even after the free quota resets', async () => {
+test('a previously used paid-plan trial is not offered again', async () => {
   assert.equal(await trialEligible(workspace(0, true), 'workspace-under-test'), false);
 });
 test('a missing workspace is not eligible for a trial', async () => {

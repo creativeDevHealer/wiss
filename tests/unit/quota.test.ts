@@ -25,7 +25,7 @@ test("degenerate inputs never alert", () => {
   assert.equal(quotaCrossing(10 * HOUR, 9 * HOUR, 0), null);
 });
 
-// The trial's meeting count (0043): 5 meetings a month, refused at the sixth.
+// The trial's meeting count (0043): 5 meetings total, refused at the sixth.
 
 test("a meeting-metered plan allows meetings up to its limit, then refuses", () => {
   assert.equal(meetingAllowed(0, 5), true);
