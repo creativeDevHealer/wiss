@@ -15,7 +15,8 @@
  *
  * The choice is kept in a first-party cookie, `wiss_consent`, as
  * "v1.p1.<epoch seconds>" (p1 = preferences allowed, p0 = necessary only), for
- * 180 days, after which the banner asks again. Nothing is recorded before the
+ * 180 days, after which preferences require a new choice in storage settings.
+ * Storage settings open only on request. Nothing is recorded before the
  * visitor answers: the banner itself writes nothing until a button is pressed.
  *
  * Every non-essential write in the client goes through `canStore`. The full

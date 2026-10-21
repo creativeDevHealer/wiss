@@ -16,8 +16,8 @@ import { api } from "@/lib/store";
 /**
  * The storage-consent banner. NFR-044, Amendment 13.
  *
- * Shown on every page until the visitor answers, and reopened from the footer
- * ("browser storage settings") whenever they want to change the answer. Two
+ * Opened only from the footer ("browser storage settings") when the visitor
+ * wants to choose or change preference storage. Never shown automatically. Two
  * choices of equal weight: allow preference storage, or keep to what is
  * necessary. Until an answer is given nothing non-essential is written
  * (lib/consent.ts).
@@ -44,9 +44,8 @@ export function ConsentBanner() {
     return () => window.removeEventListener(CONSENT_OPEN_EVENT, onOpen);
   }, []);
 
-  if (raw === SERVER) return null;
+  if (raw === SERVER || !open) return null;
   const current = parseConsent(raw);
-  if (current && !open) return null;
 
   const choose = (preferences: boolean) => {
     writeConsent(preferences);
@@ -93,11 +92,9 @@ export function ConsentBanner() {
           <Button variant="secondary" onClick={() => choose(true)}>
             {t("plat.consent.allow")}
           </Button>
-          {current ? (
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              {t("common.close")}
-            </Button>
-          ) : null}
+          <Button variant="ghost" onClick={() => setOpen(false)}>
+            {t("common.close")}
+          </Button>
         </div>
       </div>
     </section>
