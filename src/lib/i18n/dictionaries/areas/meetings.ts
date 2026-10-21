@@ -317,6 +317,12 @@ export const meetingsHe = {
 
   // ActionItems
   actions: {
+    howItWorks: "מי עושה מה אחרי הפגישה? המשימות מסודרות לפי אחראי. סמנו מה בוצע, ולחצו על הזמן כדי לחזור למקור בשיחה.",
+    dueOptional: "תאריך יעד (לא חובה)",
+    saveChanges: "שמירת שינויים",
+    moreOptions: "אפשרויות למשימה",
+    inMeeting: "בשיחה",
+    jumpToSource: "מעבר למקור המשימה בשיחה",
     liveTitle: "משימות עד כה",
     savedTitle: "משימות שמורות",
     finalizing: "מכין משימות סופיות",
@@ -343,7 +349,7 @@ export const meetingsHe = {
     dismissTitle: "לא רלוונטית",
     restore: "החזרה",
     deleteTask: "מחיקת המשימה",
-    showDone: "הצגת שהושלמו",
+    showDone: "הצגת משימות שטופלו",
     allHandled: "כל המשימות של הפגישה טופלו.",
     none: "לא זוהו משימות מעקב בפגישה הזו.",
     newPlaceholder: "משימה חדשה…",
@@ -1197,6 +1203,12 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
   },
 
   actions: {
+    howItWorks: "Who does what next? Tasks are grouped by owner. Check off completed work, or select a timestamp to revisit the conversation.",
+    dueOptional: "Due date (optional)",
+    saveChanges: "Save changes",
+    moreOptions: "Task options",
+    inMeeting: "In conversation",
+    jumpToSource: "Go to the task’s source in the conversation",
     liveTitle: "Tasks so far",
     savedTitle: "Saved tasks",
     finalizing: "Preparing final tasks",
@@ -1223,7 +1235,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     dismissTitle: "Not relevant",
     restore: "Restore",
     deleteTask: "Delete task",
-    showDone: "Show completed",
+    showDone: "Show handled tasks",
     allHandled: "Every task from this meeting has been handled.",
     none: "No follow-up tasks were found in this meeting.",
     newPlaceholder: "New task…",
