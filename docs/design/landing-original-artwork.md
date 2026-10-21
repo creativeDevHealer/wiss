@@ -16,3 +16,9 @@ SVGs are self-contained image assets: computed visual layout, embedded Talent FS
 The live prices, current FAQ answers, registration links, accessible alternative text and abbreviated testimonial surnames remain application content. They are intentionally not baked into artwork.
 
 Motion follows the published Framer values: 48px entrance, mass 3 / damping 100 / stiffness 500; headline blur 4px with 50ms word stagger; step cards mass 2 / damping 20 / stiffness 120; half-visible scroll trigger; FAQ transition 400ms. Reduced-motion users see the content immediately.
+
+## Sharpness and local preview (21 October 2026)
+
+Feature chat, steps, speakers, sky textures and the wordmark now retain the original Framer pixel dimensions. In particular the chat illustration was previously reduced from 2338px to 512px. Responsive Next Image derivatives use quality 90 and sizes matching their rendered bounds. The assistant feature source is only 622px wide in Framer itself; it is preserved at its native resolution, not artificially upscaled.
+
+A development server without database configuration reads the published public plan catalogue anonymously from `https://app.wiss.co.il/api/v1/plans`. It forwards no request data, cookies or credentials, uses no stored price fallback and fails visibly on errors. Production and database-configured development keep the existing catalogue and billing path. Pricing cards are immediately visible when loaded; they do not wait for a scroll animation threshold.

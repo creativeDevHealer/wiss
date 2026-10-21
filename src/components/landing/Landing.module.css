@@ -160,3 +160,9 @@
   .faqTitleCard { min-height: 245px; display: flex; align-items: center; justify-content: center; }
   .faqTitleCard h2 { text-align: center; }
 }
+
+/* Keep breakpoint ordering explicit; mixed px/rem Tailwind variants otherwise
+   let the tablet two-column rule override the desktop four-column layout. */
+.plansGrid { display: grid; grid-template-columns: minmax(0,1fr); align-items: stretch; gap: 20px; }
+@media (min-width: 640px) { .plansGrid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (min-width: 1200px) { .plansGrid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
