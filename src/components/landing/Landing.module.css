@@ -95,3 +95,9 @@
   .header { transition: none; }
   .shell [data-reveal-state] { opacity: 1; }
 }
+
+.footerReveal { isolation: isolate; }
+.footerCurtain { display: none; position: absolute; left: 50%; top: 50%; width: 2499px; height: 2499px; border-radius: 50%; background: #4d6df2; pointer-events: none; opacity: var(--curtain-opacity,1); transform: translate(-50%,-50%) translate(var(--curtain-x),var(--curtain-y)) scale(var(--curtain-scale)); transition: transform 300ms cubic-bezier(.22,1,.36,1), opacity 200ms ease; }
+.footerCurtainLight { background: #e1e4ec; transition-duration: 400ms; }
+.footerReveal[data-curtain="active"] .footerCurtain { display: block; }
+@media (prefers-reduced-motion: reduce) { .footerReveal[data-curtain="active"] .footerCurtain { display: none; } }
