@@ -189,7 +189,7 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
 function Cards({ plans, cycle }: { plans: LivePlan[]; cycle: Cycle }) {
   const views = useCardViews(plans, cycle);
   return (
-    <ul className="mt-10 grid items-stretch gap-5 sm:grid-cols-2 lg:grid-cols-4">
+    <ul className="mt-10 grid items-stretch gap-5 sm:grid-cols-2 min-[1200px]:grid-cols-4">
       {views.map((view) => (
         <Card key={view.key} view={view} />
       ))}
@@ -215,7 +215,7 @@ export function LandingPlans({ className = "" }: { className?: string }) {
            only after 150ms, so a fast answer never shows grey at all, and the
            wait is announced once rather than four times. */
         <LoadingRegion labelKey="plat.plans.loading" className="mt-10">
-          <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <ul className="grid gap-5 sm:grid-cols-2 min-[1200px]:grid-cols-4">
             {[0, 1, 2, 3].map((i) => (
               <li key={i}>
                 <Skeleton h={560} r={20} />

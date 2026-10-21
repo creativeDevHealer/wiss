@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import styles from "./Landing.module.css";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { openConsentSettings } from "@/lib/consent";
@@ -30,6 +31,7 @@ export function LandingFooter() {
   const t = useT();
   const year = new Date().getFullYear();
   const mark = useRef<HTMLImageElement>(null);
+  const reveal = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(false);
 
   /**
@@ -57,10 +59,38 @@ export function LandingFooter() {
     return () => io.disconnect();
   }, []);
 
+  // The reference's two circular masks contract as the wordmark scrolls in.
+  useEffect(() => {
+    const el = reveal.current;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!el || reduced.matches) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const rect = el.getBoundingClientRect();
+      const progress = Math.max(0, Math.min(1, (window.innerHeight - rect.top) / Math.max(1, rect.height)));
+      el.style.setProperty("--curtain-scale", String(1 - progress * .995));
+      el.style.setProperty("--curtain-opacity", progress > .98 ? "0" : "1");
+      el.style.setProperty("--curtain-x", `${20 * progress}px`);
+      el.style.setProperty("--curtain-y", `${-145 * progress}px`);
+      el.dataset.curtain = "active";
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    update();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      cancelAnimationFrame(frame);
+      delete el.dataset.curtain;
+    };
+  }, []);
+
   return (
     <footer className="relative isolate overflow-hidden bg-[var(--page)] px-4 sm:px-10">
       <div className="mx-auto max-w-[1280px] border-t border-[var(--line)] py-8">
-        <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-between">
+        <div className="flex flex-col items-center gap-6 min-[1200px]:flex-row min-[1200px]:justify-between">
           <Link
             href="/"
             className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
@@ -102,17 +132,19 @@ export function LandingFooter() {
           is what made it a smudge. 424px tall and cropped to the column, as the
           reference sets it, and it rises into place as the footer is scrolled
           to. */}
-      <div className="relative mx-auto h-[210px] max-w-[1280px] overflow-hidden sm:h-[320px] lg:h-[424px]">
+      <div ref={reveal} className={`${styles.footerReveal} relative mx-auto h-[210px] max-w-[1280px] overflow-hidden sm:h-[320px] lg:h-[424px]`}>
         <Image
           ref={mark}
           src="/landing/footer-wordmark.webp"
           alt=""
           fill
           sizes="100vw"
-          className={`object-cover object-center transition-[opacity,transform] duration-700 ease-out motion-reduce:transition-none ${
+          className={`object-contain object-center transition-[opacity,transform] duration-700 ease-out motion-reduce:transition-none ${
             shown ? "translate-y-0 opacity-100" : "translate-y-10 opacity-0"
           }`}
         />
+        <span aria-hidden className={styles.footerCurtain} />
+        <span aria-hidden className={`${styles.footerCurtain} ${styles.footerCurtainLight}`} />
       </div>
     </footer>
   );

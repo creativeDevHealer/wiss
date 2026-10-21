@@ -46,10 +46,10 @@ export function SectionHeading({
 }) {
   const part = (text: string, lit: boolean) =>
     lit ? (
-      <span className={`relative inline-block ${highlight === "both" ? "whitespace-nowrap" : ""}`}>
+      <span className={`relative inline-block max-w-full`}>
         <span
           aria-hidden
-          className="absolute -start-[0.35em] -end-[1.1em] top-[0.24em] bottom-[0.2em] bg-[url(/landing/highlight.svg)] bg-[length:100%_100%] bg-no-repeat"
+          className="absolute -start-[0.12em] -end-[0.12em] top-[0.24em] bottom-[0.2em] bg-[url(/landing/highlight.svg)] bg-[length:100%_100%] bg-no-repeat"
         />
         <span className={`relative ${tone === "brand" ? "text-[#4d6df2]" : ""}`}>{text}</span>
       </span>
@@ -142,7 +142,7 @@ export function CtaLink({
   return (
     <Link data-reveal
       href={destination}
-      className={`group relative isolate inline-flex h-[51px] items-center justify-center gap-2 overflow-hidden rounded-[16px] px-7 text-[0.9375rem] tracking-[-0.02em] transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4d6df2] ${
+      className={`group relative isolate inline-flex min-h-[51px] max-w-full py-3 text-center items-center justify-center gap-2 overflow-hidden rounded-[16px] px-7 text-[0.9375rem] tracking-[-0.02em] transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4d6df2] ${
         solid
           ? "bg-[#4d6df2] text-white shadow-[0_10px_26px_-12px_rgba(77,109,242,0.9)] hover:text-white"
           : "border border-[#4d6df2] bg-[var(--surface)] text-[#4d6df2] hover:text-white"
@@ -150,7 +150,7 @@ export function CtaLink({
     >
       <span
         aria-hidden
-        className={`absolute start-1/2 top-1/2 -z-10 aspect-square w-0 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[width] duration-400 ease-out group-hover:w-[230%] motion-reduce:transition-none rtl:translate-x-1/2 ${
+        className={`absolute start-1/2 top-full -z-10 aspect-square w-0 -translate-x-1/2 -translate-y-1/2 rounded-full transition-[width] duration-400 ease-out group-hover:w-[250%] motion-reduce:transition-none rtl:translate-x-1/2 ${
           solid ? "bg-[#30325b]" : "bg-[#4d6df2]"
         }`}
       />
