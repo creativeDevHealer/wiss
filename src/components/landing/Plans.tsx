@@ -3,7 +3,7 @@
 import { useState } from "react";
 import styles from "./Landing.module.css";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
-import { CREDITS_PER_MINUTE, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
+import { freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
 import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import { useT } from "@/lib/i18n/client";
@@ -202,9 +202,6 @@ export function LandingPlans({ className = "" }: { className?: string }) {
   return (
     <div className={className}>
       <Toggle cycle={cycle} onChange={setCycle} />
-      <p className="mx-auto mt-4 max-w-xl text-center text-[0.9375rem] leading-6 text-[var(--landing-quiet)]">
-        {t("landing.pricing.creditExplanation", { credits: CREDITS_PER_MINUTE })}
-      </p>
 
       {error ? (
         <p role="alert" className="mt-8 text-center text-[0.9375rem] text-[var(--color-danger)]">

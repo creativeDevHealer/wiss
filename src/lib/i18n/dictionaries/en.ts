@@ -882,7 +882,6 @@ export const en: Mirror<typeof he> = {
       title: "Choose your plan",
       creditsPerMonth: "{credits} credits per month",
       sharedCreditsPerMonth: "{credits} credits per month for the whole team",
-      creditExplanation: "{credits} credits = one meeting minute. Your allowance renews monthly.",
       sub: "Start on us — no commitment and no card. Once you see how your meetings change, the professional plan is waiting.",
       cta: "Start free",
       free: { noCard: "No credit card needed" },
