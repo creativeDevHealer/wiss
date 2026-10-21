@@ -371,6 +371,11 @@ export const env = {
 
   // --- jobs and lifecycle ---------------------------------------------------
   cronSecret: read("CRON_SECRET"),
+  /**
+   * [admin] The platform-admin dashboard (/admin): a comma-separated allowlist
+   * of account emails. Empty means the dashboard is closed to everyone.
+   */
+  adminEmails: read("ADMIN_EMAILS"),
   quotaTimezone: read("QUOTA_TIMEZONE") ?? "Asia/Jerusalem",
   sessionSweepIntervalSeconds: int("SESSION_SWEEP_INTERVAL_S", 60),
   purgeGraceHours: int("PURGE_GRACE_HOURS", 24),
@@ -532,6 +537,8 @@ export function capabilities() {
     tracing: !!env.otelEndpoint,
     // [ops] §17.4, §19: the job runner, metrics scrape and dead-letter replay are authenticated.
     operations: !!env.cronSecret,
+    // [admin] the platform dashboard has at least one allowed account.
+    adminPanel: !!env.adminEmails,
   };
 }
 

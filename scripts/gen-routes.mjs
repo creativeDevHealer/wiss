@@ -279,6 +279,15 @@ const ROUTES = {
   // NFR-047 media retention (C11) and NFR-044 consent records.
   "privacy/retention":                 ["api/privacy", { GET: "GET_retention", PUT: "PUT_retention" }],
   "privacy/consent":                   ["api/privacy", { POST: "POST_consent" }],
+
+  // --- [admin] platform-admin dashboard (/admin). Read-only, cross-tenant,
+  // gated per-request by the ADMIN_EMAILS allowlist (api/admin.ts).
+  "admin/overview":                    ["api/admin", { GET: "GET_adminOverview" }],
+  "admin/series":                      ["api/admin", { GET: "GET_adminSeries" }],
+  "admin/users":                       ["api/admin", { GET: "GET_adminUsers" }],
+  "admin/meetings":                    ["api/admin", { GET: "GET_adminMeetings" }],
+  "admin/usage":                       ["api/admin", { GET: "GET_adminUsage" }],
+  "admin/calendar":                    ["api/admin", { GET: "GET_adminCalendar" }],
 };
 
 let written = 0;

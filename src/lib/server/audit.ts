@@ -104,6 +104,8 @@ export const AUDIT_ACTIONS = [
   "ops.live_capture_disarmed",
   /** An operator started a recogniser bake-off on stored meetings (diagnostics/bakeoff.ts). */
   "ops.asr_bakeoff_started",
+  // [admin] A platform admin opened the operator dashboard (api/admin.ts).
+  "admin.panel_viewed",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
