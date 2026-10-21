@@ -132,7 +132,7 @@ interface TemplateSpec {
 // All template versions advance when shared depth guidance or schema changes.
 const TEMPLATES: Record<string, TemplateSpec> = {
   general: {
-    version: "summary/general.v7",
+    version: "summary/general.v8",
     guidance: `
 Produce a general summary. The overview answers "what was this meeting for and
 what came of it". Key points are the substantive content. Decisions are only
@@ -141,7 +141,7 @@ things actually settled. Open questions are things explicitly left unresolved.`.
   },
 
   sales: {
-    version: "summary/sales.v6",
+    version: "summary/sales.v7",
     guidance: `
 This is a sales conversation. In the key points, capture: the prospect's stated
 problem in their own words, budget and timeline signals, and who else is
@@ -164,7 +164,7 @@ not score the deal or predict an outcome.`.trim(),
   },
 
   interview: {
-    version: "summary/interview.v5",
+    version: "summary/interview.v6",
     guidance: `
 This is an interview. Capture the candidate's stated experience and the concrete
 examples they gave. Every section is evidence from the transcript, not a verdict:
@@ -194,7 +194,7 @@ carry authority it has not earned.`.trim(),
   },
 
   one_to_one: {
-    version: "summary/one_to_one.v5",
+    version: "summary/one_to_one.v6",
     guidance: `
 This is a one-to-one. Capture what was raised, what was agreed, and blockers
 named. Keep personal or sensitive disclosures out of every list unless they
@@ -214,7 +214,7 @@ carry an action.`.trim(),
   },
 
   standup: {
-    version: "summary/standup.v5",
+    version: "summary/standup.v6",
     guidance: `
 This is a standup. Keep it short — a standup summary longer than the standup has
 failed. The key points are only what matters beyond one person's update.`.trim(),
@@ -234,7 +234,7 @@ failed. The key points are only what matters beyond one person's update.`.trim()
   },
 
   support: {
-    version: "summary/support.v5",
+    version: "summary/support.v6",
     guidance: `
 This is a support call. Keep to what was reported, tried and promised.`.trim(),
     sections: [
@@ -272,10 +272,10 @@ export const SUMMARY_PROMPT_VERSIONS: Record<string, string> = Object.fromEntrie
  * prompt lets a transcript be summarised again instead of colliding with the
  * old run's key.
  *
- * v7: preserve topic context, reasoning and unresolved dependencies; allow
- * substantive paragraphs and more topics without padding short meetings.
+ * v8: executive takeaway lines followed by labeled topic notes and distinct
+ * decisions/open questions; preserve depth and evidence without padding.
  */
-export const SUMMARY_PROMPT_VERSION = "summary.v7";
+export const SUMMARY_PROMPT_VERSION = "summary.v8";
 
 export function isSummaryTemplate(value: unknown): value is string {
   return typeof value === "string" && value in TEMPLATES;
@@ -379,15 +379,16 @@ Length: brief. The overview is one or two sentences. At most ${LENGTH_CAPS.brief
 points, and at most ${LENGTH_CAPS.brief} items in every other list — only the most
 consequential.`.trim(),
   standard: `
-Length: standard. Write a compact overview of the purpose, current situation and
-outcome, followed by topic-based notes. Up to ${LENGTH_CAPS.standard} key points;
+Length: standard. Write a scan-friendly overview of up to 3–6 short lines, one
+material takeaway per line, followed by deeper topic-based notes. Use fewer lines
+when the evidence is sparse. Up to ${LENGTH_CAPS.standard} key points;
 use 2–4 concrete sentences per substantive topic where the transcript supports
 that detail. Include the relevant context, reasoning and result, not just a
 headline. Other lists have at most ${LENGTH_CAPS.standard} items each.`.trim(),
   detailed: `
 Length: detailed. Produce thorough meeting notes that let an absent colleague
-understand and continue the work. The overview is a full paragraph of up to six
-sentences. Use up to ${LENGTH_CAPS.detailed} topic-based key points and at most
+understand and continue the work. The overview has up to six short takeaway lines, each with a topic label and
+one concrete sentence. Use up to ${LENGTH_CAPS.detailed} topic-based key points and at most
 ${LENGTH_CAPS.detailed} items per other list. Develop substantive topics in 3–5
 sentences where supported, including context, alternatives, reasoning, constraints
 and the outcome. Group repeated discussion of the same topic, preserving how the
@@ -413,6 +414,25 @@ An incomplete promise such as "I will do it" does not establish what "it" is.
 Do not invent its object, connect it to another topic, or imply a deadline such
 as "soon". State that the action was unspecified if it is worth mentioning, and
 leave decisions and next steps empty unless a concrete commitment is supported.
+
+Presentation hierarchy:
+- overview.text is the quick executive recap: short lines separated by newline,
+  each starting with a specific topic label and a colon, then the concrete result
+  or current state. Lead with the most consequential outcomes. A short meeting
+  can have just one line. Keep all lines together within the overview size limit.
+- key_points is the detailed notes layer, grouped by subject rather than by each
+  speaker turn. Start each item with a short topic label and colon on its own
+  line, then 2–4 short factual sentences (up to 5 for detailed notes). Separate
+  distinct supporting details with newlines for readability. The notes explain
+  the recap with specifics; they must not merely repeat it.
+- Labels describe actual subjects, for example scope, budget or integration,
+  only if discussed. Do not impose those examples on every meeting. No emoji,
+  Markdown headings, asterisks, HTML or hand-written timestamps. The application
+  renders labels and links the real transcript citations.
+- decisions is the settled-outcomes layer; open_questions is the unresolved-work
+  layer. Keep these short and actionable. Ownership, timing and dependencies may
+  appear only when stated. Action extraction is separate: do not invent tasks to
+  make the summary feel complete.
 
 Depth and coverage:
 - Make key_points useful working notes, not a list of topic names. Start each
@@ -516,7 +536,7 @@ export const ACTION_ITEMS_SCHEMA = {
   },
 } as const;
 
-export const ACTION_ITEMS_VERSION = "extraction/action_items.v5";
+export const ACTION_ITEMS_VERSION = "extraction/action_items.v6";
 
 const ACTION_ITEMS = `
 Extract the commitments made in this meeting: things a specific person agreed to
@@ -525,6 +545,12 @@ do, or that the group agreed would be done.
 ${GROUNDING}
 
 ${STYLE}
+
+Write each action as a concrete verb plus deliverable, with the context needed
+for the owner to act without rereading the transcript. One item per independently
+trackable commitment; merge repeated promises for the same deliverable. Preserve
+explicit dependencies and uncertainty. Keep owner and due date in their dedicated
+fields; never turn an unresolved question or recommendation into an assigned task.
 
 Ownership rules, which matter more than coverage:
 
