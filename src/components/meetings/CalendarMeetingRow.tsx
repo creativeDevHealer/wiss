@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CircleX } from "@/components/icons";
-import { MeetingPlatformIcon } from "@/components/meetings/MeetingPlatformIcon";
+import { MeetingIcon } from "@/components/meetings/MeetingIcon";
 import { Pill } from "@/components/ui/primitives";
 import { Spinner } from "@/components/ui/Spinner";
 import { RowMenu } from "@/components/meetings/MeetingRow";
@@ -70,7 +70,7 @@ export function CalendarMeetingRow({
   const body = (
     <>
       <span className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
-        {opening ? <Spinner size={18} /> : <MeetingPlatformIcon platform={meeting.platform} />}
+        {opening ? <Spinner size={18} /> : <MeetingIcon />}
       </span>
 
       <span className="min-w-0 flex-1">
