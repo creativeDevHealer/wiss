@@ -385,9 +385,12 @@ subtopics, each with 2–4 short bullet lines. Other lists have at most
 ${LENGTH_CAPS.standard} items each. Scale to the meeting; do not pad.`.trim(),
   detailed: `
 Length: detailed. Start with a short 1–2 sentence overview, not an executive essay.
-Create subject categories with specific subtopic headings. For a long,
+Create subject categories with specific subtopic headings. Do not collapse
+independent requirements into one broad subtopic. For a long,
 substantive meeting, cover its distinct subtopics across the beginning, middle
-and end, up to ${LENGTH_CAPS.detailed} subtopics. Each subtopic has 2–4 compact
+and end, up to ${LENGTH_CAPS.detailed} subtopics. A dense 45–60 minute meeting
+may need 18–24 subtopics; retain this breadth when the transcript has that many
+distinct issues instead of forcing them into 12–15 broad blocks. Each subtopic has 2–4 compact
 bullet lines: one concrete fact, requirement, constraint or outcome per line.
 Preserve the important specifics without combining several issues into one
 paragraph. Group repeated discussion of the same subject and preserve its final
@@ -433,6 +436,10 @@ Presentation hierarchy — meeting notes that can be scanned and acted on:
   paragraph. Split different requirements into separate subtopics instead of
   compressing them together. Prefer direct working notes ("Editing requires permission")
   over narration ("The participants discussed the need to consider editing").
+  Avoid speaker-by-speaker narration. Describe the requirement or state directly:
+  "Full edit permissions are needed", not "Dana asked for full edit permissions".
+  "The API availability remains to be checked", not "Alex said they need to check
+  whether an API is available". Preserve ownership in commitments, not every fact.
   Do not repeatedly start bullets with a participant name + said/asked/explained.
   Use names only where ownership, disagreement or attribution matters.
   Prefer a small set of broad categories (typically 4–8 for a long meeting),
@@ -447,9 +454,9 @@ Presentation hierarchy — meeting notes that can be scanned and acted on:
   Action extraction is separate; do not invent tasks to fill out the format.
 
 Depth and coverage:
-- Make key_points useful working notes, not a list of topic names. Start each
-  with a short descriptive topic label, then explain what was discussed, why it
-  matters as stated by the speakers, and what resulted.
+- Make key_points useful working notes: current state, requirement, constraint
+  and outcome in short direct bullet sentences. Cover separate requirements
+  separately. Avoid an account of who spoke or how the conversation unfolded.
 - Preserve stated requirements, examples, figures, prices with currency, dates,
   alternatives and reasons for accepting or rejecting them. Distinguish a
   proposal, estimate, objection and confirmed decision; never upgrade one into
