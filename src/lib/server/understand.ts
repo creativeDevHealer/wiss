@@ -125,7 +125,20 @@ function checkCitationsExist(blocks: CitedBlock[], known: Set<string>): void {
  * user cannot easily check. Both sides go through the §9.4 search key, so a
  * word that ends a clause in one and sits mid-clause in the other still counts.
  */
-function checkCitationsPlausible(blocks: CitedBlock[], byId: Map<string, SummaryUtterance>): void {
+export function checkCitationsPlausible(blocks: CitedBlock[], byId: Map<string, SummaryUtterance>): void {
+  // A citation anchors a conversation, including short answers such as "yes"
+  // or "work here". Check only its immediate conversational context, not the
+  // entire meeting. This lexical sanity check is not a semantic fact checker.
+  const ordered = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  const positions = new Map(ordered.map((u, i) => [u.id, i]));
+  const context = (id: string): string => {
+    const position = positions.get(id);
+    if (position === undefined) return "";
+    const anchor = ordered[position];
+    return ordered.slice(Math.max(0, position - 2), position + 3)
+      .filter((u) => Math.abs(u.start_ms - anchor.start_ms) <= 30_000)
+      .map((u) => `${u.speaker}: ${u.text}`).join(" ");
+  };
   const withCitations = blocks.filter((b) => b.citations.length > 0 && b.text.length > 25);
   if (withCitations.length === 0) return;
 
@@ -138,7 +151,7 @@ function checkCitationsPlausible(blocks: CitedBlock[], byId: Map<string, Summary
   ];
 
   for (const block of sample) {
-    const cited = searchKey(block.citations.map((id) => byId.get(id)?.text ?? "").join(" "));
+    const cited = searchKey(block.citations.map(context).join(" "));
     if (!cited) continue;
 
     const claimWords = new Set(
