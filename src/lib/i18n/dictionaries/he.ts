@@ -761,7 +761,7 @@ export const he = {
   landing: {
     tryFree: "נסו עכשיו בחינם",
     languageSwitch: "English",
-    heroBadge: "תמלול וסיכום בעברית",
+    heroBadge: "98.5% דיוק בעברית",
     heroLine1: "השותף הסודי שלכם",
     heroLine2: "לכל פגישת זום.",
     heroSub:
