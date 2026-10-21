@@ -53,3 +53,17 @@ export function richWhatsappSummary(input: {
     idempotencyKey: input.idempotencyKey,
   };
 }
+
+/** Use a matching approved template for 0–3 points, without filler bullets. */
+export function compactWhatsappSummary(input: {
+  to: string; title: string; keyPoints: string[]; actionCount: number;
+  sessionId: string; idempotencyKey: string;
+}): WhatsappTemplateMessage {
+  const points = [...new Set(compactWhatsappPoints(input.keyPoints).map(p => whatsappExcerpt(p, 80)))];
+  return {
+    to: input.to, template: "meeting_summary_compact", language: "he",
+    variables: [whatsappExcerpt(input.title || "פגישה", 55), ...points,
+      String(Number.isFinite(input.actionCount) ? Math.max(0, Math.trunc(input.actionCount)) : 0)],
+    urlButtonSuffix: input.sessionId, idempotencyKey: input.idempotencyKey,
+  };
+}

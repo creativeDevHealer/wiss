@@ -1,0 +1,152 @@
+[
+  {
+    "name": "wiss_meeting_summary_v3_0",
+    "language": "he",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*סיכום הפגישה מוכן*\n{{1}}\n\n*משימות להמשך: {{2}}*\nהסיכום, התמלול וההקלטה בכפתור למטה.",
+        "example": {
+          "body_text": [
+            [
+              "פגישת תכנון שבועית",
+              "6"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "Wiss · להפסקה: השב STOP"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "לסיכום המלא",
+            "url": "https://app.wiss.co.il/meetings/{{1}}",
+            "example": [
+              "https://app.wiss.co.il/meetings/01M5DWAAYEX14Y2HSEKEN22A9K"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "wiss_meeting_summary_v3_1",
+    "language": "he",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*סיכום הפגישה מוכן*\n{{1}}\n\n*בכמה מילים*\n• {{2}}\n\n*משימות להמשך: {{3}}*\nהסיכום, התמלול וההקלטה בכפתור למטה.",
+        "example": {
+          "body_text": [
+            [
+              "פגישת תכנון שבועית",
+              "ההשקה נקבעה ליום חמישי בשעה 10:00.",
+              "6"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "Wiss · להפסקה: השב STOP"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "לסיכום המלא",
+            "url": "https://app.wiss.co.il/meetings/{{1}}",
+            "example": [
+              "https://app.wiss.co.il/meetings/01M5DWAAYEX14Y2HSEKEN22A9K"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "wiss_meeting_summary_v3_2",
+    "language": "he",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*סיכום הפגישה מוכן*\n{{1}}\n\n*בכמה מילים*\n• {{2}}\n• {{3}}\n\n*משימות להמשך: {{4}}*\nהסיכום, התמלול וההקלטה בכפתור למטה.",
+        "example": {
+          "body_text": [
+            [
+              "פגישת תכנון שבועית",
+              "ההשקה נקבעה ליום חמישי בשעה 10:00.",
+              "אושר תקציב של 1,500 ש״ח.",
+              "6"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "Wiss · להפסקה: השב STOP"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "לסיכום המלא",
+            "url": "https://app.wiss.co.il/meetings/{{1}}",
+            "example": [
+              "https://app.wiss.co.il/meetings/01M5DWAAYEX14Y2HSEKEN22A9K"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "wiss_meeting_summary_v3_3",
+    "language": "he",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "*סיכום הפגישה מוכן*\n{{1}}\n\n*בכמה מילים*\n• {{2}}\n• {{3}}\n• {{4}}\n\n*משימות להמשך: {{5}}*\nהסיכום, התמלול וההקלטה בכפתור למטה.",
+        "example": {
+          "body_text": [
+            [
+              "פגישת תכנון שבועית",
+              "ההשקה נקבעה ליום חמישי בשעה 10:00.",
+              "אושר תקציב של 1,500 ש״ח.",
+              "דנה תכין שלוש תמונות עד יום רביעי.",
+              "6"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "Wiss · להפסקה: השב STOP"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "לסיכום המלא",
+            "url": "https://app.wiss.co.il/meetings/{{1}}",
+            "example": [
+              "https://app.wiss.co.il/meetings/01M5DWAAYEX14Y2HSEKEN22A9K"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]
