@@ -11,7 +11,7 @@ export function LandingHero() {
   const t = useT();
   return (
     <section className={`${styles.hero} relative isolate`}>
-      <Image src="/landing/hero-sky.webp" alt="" fill priority sizes="100vw" className={`${styles.heroSky} -z-20`} />
+      <Image quality={90} src="/landing/hero-sky.webp" alt="" fill priority sizes="calc(100vw + 756px)" className={`${styles.heroSky} -z-20`} />
       <div aria-hidden className={styles.heroBackgroundFade} />
       <div className={styles.heroCopy}>
         <div data-reveal-load data-motion-delay="300" className={`${styles.heroBadge} relative`}>
@@ -48,7 +48,7 @@ export function LandingHero() {
           <div data-reveal-load data-motion-delay="900" className={styles.heroSpeakers}>
             {["a", "b"].map((speaker) => (
               <div key={speaker} className={styles.heroSpeaker}>
-                <Image src={`/landing/hero-speaker-${speaker}.webp`} alt="" fill priority sizes="(max-width: 809px) 46vw, (max-width: 1360px) 45vw, 626px" className="object-cover" />
+                <Image quality={90} src={`/landing/hero-speaker-${speaker}.webp`} alt="" fill priority sizes="(max-width: 809px) 46vw, (max-width: 1360px) 45vw, 626px" className="object-cover" />
               </div>
             ))}
           </div>

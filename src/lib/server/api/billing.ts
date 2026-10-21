@@ -15,7 +15,8 @@ import {
 import { log } from "../log";
 import { resolveMirroredPlan } from "../plan-resolution";
 import { ensureGrant, listPublicPlans, readQuota, topUp, type Plan } from "../quota";
-import { env } from "../env";
+import { env, capabilities } from "../env";
+import { readPublicPlanPreview } from "../public-plan-preview";
 import { enqueueNow, QUEUES } from "../jobs";
 import { recordNullPrice } from "../metrics";
 import { ensurePlanPrice } from "../pspPrices";
@@ -46,7 +47,7 @@ export { verifyStripeSignature } from "../adapters/psp";
 // and no numeric field at all, so a client that forgets to check cannot render
 // a zero. Free's 0/0 is a resolved price and is returned as such.
 // ---------------------------------------------------------------------------
-export const GET_plans = publicRoute(async () => {
+const GET_databasePlans = publicRoute(async () => {
   // tenancy: exempt — the public plan catalogue, reference data.
   const plans = await withService((db) => listPublicPlans(db));
   return {
@@ -80,6 +81,17 @@ export const GET_plans = publicRoute(async () => {
     }),
   };
 });
+
+/** A credential-free local design preview reads the real public catalogue.
+ * Production and configured development always use their own database. Only
+ * an anonymous GET is forwarded; no incoming cookies, headers or query data.
+ */
+export const GET_plans: typeof GET_databasePlans = async (request, context) => {
+  if (env.nodeEnv === "development" && !capabilities().database) {
+    return readPublicPlanPreview();
+  }
+  return GET_databasePlans(request, context);
+};
 
 /** GET /billing/quota — the persistent display of FR-BIL-005, with its reset instant. */
 export const GET_quota = route(async ({ principal }) =>

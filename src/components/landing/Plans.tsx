@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import styles from "./Landing.module.css";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
 import { ENTERPRISE_YEARLY_PER_MONTH, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
@@ -86,7 +87,7 @@ function Toggle({ cycle, onChange }: { cycle: Cycle; onChange: (c: Cycle) => voi
 function Card({ view }: { view: CardView }) {
   const t = useT();
   return (
-    <li data-reveal
+    <li
       className={`flex flex-col rounded-[20px] p-6 sm:p-7 ${
         view.featured
           ? "bg-[var(--surface)] shadow-[0_24px_60px_-40px_rgba(15,23,42,0.5)]"
@@ -189,7 +190,7 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
 function Cards({ plans, cycle }: { plans: LivePlan[]; cycle: Cycle }) {
   const views = useCardViews(plans, cycle);
   return (
-    <ul className="mt-10 grid items-stretch gap-5 sm:grid-cols-2 min-[1200px]:grid-cols-4">
+    <ul className={`mt-10 ${styles.plansGrid}`}>
       {views.map((view) => (
         <Card key={view.key} view={view} />
       ))}
@@ -215,7 +216,7 @@ export function LandingPlans({ className = "" }: { className?: string }) {
            only after 150ms, so a fast answer never shows grey at all, and the
            wait is announced once rather than four times. */
         <LoadingRegion labelKey="plat.plans.loading" className="mt-10">
-          <ul className="grid gap-5 sm:grid-cols-2 min-[1200px]:grid-cols-4">
+          <ul className={styles.plansGrid}>
             {[0, 1, 2, 3].map((i) => (
               <li key={i}>
                 <Skeleton h={560} r={20} />

@@ -108,6 +108,7 @@ const MEDIA_BINARIES = [
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  images: { qualities: [75, 90] },
   poweredByHeader: false,
   // The floating dev badge sits on top of the RTL layout in the bottom-start
   // corner and gets in the way of visual review.

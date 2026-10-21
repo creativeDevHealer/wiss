@@ -133,7 +133,7 @@ export function LandingFooter() {
           reference sets it, and it rises into place as the footer is scrolled
           to. */}
       <div ref={reveal} className={`${styles.footerReveal} ${styles.footerWordmark} relative mx-auto w-full max-w-[1280px] overflow-hidden`}>
-        <Image
+        <Image quality={90}
           ref={mark}
           src="/landing/footer-wordmark.webp"
           alt=""

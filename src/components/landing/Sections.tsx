@@ -88,11 +88,11 @@ export function Steps() {
           {STEPS.map((key, i) => (
             <li data-reveal data-motion-spring="soft" data-motion-delay={200 + i * 200} key={key} className={styles.step}>
               <div className={styles.stepImage}>
-                <Image
+                <Image quality={90}
                   src={`/landing/step-${["calendar", "assistant", "inbox"][i]}.webp`}
                   alt={t(`landing.steps.${key}.alt` as TKey)}
                   fill
-                  sizes="(max-width: 809px) 90vw, 400px"
+                  sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 809px) 360px, 400px"
                   className="object-cover object-top"
                 />
               </div>
@@ -179,12 +179,12 @@ export function FeatureBlocks() {
         ]}
         cta={t("landing.blocks.assistant.cta")}
       >
-        <Image
+        <Image quality={90}
           src="/landing/feature-assistant.webp"
           alt={t("landing.blocks.assistant.alt")}
           width={622}
           height={532}
-          sizes="(max-width: 1024px) 90vw, 560px"
+          sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 809px) 360px, 500px"
           className="h-auto w-full"
         />
       </Block>
@@ -218,12 +218,12 @@ export function FeatureBlocks() {
         points={[t("landing.blocks.chat.one"), t("landing.blocks.chat.two"), t("landing.blocks.chat.three")]}
         cta={t("landing.blocks.chat.cta")}
       >
-        <Image
+        <Image quality={90}
           src="/landing/feature-chat.webp"
           alt={t("landing.blocks.chat.alt")}
           width={1169}
           height={856}
-          sizes="(max-width: 1024px) 90vw, 620px"
+          sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 809px) 360px, 500px"
           className="h-auto w-full"
         />
       </Block>

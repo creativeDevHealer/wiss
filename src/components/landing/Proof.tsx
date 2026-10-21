@@ -50,7 +50,14 @@ export function Testimonials() {
     setEdge({ atStart: x <= 4, atEnd: x + el.clientWidth >= el.scrollWidth - 4 });
   }, []);
 
-  useEffect(readEdges, [readEdges]);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const resize = new ResizeObserver(readEdges);
+    resize.observe(el);
+    readEdges();
+    return () => resize.disconnect();
+  }, [readEdges, t.dir]);
 
   const move = (step: 1 | -1) => {
     const el = strip.current;
@@ -74,23 +81,22 @@ export function Testimonials() {
 
       {/* The strip runs the full width, so a further card is always partly in
           view — that is what says the list keeps going. */}
-      <div className="mt-12">
+      <div data-reveal className="mt-12">
         <ul
+          dir={t.dir}
           ref={strip}
           onScroll={readEdges}
-          className="flex snap-x snap-mandatory gap-5 overflow-x-auto px-4 pb-3 sm:px-10 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex snap-x snap-mandatory scroll-px-4 gap-5 overflow-x-auto px-4 pb-3 sm:scroll-px-10 sm:px-10 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {QUOTES.map((key) => (
-            <li data-reveal
+            <li
               key={key}
+              dir={t.dir}
               className="flex w-[86%] shrink-0 snap-start flex-col gap-5 rounded-[20px] bg-[var(--surface)] px-8 py-9 shadow-[0_18px_40px_-30px_rgba(15,23,42,0.6)] sm:w-[calc((100%-1.25rem)/2)] lg:w-[calc((100%-2.5rem)/3.15)]"
             >
               <Quote />
               <div className="flex items-start justify-between gap-4">
-                <span aria-label={t("landing.testimonials.rating")} className="text-[1.25rem] leading-none text-[#4d6df2]">
-                  <span aria-hidden>★★★★★</span>
-                </span>
-                <span className="text-end">
+                <span className="min-w-0 text-start">
                   <span className="block text-[1rem] text-[var(--landing-ink)]">
                     <bdi>{t(`landing.testimonials.${key}.name` as TKey)}</bdi>
                   </span>
@@ -98,8 +104,11 @@ export function Testimonials() {
                     {t(`landing.testimonials.${key}.role` as TKey)}
                   </span>
                 </span>
+                <span aria-label={t("landing.testimonials.rating")} className="shrink-0 text-[1.25rem] leading-none text-[#4d6df2]">
+                  <span aria-hidden dir="ltr">★★★★★</span>
+                </span>
               </div>
-              <p className="text-[1rem] leading-[1.7] text-[var(--landing-quiet)]">
+              <p className="text-start text-[1rem] leading-[1.7] text-[var(--landing-quiet)]">
                 {t(`landing.testimonials.${key}.quote` as TKey)}
               </p>
               <Quote className="self-start" />
@@ -146,7 +155,7 @@ export function Pricing() {
       {/* The sky runs the full width of the window — only what sits on it is
           held to the page's column. */}
       <div className="relative isolate overflow-hidden">
-        <Image
+        <Image quality={90}
           src="/landing/pricing-sky.webp"
           alt=""
           fill
@@ -198,7 +207,7 @@ export function Faq() {
         {/* A fixed height, the reference's 433x534: stretching it would make the
             card grow and shrink every time an answer opened. */}
         <div className={`${styles.faqTitleCard} relative isolate w-full shrink-0 overflow-hidden rounded-[22px] px-6 py-10 min-[1200px]:min-h-[534px] min-[1200px]:w-[430px] lg:px-10 lg:py-14`}>
-          <Image
+          <Image quality={90}
             src="/landing/faq-sky.webp"
             alt=""
             fill
