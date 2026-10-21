@@ -259,6 +259,15 @@ export default function AssistantPage() {
       <PageHeader title={brand.name} subtitle={t("cap.assistant.subtitle")} width="wide" showBack={false} />
 
       <main id="main" className="mx-auto max-w-5xl px-6 py-8">
+        <section className="surface mb-6 space-y-3 p-5" aria-label={t("cap.assistant.quick.title")}>
+          <h2 className="font-bold text-[var(--ink)]">{t("cap.assistant.quick.title")}</h2>
+          <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">{t("cap.assistant.quick.body")}</p>
+          <div className="flex flex-wrap gap-3 text-[0.875rem] font-semibold text-[var(--accent-brand)]">
+            <a href="#assistant-instructions" className="underline underline-offset-4">{t("cap.assistant.quick.instructions")}</a>
+            <a href="#assistant-knowledge" className="underline underline-offset-4">{t("cap.assistant.quick.files")}</a>
+          </div>
+          <p className="text-[0.75rem] leading-5 text-[var(--muted)]">{t("cap.assistant.quick.scope")}</p>
+        </section>
         <div className="flex flex-col-reverse gap-8 lg:flex-row">
           <div className="min-w-0 flex-1 space-y-5">
             <Section
@@ -320,14 +329,15 @@ export default function AssistantPage() {
             </Section>
 
             <Section
+              id="assistant-instructions"
               icon={<Target size={17} />}
               title={t("cap.assistant.sections.objective.title")}
               subtitle={t("cap.assistant.sections.objective.subtitle")}
             >
               {form.objectiveIsDraft ? <DraftBanner onConfirm={() => void confirmField("objective")} /> : null}
-              <input
+              <Textarea
                 aria-label={t("cap.assistant.objectiveAria")}
-                className="field field-outline h-[2.875rem] py-0"
+                className="field-outline min-h-32"
                 value={form.objective}
                 maxLength={2000}
                 onChange={(e) => edit({ objective: e.target.value }, { objective: e.target.value })}
@@ -354,7 +364,9 @@ export default function AssistantPage() {
               </div>
             </Section>
 
-            <KnowledgeBase detail={detail} setDetail={setDetail} />
+            <div id="assistant-knowledge" className="scroll-mt-6">
+              <KnowledgeBase detail={detail} setDetail={setDetail} />
+            </div>
 
             <div className="flex items-center justify-between pt-2 text-[0.75rem]">
               <SaveStatus state={saveState} onRetry={() => void flush()} />
@@ -954,18 +966,20 @@ function Preview({ form, entitled, canGenerate }: { form: Form; entitled: boolea
 }
 
 function Section({
+  id,
   icon,
   title,
   subtitle,
   children,
 }: {
+  id?: string;
   icon: ReactNode;
   title: string;
   subtitle: string;
   children: ReactNode;
 }) {
   return (
-    <section className="surface p-6">
+    <section id={id} className="surface scroll-mt-6 p-6">
       <header className="mb-4 flex items-center gap-3 border-b border-[var(--line)] pb-3.5">
         <span aria-hidden className="icon-surface grid size-10 shrink-0 place-items-center rounded-xl">{icon}</span>
         <div className="min-w-0">

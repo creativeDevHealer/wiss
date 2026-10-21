@@ -27,7 +27,7 @@ export type Trigger = (typeof TRIGGERS)[number];
 
 export const TRIGGER_CLASSIFY_VERSION = "assistant/trigger_classify.v4";
 // v9: the transcript marks the user's own lines "(you)", and both prompts say so.
-export const LIVE_SUGGEST_VERSION = "assistant/suggest.v9";
+export const LIVE_SUGGEST_VERSION = "assistant/suggest.v10";
 
 export const TRIGGER_SCHEMA = {
   name: "assistant_trigger",

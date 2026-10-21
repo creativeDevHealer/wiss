@@ -135,6 +135,7 @@ test("a provider error during capture waits out the recording grace window, then
   });
   assert.equal(patch[2], "captured");
   assert.ok(patch.includes(`${WORKSPACE}/${SESSION}/capture.wav`));
+  assert.deepEqual(patch[6], session.provider_completed_at, "capture ends when the provider completed, not when delayed media arrives");
   const warning = logs.find(line => line.msg === "bot failed during capture; keeping what it recorded");
   assert.deepEqual([warning?.level, warning?.session_id, warning?.code], ["warn", SESSION, "internal_error"]);
 });
@@ -367,6 +368,7 @@ test("a recording over RECORDING_MAX_BYTES is left with the provider and its tra
     assert.ok(statements.some(sql => sql.startsWith("insert into jobs.queue")), "the transcript goes on to processing");
   });
   assert.match(JSON.stringify(patch), /recording_too_large/);
+  assert.deepEqual(patch[3], session.provider_completed_at, "transcript fallback preserves the observed departure time");
   const warning = logs.find(line => line.msg === "recording too large to download");
   assert.deepEqual([warning?.level, warning?.kind, warning?.bytes], ["warn", "audio", LARGE]);
 });

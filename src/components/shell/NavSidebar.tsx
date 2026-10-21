@@ -26,6 +26,8 @@ import { planName } from "@/lib/plans";
 import { useStore } from "@/lib/store";
 import { WorkspaceSwitcher } from "@/components/team/WorkspaceSwitcher";
 import { PlanDetailsDialog } from "@/components/billing/PlanDetailsDialog";
+import { usePlanOffer } from "@/components/billing/PlanCards";
+import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import {
   formatHours,
   formatIsraelDate,
@@ -353,6 +355,10 @@ let dismissedThisVisit: string | null = null;
 export function QuotaBanner() {
   const t = useT();
   const { quota } = useQuotaStatus();
+  const trialOfferVisible = !!quota?.meetings && quota.warning === "exhausted";
+  const { trialEligible, hasLiveSubscription } = usePlanOffer(trialOfferVisible);
+  const { plans } = usePlans();
+  const offerTrial = trialOfferVisible && trialEligible && !hasLiveSubscription && plans?.some((p) => p.code === "pro" && p.trial_days === 7);
   const [dismissed, setDismissed] = useState<string | null>(null);
 
   useEffect(() => {
@@ -394,10 +400,11 @@ export function QuotaBanner() {
         <span className="font-normal">
           {t.rich("cap.nav.banner.resets", { date: <bdi>{formatIsraelDate(quota.resets_at, t.locale)}</bdi> })}
         </span>
+        {offerTrial ? <span className="mt-1 block font-normal">{t("cap.nav.banner.proTrialBody")}</span> : null}
       </span>
       {meetings ? (
-        <Link href="/pricing" className="font-bold underline underline-offset-2">
-          {t("cap.nav.quota.upgrade")}
+        <Link href={offerTrial ? `/checkout?plan=pro&interval=${DEFAULT_BILLING_CYCLE}` : "/pricing"} className="font-bold underline underline-offset-2">
+          {offerTrial ? t("cap.nav.banner.proTrialCta") : t("cap.nav.quota.upgrade")}
         </Link>
       ) : (
         <Link href="/settings?tab=billing#topup" className="font-bold underline underline-offset-2">
