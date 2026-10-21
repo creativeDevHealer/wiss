@@ -155,6 +155,14 @@ function parseVolume(stderr: string): { meanDb: number | null; peakDb: number | 
   return { meanDb: value("mean_volume"), peakDb: value("max_volume") };
 }
 
+function nearDigitalSilence({ meanDb, peakDb }: ReturnType<typeof parseVolume>): boolean {
+  // Tiny codec clicks can peak above the quantisation floor even when the
+  // rest of a recording is digital silence. Both limits must hold so a quiet
+  // voice, or a short audible phrase in a long meeting, is not rejected.
+  return peakDb !== null && (peakDb <= -85 ||
+    (meanDb !== null && meanDb <= -85 && peakDb <= -65));
+}
+
 async function probePath(file: string): Promise<MediaProbe> {
   const { stdout } = await run(FFPROBE, [
     "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file,
@@ -448,6 +456,11 @@ async function ingestInput(
       ]);
     const { stderr } = await encodeCanonical("volumedetect");
     const { meanDb, peakDb } = parseVolume(stderr);
+    // Do this before gain: amplifying the noise floor by 25 dB makes silent
+    // bot audio look audible to the later ASR guard and produces invented text.
+    if (nearDigitalSilence({ meanDb, peakDb })) {
+      throw new MediaError("media_empty", "recording contains no audible audio (near digital silence)");
+    }
     let gainAppliedDb = 0;
     if (peakDb !== null && peakDb < QUIET_PEAK_DB) {
       gainAppliedDb = Math.min(TARGET_PEAK_DB - peakDb, MAX_GAIN_DB);
@@ -567,10 +580,7 @@ export async function isNearDigitalSilence(media: Buffer): Promise<boolean> {
     const { stderr } = await run(FFMPEG, [
       "-hide_banner", "-nostdin", "-i", input, "-vn", "-af", "volumedetect", "-f", "null", "-",
     ]);
-    const match = stderr.match(/max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/);
-    // Missing diagnostics are not evidence of silence. -85 dB is close to
-    // the 16-bit quantisation floor, far below the normal pause detector.
-    return match !== null && Number(match[1]) <= -85;
+    return nearDigitalSilence(parseVolume(stderr));
   });
 }
 

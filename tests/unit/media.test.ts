@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import ffmpegStatic from "ffmpeg-static";
-import { probe, processForIngest, processForIngestAt, transcoderAvailable } from "../../src/lib/server/media";
+import { isNearDigitalSilence, probe, processForIngest, processForIngestAt, transcoderAvailable } from "../../src/lib/server/media";
 
 /** A PCM WAV built in memory: `seconds` of a 440 Hz tone, 16-bit mono. */
 function wav(seconds: number, sampleRate = 16_000): Buffer {
@@ -35,6 +35,36 @@ function wav(seconds: number, sampleRate = 16_000): Buffer {
 }
 
 const skip = transcoderAvailable() ? false : "ffmpeg-static / ffprobe-static binaries are not present";
+
+test("silent bot audio with tiny codec clicks is rejected before gain", { skip }, async () => {
+  const audio = wav(3);
+  audio.fill(0, 44);
+  // Reproduces the live Teams fixture: near-zero mean with a small peak that
+  // escaped the old peak-only test, then received 25 dB of amplification.
+  audio.writeInt16LE(11, 44 + 16_000 * 2);
+  assert.equal(await isNearDigitalSilence(audio), true);
+  await assert.rejects(() => processForIngest(audio, { allowVideo: false }),
+    (err: unknown) => err instanceof Error && "code" in err && err.code === "media_empty");
+});
+
+test("quiet continuous audio remains eligible for gain", { skip }, async () => {
+  const audio = wav(3);
+  for (let i = 44; i < audio.length; i += 2) {
+    audio.writeInt16LE(Math.round(audio.readInt16LE(i) / 800), i);
+  }
+  assert.equal(await isNearDigitalSilence(audio), false);
+  const result = await processForIngest(audio, { allowVideo: false });
+  assert.ok((result.probe.gainAppliedDb ?? 0) > 0);
+});
+
+test("a short audible phrase surrounded by silence is preserved", { skip }, async () => {
+  const audio = wav(10);
+  audio.fill(0, 44, 44 + 16_000 * 2 * 4);
+  audio.fill(0, 44 + 16_000 * 2 * 5);
+  assert.equal(await isNearDigitalSilence(audio), false);
+  const result = await processForIngest(audio, { allowVideo: false });
+  assert.equal(result.probe.durationSeconds, 10);
+});
 
 test("probe measures a generated recording rather than trusting a declared duration", { skip }, async () => {
   const result = await probe(wav(3));
