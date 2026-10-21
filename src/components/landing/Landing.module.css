@@ -35,11 +35,11 @@
 .hero { overflow: clip; --page: #fff; background: #fff; }
 .heroBackgroundFade { position: absolute; inset-inline: 0; bottom: 0; height: 140px; z-index: -1; background: linear-gradient(transparent,#fff); }
 .heroWreath { position: absolute; inset: -10px -54px; width: calc(100% + 108px); height: calc(100% + 20px); max-width: none; }
-.heroAction { margin-top: 20px; display: flex; flex-direction: column; align-items: center; }
+.heroAction { margin-top: 24px; display: flex; flex-direction: column; align-items: center; }
 .originalArtwork { display: block; width: 100%; height: auto; }
-.heroSky { object-fit: cover; object-position: center; width: calc(100% + 756px) !important; max-width: none; left: -378px !important; height: 1373px !important; }
+.heroSky { object-fit: cover; object-position: center; width: calc(100% + 756px) !important; max-width: none; left: -378px !important; right: auto !important; height: 1373px !important; }
 .heroCopy { max-width: 1280px; margin-inline: auto; padding: 140px 40px 0; display: flex; flex-direction: column; align-items: center; }
-.heroBadge { margin-bottom: 20px; }
+.heroBadge { margin-bottom: 24px; }
 .heroTitle { width: 100%; max-width: 795px; margin: 0; text-align: center; font-size: 64px; font-weight: 400; line-height: 1.15; letter-spacing: -.03em; }
 .heroLead { max-width: 480px; margin-top: 35px; text-align: center; font-size: 18px; line-height: 28px; color: #67687f; }
 .heroDemo { position: relative; width: 100%; max-width: 1360px; padding-inline: 40px; margin: 80px auto 0; }
@@ -51,21 +51,22 @@
 .heroSpeaker { position: relative; aspect-ratio: 1.17358; width: calc(50% - 14px); }
 .heroFade { position: absolute; pointer-events: none; inset-inline: 0; bottom: 0; height: 42%; background: linear-gradient(to bottom, transparent, #fff 85%); }
 .heroControls { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); z-index: 4; display: flex; justify-content: center; align-items: center; gap: 24px; width: 456px; height: 92px; background: url("/landing/meeting-controls-glass.webp") center / 100% 100% no-repeat; }
-.steps { margin-top: 60px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 48px; }
+.steps { margin-top: 56px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 48px; }
 .step { position: relative; min-width: 0; }
-.stepHeading { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 20px; }
+.stepHeading { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; padding-inline-start: 16px; }
 /* The hand-drawn connectors between the original three cards. */
 .step:not(:last-child)::after { pointer-events: none; content: ""; position: absolute; inset-inline-end: -48px; top: 30%; width: 48px; height: 43px; background: url("/landing/step-arrow.svg") center / contain no-repeat; z-index: 1; }
 .shell[dir="ltr"] .step::after { transform: scaleX(-1); }
-.featureSection { padding: 36px 145px; background: var(--page); }
+.featureSection { padding: 28px 145px; background: var(--page); }
 .featureSection:has(#block-assistant) { padding-top: 100px; }
 .featureSection:has(#block-chat) { padding-bottom: 100px; }
-.featureRow { max-width: 1280px; margin-inline: auto; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: center; gap: 96px; }
-.featureCopy { min-width: 0; max-width: 520px; }
+.featureRow { max-width: 1150px; padding-inline: 20px; margin-inline: auto; display: grid; grid-template-columns: minmax(0,432px) minmax(0,500px); align-items: center; justify-content: space-between; gap: 48px; }
+.featureCopy { min-width: 0; max-width: 432px; }
 .featureArt { min-width: 0; width: 100%; max-width: 500px; justify-self: center; }
+.featureReversed { grid-template-columns: minmax(0,500px) minmax(0,432px); }
 .featureReversed .featureCopy { grid-column: 2; grid-row: 1; }
 .featureReversed .featureArt { grid-column: 1; grid-row: 1; }
-@media (min-width: 1200px) and (max-width: 1439px) { .featureSection { padding-inline: 80px; } }
+@media (min-width: 1200px) and (max-width: 1439px) { .featureSection { padding-inline: 145px; } }
 @media (max-width: 1199px) {
   .featureSection { padding-inline: 32px; }
   .featureRow { gap: 48px; }
@@ -80,30 +81,33 @@
 }
 @media (max-width: 809px) {
   .header { padding: 8px 16px; }
-  .logo { width: 110px !important; height: 46px !important; }
+  .logo { width: 102px !important; height: 43px !important; }
   .header nav a { padding: 3px; border-radius: 20px; }
   .header nav a span { padding: 3px 16px; border-radius: 17px; font-size: 13px; }
-  .heroCopy { padding: 82px 16px 0; }
+  .heroCopy { padding: 85px 16px 0; }
   .heroWreath { inset: -8px -42px; width: calc(100% + 84px); height: calc(100% + 16px); }
   .heroWhatsappArt { transform: rotate(-2deg); }
-  .heroBadge { margin-bottom: 20px; transform: scale(.85); }
-  .heroTitle { font-size: clamp(30px,10.25vw,48px); line-height: 1.1; letter-spacing: -.035em; }
-  .heroLead { margin-top: 10px; font-size: 18px; line-height: 23px; }
+  .heroBadge { margin-bottom: 18px; min-height: 44px; display: flex; align-items: center; transform: none; }
+  .heroBadge > p { padding-block: 10px; }
+  .heroTitle { font-size: clamp(30px,10.25vw,40px); line-height: 1.15; letter-spacing: -.035em; }
+  .heroLead { margin-top: 0; font-size: 18px; line-height: 24px; }
   .heroDemo { padding-inline: 16px; margin-top: 25px; padding-bottom: 40px; }
   .heroStage { display: flex; flex-direction: column; align-items: center; }
   .heroAssistant { position: relative; top: auto; left: auto; transform: none; width: calc(100% - 27px); max-width: 440px; padding: 0; }
   .heroWhatsapp { top: -28px; left: -8px; width: 126px; max-width: 36%; }
   .heroSpeakers { width: 100%; gap: 10px; padding: 0; margin-top: -38px; }
-  .heroSpeaker { width: calc(50% - 5px); }
+  .heroSpeaker { width: calc(50% - 5px); aspect-ratio: 1.1282; }
   .heroFade { height: 20%; }
   .heroControls { position: relative; left: auto; bottom: auto; transform: none; margin-top: -14px; width: 208px; height: 42px; gap: 12px; }
   .heroControls img { width: 26px; height: 26px; }
   .steps { grid-template-columns: minmax(0,1fr); max-width: 520px; margin-inline: auto; gap: 56px; }
   .step:not(:last-child)::after { display: none; }
-  .featureSection { padding: 30px 20px; }
+  .featureSection { padding: 28px 20px; }
   .featureSection:has(#block-assistant) { padding-top: 50px; }
   .featureSection:has(#block-chat) { padding-bottom: 50px; }
-  .featureRow { grid-template-columns: minmax(0,1fr); gap: 40px; max-width: 540px; }
+  .featureRow { grid-template-columns: minmax(0,1fr); gap: 32px; max-width: none; padding-inline: 0; }
+  .featureCopy { max-width: none; }
+  .featureArt { max-width: none; }
   .featureReversed .featureCopy, .featureReversed .featureArt { grid-column: auto; grid-row: auto; }
   .featureArt { order: 2; }
 }
@@ -123,7 +127,7 @@
 /* Original dot texture and vertical metric stack on phones. */
 .metricsSection { background: #fff; padding: 0 40px 100px; }
 .metricsFrame { position: relative; max-width: 1280px; margin: auto; padding: 8px; border-radius: 30px; background: rgb(255 255 255 / 70%); box-shadow: 0 2px 24px -12px rgb(15 23 42 / 18%); }
-.metricsPanel { position: relative; isolation: isolate; overflow: hidden; border: 1px solid #ededed; border-radius: 20px; padding: 34px; }
+.metricsPanel { position: relative; isolation: isolate; overflow: hidden; border: 1px solid #ededed; border-radius: 20px; padding: 40px 34px; }
 .metricsTexture { position: absolute; inset: 0; z-index: -1; background: url("/landing/metrics-grid.webp") center / cover; opacity: .5; }
 .metricsGrid { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: 24px; }
 .metric { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; width: 220px; min-width: 0; }
@@ -132,13 +136,13 @@
 .stepImage { position: relative; aspect-ratio: 1.25; overflow: hidden; border-radius: 20px; background: #cfe6fb; }
 @media (max-width: 809px) {
   .metricsSection { padding: 0 20px 50px; }
-  .metricsGrid { flex-direction: column; gap: 28px; }
-  .metric { width: 100%; gap: 12px; }
+  .metricsGrid { flex-direction: column; gap: 51px; }
+  .metric { width: 100%; min-height: 144px; gap: 12px; }
   .metric > span:first-of-type { font-size: 36px; line-height: 60px; }
-  .metricsPanel { padding: 28px 24px; }
+  .metricsPanel { padding: 40px 34px; }
   .metricsDivider { display: none; }
   .stepsSection { padding: 50px 20px; }
-  .stepHeading { flex-direction: row; align-items: center; gap: 12px; }
+  .stepHeading { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
 
 .faqAnswer { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 400ms cubic-bezier(.12,.23,.5,1), opacity 400ms ease; }
@@ -167,19 +171,35 @@
 @media (min-width: 640px) { .plansGrid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (min-width: 1200px) { .plansGrid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 
-/* Mobile artwork keeps a phone-sized composition on wider/narrower panels.
-   Framer's 390px view renders step art at 335px; don't stretch it to 520px
-   when the mobile breakpoint is previewed in a wider browser panel. */
+/* Match the published Framer container rhythm without changing content/artwork. */
+.shell section[aria-labelledby="voices-title"] { padding-block: 100px; }
+.shell section[aria-labelledby="voices-title"] > div { max-width: 1280px; margin-inline: auto; }
+.shell section[aria-labelledby="voices-title"] > div:nth-child(2) { margin-top: 40px; }
+.shell section[aria-labelledby="voices-title"] ul { padding-inline: 0; }
+.shell section[aria-labelledby="voices-title"] li { width: 569px; max-width: 100%; padding: 28px 32px 30px; gap: 16px; }
+.shell section[aria-labelledby="plans-title"] > div > div:last-child { max-width: 1360px; padding: 100px 40px; }
+.shell section[aria-labelledby="faq-title"] { padding: 100px 40px 46px; }
+.shell section[aria-labelledby="faq-title"] > div { gap: 56px; }
+.shell section[aria-labelledby="faq-title"] ul { gap: 20px; }
+.closingSection { padding-bottom: 100px; }
+@media (max-width: 1199px) and (min-width: 810px) {
+  .featureRow { padding-inline: 0; }
+}
 @media (max-width: 809px) {
-  .steps { max-width: 360px; }
-  /* Keep each illustration and its caption on one visual centre line. */
-  .step { text-align: center; }
-  .stepHeading { justify-content: center; }
-  .stepHeading h3 { font-size: 22px; line-height: 1.3; }
-  .step > p { max-width: 34ch; margin-inline: auto; }
-  .featureArt { max-width: 360px; }
-  .heroStage { max-width: 390px; margin-inline: auto; }
-  .heroAssistant { max-width: 360px; }
-  .heroDemo { margin-top: 48px; }
-  .heroWhatsapp { width: 176px; max-width: 50%; top: -48px; left: -10px; }
+  .steps { max-width: none; }
+  .step { text-align: start; }
+  .step > p { padding-inline-start: 16px; }
+  .heroStage { margin-inline: auto; }
+  /* Keep the supplied phone artwork proportional instead of scaling it
+     into a tablet-sized card at the wider end of the mobile breakpoint. */
+  .heroAssistant { max-width: 356px; }
+  .heroDemo { margin-top: 33px; padding-bottom: 12px; }
+  .heroWhatsapp { width: 176px; max-width: 50%; top: -63px; left: -36px; }
+  .shell section[aria-labelledby="voices-title"] { padding: 50px 20px; }
+  .shell section[aria-labelledby="voices-title"] > div { padding-inline: 0; }
+  .shell section[aria-labelledby="voices-title"] li { width: 320px; padding: 22px; }
+  .shell section[aria-labelledby="plans-title"] > div > div:last-child { padding: 100px 20px 50px; }
+  .shell section[aria-labelledby="faq-title"] { padding: 50px 20px 46px; }
+  .shell section[aria-labelledby="faq-title"] > div { gap: 32px; }
+  .closingSection { padding-bottom: 50px; }
 }
