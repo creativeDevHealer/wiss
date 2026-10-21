@@ -528,7 +528,7 @@ export async function finalizeBotCapture(
         log.warn("recording too large to store", { session_id: session.id, bytes });
         return null;
       });
-    if (stored) return storeRecording(session, stored, mime, recording.recordingId, snapshot, provider, options.provenance ?? null);
+    if (stored) return storeRecording(session, stored, mime, recording.recordingId, snapshot, provider, options.provenance ?? null, completedAt);
   }
 
   if (!snapshot || snapshot.segments === 0) {
@@ -547,7 +547,7 @@ export async function finalizeBotCapture(
   // Tenant predicate: the session id and workspace from the row being finalised.
   const moved = await withServiceTx(async (db) => {
     const row = await transition(db, session.id, [...IN_MEETING], "captured", {
-      ended_at: new Date(),
+      ended_at: completedAt,
       provider_transcript_key: snapshot.key,
       transcript_provenance: {
         source: "provider_transcript",
@@ -578,6 +578,7 @@ async function storeRecording(
   snapshot: { key: string; segments: number } | null,
   provider: string,
   provenance: Record<string, unknown> | null,
+  completedAt: Date,
 ): Promise<string> {
   // Tenant predicate: the session id and workspace from the row being finalised.
   const moved = await withServiceTx(async (db) => {
@@ -585,7 +586,8 @@ async function storeRecording(
       media_key: stored.key,
       media_bytes: stored.bytes,
       media_sha256: stored.sha256,
-      ended_at: new Date(),
+      // Media transfer/processing can finish minutes after the bot departed.
+      ended_at: completedAt,
       has_video: mime.startsWith("video/"),
       // The interim snapshot stands when the final fetch returned nothing.
       provider_transcript_key: snapshot?.key ?? session.provider_transcript_key ?? undefined,

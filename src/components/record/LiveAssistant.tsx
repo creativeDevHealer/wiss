@@ -473,6 +473,9 @@ export function LiveAssistant({
       {/* Small window, so the header carries the name, whether the stream is
           live, and the three things you can do to the panel — nothing else. */}
       <header className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
+        <Link href="/assistant#assistant-instructions" target="_blank" rel="noopener noreferrer" className="order-last text-[0.6875rem] text-[var(--accent-brand)] underline underline-offset-2">
+          {t("cap.assistant.quick.configure")}
+        </Link>
         <div className={`flex min-w-0 flex-1 items-center gap-2 ${floating ? "basis-32" : ""}`}>
           {floating ? (
             <BrandMark size={28} />

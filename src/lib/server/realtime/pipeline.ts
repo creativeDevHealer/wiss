@@ -1,4 +1,5 @@
 import "server-only";
+import { assistantObjective } from "@/lib/assistant-defaults";
 import { withUser } from "../db";
 import { problem, ProblemError } from "../problem";
 import { assertSessionOwner } from "../sessions";
@@ -536,7 +537,7 @@ async function produce(
         meeting_type: describeMeetingType(ctx.profile.meetingType, ctx.profile.customMeetingType),
         business_context: ctx.profile.businessContext || "(not provided)",
         company: ctx.company,
-        objective: ctx.profile.objective || "(not provided)",
+        objective: assistantObjective(ctx.profile.objective),
         style: describeStyle(ctx.profile.style),
         knowledge: kb.knowledge,
         trigger_description: opts.description ?? TRIGGER_DESCRIPTION[opts.trigger],
