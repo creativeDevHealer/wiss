@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { currentPrincipal } from "@/lib/server/auth";
 import { env } from "@/lib/server/env";
+import { log } from "@/lib/server/log";
 import { adminEmailAllowed, parseAdminEmails } from "@/lib/server/admin/access";
 import AdminDashboard from "./AdminDashboard";
 
@@ -23,7 +24,16 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
   const principal = await currentPrincipal();
-  if (!principal || !adminEmailAllowed(principal.email, parseAdminEmails(env.adminEmails))) {
+  const allowlist = parseAdminEmails(env.adminEmails);
+  if (!principal || !adminEmailAllowed(principal.email, allowlist)) {
+    // Operator log, not a user message: "why can't I get in" is the first
+    // question this page will ever be asked, and the 404 deliberately says
+    // nothing. The email names the signed-in account, never the allowlist.
+    log.warn("admin: access refused", {
+      signed_in: !!principal,
+      email: principal?.email ?? null,
+      allowlist_size: allowlist.length,
+    });
     notFound();
   }
   return <AdminDashboard adminEmail={principal.email} />;
