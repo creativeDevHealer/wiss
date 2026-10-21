@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ListChecks, RotateCw } from "@/components/icons";
 import { TasksRouteLoading } from "@/components/skeletons/routes";
@@ -123,7 +124,6 @@ export default function TasksPage() {
   }
 
   async function patch(task: TaskItem, p: Patch) {
-    const before = rows;
     const ownerName =
       p.owner_participant_id !== undefined
         ? (participants[task.sessionId ?? ""]?.find((x) => x.id === p.owner_participant_id)?.displayName ?? null)
@@ -135,12 +135,11 @@ export default function TasksPage() {
       ...(p.due_date !== undefined ? { dueDate: p.due_date } : {}),
       ...(p.status ? { status: p.status } : {}),
     };
-    // A status change moves the item out of this view; everything else updates in place.
-    setRows((r) => r && (next.status !== status ? r.filter((x) => x.id !== task.id) : r.map((x) => (x.id === task.id ? next : x))));
     try {
       await api(`/action-items/${task.id}`, { method: "PATCH", json: p });
+      // Move between groups only after confirmation; a failed save keeps its editor.
+      setRows((r) => r && (next.status !== status ? r.filter((x) => x.id !== task.id) : r.map((x) => (x.id === task.id ? next : x))));
     } catch (err) {
-      setRows(before);
       setError(t(patchErrorKey(err)));
       throw err;
     }
@@ -171,6 +170,14 @@ export default function TasksPage() {
   if (rows === null && !failed) return <TasksRouteLoading />;
 
   const exportQuery = `status=${status}${scope === "me" ? "&owner=me" : ""}`;
+
+  const meetingGroups = new Map<string, TaskItem[]>();
+  for (const task of rows ?? []) {
+    const key = task.sessionId ?? task.id;
+    const group = meetingGroups.get(key);
+    if (group) group.push(task);
+    else meetingGroups.set(key, [task]);
+  }
 
   return (
     <>
@@ -211,7 +218,7 @@ export default function TasksPage() {
           </p>
         ) : null}
 
-        <section className="surface overflow-hidden p-4">
+        <section className="surface p-4">
           {failed ? (
             <EmptyState
               icon={<RotateCw size={22} />}
@@ -236,20 +243,24 @@ export default function TasksPage() {
               description={status === "open" ? t("mtg.tasks.emptyOpenBody") : t("mtg.tasks.emptyOtherBody")}
             />
           ) : (
-            <ul className="space-y-2.5">
-              {rows.map((task) => (
-                <ActionItemRow
-                  key={task.id}
-                  item={task}
-                  participants={task.sessionId ? (participants[task.sessionId] ?? null) : null}
-                  onNeedParticipants={() => task.sessionId && void needParticipants(task.sessionId)}
-                  canWrite
-                  onPatch={(p) => patch(task, p)}
-                  onDelete={() => void remove(task)}
-                  meetingHref={`/meetings/${task.sessionId}${task.sourceUtteranceId ? `?u=${task.sourceUtteranceId}` : ""}`}
-                />
+            <div className="space-y-6">
+              {[...meetingGroups].map(([sessionId, tasks]) => (
+                <section key={sessionId} aria-label={tasks[0].sessionTitle || t("mtg.common.meeting")}>
+                  <h2 className="border-b border-[var(--line)] pb-2 text-sm font-semibold">
+                    <Link href={`/meetings/${sessionId}`} className="text-[var(--accent-brand)] hover:underline">
+                      <bdi>{tasks[0].sessionTitle || t("mtg.common.meeting")}</bdi>
+                    </Link>
+                  </h2>
+                  <ul>
+                    {tasks.map(task => <ActionItemRow key={task.id} item={task}
+                      participants={task.sessionId ? (participants[task.sessionId] ?? null) : null}
+                      onNeedParticipants={() => task.sessionId && void needParticipants(task.sessionId)}
+                      canWrite onPatch={p => patch(task, p)} onDelete={() => void remove(task)}
+                      meetingHref={task.sourceUtteranceId ? `/meetings/${task.sessionId}?u=${task.sourceUtteranceId}` : undefined} />)}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           )}
           {cursor ? (
             <div className="mt-3 border-t border-[var(--line)] pt-3 text-center">
