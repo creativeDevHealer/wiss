@@ -17,7 +17,8 @@ import { POST_skribbyWebhook } from "../../src/lib/server/api/skribby-webhook";
 import { encryptSecret } from "../../src/lib/server/crypto";
 import { env } from "../../src/lib/server/env";
 import { QUEUES } from "../../src/lib/server/jobs";
-import { captureHandlers } from "../../src/lib/server/workers/capture";
+import { captureHandlers, finalizeBotCapture } from "../../src/lib/server/workers/capture";
+import type { SessionRow } from "../../src/lib/server/sessions";
 import { ownerZoomToken } from "../../src/lib/server/zoom-tokens";
 import { jsonBody, rejection, withFetch, type Route } from "./harness";
 
@@ -618,6 +619,49 @@ async function withDatabase(answer: (sql: string, params: readonly unknown[]) =>
   pools.service = pool;
   try { await run(); } finally { Object.assign(pools, before); }
 }
+
+test("a completed meeting with an empty video transfer keeps its final transcript after grace, exactly once", async () => {
+  for (const [graceOver, hasTranscript] of [[true, true], [false, true], [true, false]]) {
+    const session = {
+      id: SESSION, workspace_id: WORKSPACE, owner_user_id: OWNER, status: "capturing",
+      external_bot_id: ID, live_transcript_enabled: false,
+      provider_completed_at: new Date(Date.now() - (graceOver ? env.botRecordingGraceSeconds + 60 : 30) * 1000),
+    } as SessionRow;
+    let queued = 0;
+    let provenance = "";
+    await withDatabase((sql, params) => {
+      if (sql.startsWith("update app.sessions set status")) {
+        provenance = JSON.stringify(params);
+        return [{ ...session, status: "captured" }];
+      }
+      if (sql.startsWith("insert into jobs.queue")) { queued++; return [{}]; }
+      return [];
+    }, async () => {
+      await withFetch([
+        detail({ status: "finished", video: true, recording_url: "https://media.example.test/long.webm",
+          transcript: hasTranscript ? [{ transcript: "Dana will send the proposal.", start: 1, end: 3, speaker_name: "Dana" }] : [],
+        }),
+        // A declared large file whose transfer supplies no bytes. The upload
+        // must not be mistaken for a saved video or block the notes forever.
+        { method: "GET", url: "https://media.example.test/long.webm", response: { chunks: [], headers: { "content-length": "359544068", "content-type": "video/webm" } } },
+        { method: "POST", url: "https://storage.example.test/storage/v1/upload/resumable", response: { status: 201, headers: { location: "https://storage.example.test/upload/empty" } } },
+        { method: "DELETE", url: "https://storage.example.test/storage/v1/object/media-raw", response: { json: [] } },
+        { method: "POST", url: `https://storage.example.test/storage/v1/object/media-raw/${WORKSPACE}/${SESSION}/provider-transcript.json`, response: { json: {} } },
+      ], async () => {
+        if (graceOver && hasTranscript) {
+          assert.equal(await finalizeBotCapture(session), "captured:provider_transcript");
+          await finalizeBotCapture({ ...session, status: "captured" });
+          assert.equal(queued, 1);
+          assert.match(provenance, /recording_transfer_empty/);
+          assert.ok(!provenance.includes("capture.webm"), "no nonexistent video is adopted");
+        } else {
+          await assert.rejects(finalizeBotCapture(session), /zero-length/);
+          assert.equal(queued, 0, "retry before grace or without a durable transcript");
+        }
+      });
+    });
+  }
+});
 
 const deliver = (payload: unknown, options: { timestamp?: string; signature?: string; id?: string } = {}) => {
   const raw = JSON.stringify(payload);
