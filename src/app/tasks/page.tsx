@@ -124,21 +124,14 @@ export default function TasksPage() {
   }
 
   async function patch(task: TaskItem, p: Patch) {
-    const ownerName =
-      p.owner_participant_id !== undefined
-        ? (participants[task.sessionId ?? ""]?.find((x) => x.id === p.owner_participant_id)?.displayName ?? null)
-        : task.ownerName;
-    const next: TaskItem = {
-      ...task,
-      ...(p.text !== undefined ? { text: p.text } : {}),
-      ...(p.owner_participant_id !== undefined ? { ownerParticipantId: p.owner_participant_id, ownerName } : {}),
-      ...(p.due_date !== undefined ? { dueDate: p.due_date } : {}),
-      ...(p.status ? { status: p.status } : {}),
-    };
     try {
-      await api(`/action-items/${task.id}`, { method: "PATCH", json: p });
-      // Move between groups only after confirmation; a failed save keeps its editor.
-      setRows((r) => r && (next.status !== status ? r.filter((x) => x.id !== task.id) : r.map((x) => (x.id === task.id ? next : x))));
+      const saved = await api<TaskRow>(`/action-items/${task.id}`, { method: "PATCH", json: p });
+      const next = toTask(saved);
+      // The server resolves participant identity and the resulting "mine" scope.
+      // Apply its canonical row only after confirmation so failed edits stay open.
+      setRows((r) => r && (next.status !== status || (scope === "me" && !next.mineReason)
+        ? r.filter((x) => x.id !== task.id)
+        : r.map((x) => (x.id === task.id ? next : x))));
     } catch (err) {
       setError(t(patchErrorKey(err)));
       throw err;
