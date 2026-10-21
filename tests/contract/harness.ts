@@ -14,6 +14,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { artifactTransport } from "../../src/lib/server/adapters/artifact-http";
 
 // Captured at import, before any test patches them.
 const realFetch = globalThis.fetch;
@@ -75,6 +76,7 @@ export interface FetchMock {
 let active: FetchMock | null = null;
 
 export function mockFetch(routes: Route[]): FetchMock {
+  const realArtifactFetch = artifactTransport.fetch;
   if (active) throw new Error("[contract] mockFetch is already installed; restore the previous mock first");
   const calls: RecordedCall[] = [];
   const unmatched: string[] = [];
@@ -106,6 +108,7 @@ export function mockFetch(routes: Route[]): FetchMock {
   };
 
   globalThis.fetch = fake as typeof fetch;
+  artifactTransport.fetch = fake as typeof artifactTransport.fetch;
   let restored = false;
   const mock: FetchMock = {
     calls,
@@ -114,6 +117,7 @@ export function mockFetch(routes: Route[]): FetchMock {
       if (!restored) {
         restored = true;
         globalThis.fetch = realFetch;
+        artifactTransport.fetch = realArtifactFetch;
         active = null;
       }
       if (unmatched.length) {
