@@ -50,7 +50,7 @@
 .step { position: relative; min-width: 0; }
 .stepHeading { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 20px; }
 /* The hand-drawn connectors between the original three cards. */
-.step:not(:last-child)::after { pointer-events: none; content: ""; position: absolute; inset-inline-end: -55px; top: 14%; width: 64px; height: 34px; background: url("/landing/step-arrow.svg") center / contain no-repeat; z-index: 1; }
+.step:not(:last-child)::after { pointer-events: none; content: ""; position: absolute; inset-inline-end: -48px; top: 30%; width: 48px; height: 43px; background: url("/landing/step-arrow.svg") center / contain no-repeat; z-index: 1; }
 .shell[dir="ltr"] .step::after { transform: scaleX(-1); }
 .featureRow { max-width: 1280px; margin-inline: auto; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: center; gap: clamp(32px,5vw,64px); }
 .featureCopy { min-width: 0; max-width: 520px; }
@@ -101,3 +101,5 @@
 .footerCurtainLight { background: #e1e4ec; transition-duration: 400ms; }
 .footerReveal[data-curtain="active"] .footerCurtain { display: block; }
 @media (prefers-reduced-motion: reduce) { .footerReveal[data-curtain="active"] .footerCurtain { display: none; } }
+
+.step:nth-child(2)::after { background-image: url("/landing/step-arrow-curved.svg"); }
