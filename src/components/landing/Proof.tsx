@@ -80,7 +80,7 @@ export function Testimonials() {
           className="flex snap-x snap-mandatory gap-5 overflow-x-auto px-4 pb-3 sm:px-10 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {QUOTES.map((key) => (
-            <li
+            <li data-reveal
               key={key}
               className="flex w-[86%] shrink-0 snap-start flex-col gap-5 rounded-[20px] bg-[var(--surface)] px-8 py-9 shadow-[0_18px_40px_-30px_rgba(15,23,42,0.6)] sm:w-[calc((100%-1.25rem)/2)] lg:w-[calc((100%-2.5rem)/3.15)]"
             >
@@ -157,7 +157,7 @@ export function Pricing() {
             over a dark page (see .bg-clouds in globals.css). */}
         <div aria-hidden className="absolute inset-0 -z-10 bg-[image:var(--clouds-scrim)]" />
         <div className="mx-auto max-w-[1280px] px-4 py-14 sm:px-10 lg:py-20">
-          <h2
+          <h2 data-reveal
             id="plans-title"
             className="text-center text-[2rem] leading-[1.18] tracking-[-0.02em] text-[var(--landing-panel-ink)] sm:text-[2.5rem] lg:text-[3rem]"
           >
@@ -205,7 +205,7 @@ export function Faq() {
             className="-z-20 object-cover object-center"
           />
           <div aria-hidden className="absolute inset-0 -z-10 bg-[image:var(--clouds-scrim)]" />
-          <h2
+          <h2 data-reveal
             id="faq-title"
             className="text-[2rem] leading-[1.18] tracking-[-0.02em] text-[var(--landing-panel-ink)] sm:text-[2.5rem] lg:text-[3rem]"
           >
@@ -219,7 +219,7 @@ export function Faq() {
           {QUESTIONS.map((key) => {
             const isOpen = open === key;
             return (
-              <li key={key} className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)]">
+              <li data-reveal key={key} className="rounded-[16px] border border-[var(--line)] bg-[var(--surface)]">
                 <h3>
                   <button
                     type="button"
@@ -259,7 +259,7 @@ export function FinalCta() {
         />
         <div aria-hidden className="absolute inset-0 -z-10 bg-[image:var(--clouds-scrim)]" />
         <div className="flex w-full flex-col items-center gap-7 sm:w-[46%]">
-          <h2
+          <h2 data-reveal
             id="closing-title"
             className="text-center text-[2rem] leading-[1.18] tracking-[-0.02em] text-[var(--landing-panel-ink)] sm:text-[2.5rem] lg:text-[3rem]"
           >

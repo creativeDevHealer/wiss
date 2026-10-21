@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LocaleSwitch } from "@/components/auth/LocaleSwitch";
 import styles from "@/components/landing/Landing.module.css";
 import { LandingHero } from "@/components/landing/Hero";
 import { FeatureBlocks, Metrics, Steps } from "@/components/landing/Sections";
 import { Faq, FinalCta, Pricing, Testimonials } from "@/components/landing/Proof";
+import { useLandingMotion } from "./useLandingMotion";
 import { LandingFooter } from "@/components/landing/Footer";
 import { BrandLockup } from "@/lib/brand";
 import { useStore } from "@/lib/store";
@@ -25,6 +26,8 @@ import { useT } from "@/lib/i18n/client";
 
 export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolean }) {
   const t = useT();
+  const shell = useRef<HTMLDivElement>(null);
+  useLandingMotion(shell);
   const router = useRouter();
   const { ready, signedIn } = useStore();
   const [scrolled, setScrolled] = useState(false);
@@ -41,7 +44,7 @@ export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolea
   }, [ready, signedIn, router, redirectSignedIn]);
 
   return (
-    <div className={`${styles.shell} relative min-h-dvh bg-[var(--page)] text-[var(--ink)]`}>
+    <div ref={shell} className={`${styles.shell} relative min-h-dvh bg-[var(--page)] text-[var(--ink)]`}>
       {/* The header floats over the hero's sky rather than sitting above it, so
           it carries the hero's pinned light colours (see LandingHero) instead
           of the theme's. */}

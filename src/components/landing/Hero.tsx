@@ -50,7 +50,7 @@ export function LandingHero() {
         {/* The accuracy badge, held between two laurel branches. The white blur
             behind it is what lifts it off the clouds; the pill itself is
             barely tinted glass. */}
-        <div className="relative">
+        <div data-reveal className="relative">
           <div aria-hidden className="absolute -inset-x-10 -inset-y-2 bg-white blur-[46px]" />
           <div
             aria-hidden
@@ -64,13 +64,13 @@ export function LandingHero() {
           </p>
         </div>
 
-        <h1 className="mt-7 max-w-[795px] text-balance text-center text-[2.25rem] leading-[1.15] tracking-[-0.03em] text-[#4d6df2] sm:mt-9 sm:text-[3rem] lg:text-[4rem]">
-          {t("landing.heroLine1")}
+        <h1 data-reveal className="mt-7 max-w-[795px] text-balance text-center text-[2.25rem] leading-[1.15] tracking-[-0.03em] text-[#4d6df2] sm:mt-9 sm:text-[3rem] lg:text-[4rem]">
+          {t("landing.heroLine1").split(" ").map((word, i) => <span key={i} data-hero-word style={{ animationDelay: `${i * 70}ms` }}>{word}{" "}</span>)}
           <br />
-          <span className="text-[#30325b]">{t("landing.heroLine2")}</span>
+          <span className="text-[#30325b]">{t("landing.heroLine2").split(" ").map((word, i) => <span key={i} data-hero-word style={{ animationDelay: `${(i + 3) * 70}ms` }}>{word}{" "}</span>)}</span>
         </h1>
 
-        <p className="mt-5 max-w-[480px] text-center text-[1rem] leading-[25px] text-[#292a4b]/75 sm:mt-8 sm:text-[1.125rem]">
+        <p data-reveal className="mt-5 max-w-[480px] text-center text-[1rem] leading-[25px] text-[#292a4b]/75 sm:mt-8 sm:text-[1.125rem]">
           {t.rich("landing.heroSub", {})}
         </p>
 
@@ -85,6 +85,7 @@ export function LandingHero() {
           text runs in the reading direction of its words. */}
       <div
         dir="ltr"
+        data-reveal
         role="img"
         aria-label={t("landing.mock.label")}
         className="relative mx-auto mt-10 w-full max-w-[1280px] px-4 pb-8 sm:px-10 lg:mt-16 lg:pb-0"
