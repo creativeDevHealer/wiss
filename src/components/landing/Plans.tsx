@@ -3,7 +3,7 @@
 import { useState } from "react";
 import styles from "./Landing.module.css";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
-import { CREDITS_PER_MINUTE, ENTERPRISE_YEARLY_PER_MONTH, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
+import { CREDITS_PER_MINUTE, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import { CheckMark, CtaLink } from "./Shared";
@@ -16,9 +16,7 @@ import { CheckMark, CtaLink } from "./Shared";
  * Every figure a customer can buy comes from the live plan rows (usePlans), the
  * same numbers enforcement reads, so the landing cannot drift from what is
  * charged (C6; lib/plans.ts explains why a price written here would be a second
- * list). Free is the trial row — the tier every workspace starts on. The one
- * figure not read from a row is Enterprise's, and ENTERPRISE_YEARLY_PER_MONTH
- * (lib/plans.ts) says why that is not a second list.
+ * list). Free is the trial row — the tier every workspace starts on. Enterprise is quoted individually and has no fixed checkout price.
  *
  * A yearly price is never shown as though it were a monthly commitment: its
  * card names it "a month, billed yearly" and states the year's actual charge.
@@ -170,12 +168,9 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
   views.push({
     key: "enterprise",
     name: t("plat.plans.enterprise.name"),
-    price: money(ENTERPRISE_YEARLY_PER_MONTH),
-    // Annual only, whichever cycle the toggle shows.
-    period: t("plat.pricing.perMonthYearly"),
-    note: `${t("plat.pricing.yearTotal", { total: money(ENTERPRISE_YEARLY_PER_MONTH * 12) ?? "" })} · ${t(
-      "plat.pricing.annualOnly",
-    )}`,
+    price: t("plat.plans.enterprise.customPrice"),
+    period: null,
+    note: null,
     lines: [
       t("plat.plans.enterprise.everythingIn", { plan: planName("business", null, t.locale) ?? "Business" }),
       t("plat.plans.enterprise.tailored"),

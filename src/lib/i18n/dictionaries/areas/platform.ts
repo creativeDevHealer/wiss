@@ -90,7 +90,7 @@ export const platformHe = {
         tagline: "למשתמש יחיד / פרילנסר",
         cta: "שדרגו ל־Pro",
         highlights: {
-          h1: "{hours} שעות תמלול בחודש",
+          h1: "{hours} שעות תמלול בחודש לכל הצוות",
           h2: "כל מה שבמסלול החינמי, וסיכומים לוואטסאפ ולמייל",
           h3: "לוחש AI בזמן הפגישה",
           h4: "הקלטת אודיו עד {length}",
@@ -118,6 +118,7 @@ export const platformHe = {
     enterprise: {
       name: "אנטרפרייז",
       tagline: "לארגונים עם צרכים מותאמים",
+      customPrice: "מחיר מותאם",
       cta: "דברו איתנו",
       everythingIn: "כל מה שבמסלול {plan}",
       tailored: "הצעה מותאמת לארגון",
@@ -127,6 +128,7 @@ export const platformHe = {
     heading: "בחרו חבילה",
     moreFeatures: "כל מה שכלול",
     currentPlan: "חבילה נוכחית: {plan}",
+    existingPriceNote: "מחיר המנוי שלך מופיע בהגדרות החיוב.",
     cancelled: "התשלום בוטל ולא חויבתם. אפשר לבחור שוב בכל עת.",
     cycleSavingUpTo: "עד {percent}% הנחה",
     popular: "מומלץ",
@@ -1061,7 +1063,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         tagline: "For individuals / freelancers",
         cta: "Upgrade to Pro",
         highlights: {
-          h1: "{hours} transcription hours a month",
+          h1: "{hours} transcription hours a month for the whole team",
           h2: "Everything in Free, plus summaries to WhatsApp and email",
           h3: "AI whisperer during the meeting",
           h4: "Audio recording up to {length}",
@@ -1089,6 +1091,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     enterprise: {
       name: "Enterprise",
       tagline: "For organisations with their own needs",
+      customPrice: "Custom pricing",
       cta: "Talk to us",
       everythingIn: "Everything in {plan}",
       tailored: "A plan shaped around your organisation",
@@ -1098,6 +1101,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     heading: "Choose a plan",
     moreFeatures: "Everything included",
     currentPlan: "Current plan: {plan}",
+    existingPriceNote: "Your subscription price is shown in billing settings.",
     cancelled: "Checkout was cancelled and you weren't charged. You can choose again any time.",
     cycleSavingUpTo: "Save up to {percent}%",
     popular: "Recommended",

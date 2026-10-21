@@ -65,6 +65,7 @@ interface SubPayload {
     trial_end: string | null;
     extra_seats: number;
     has_billing_account: boolean;
+    recurring_amount_agorot: number | null;
   } | null;
   trial_eligible: boolean;
   billing_configured: boolean;
@@ -372,7 +373,8 @@ function SubscriptionCard({ state, plan }: { state: ReturnType<typeof useLoad<Su
   const until = s?.trial_end && trialing ? s.trial_end : s?.current_period_end;
   const date = (iso: string) => formatIsraelDate(iso, t.locale);
   const untilText = () => (until ? date(until) : t("plat.billing.subscription.periodEnd"));
-  const perMonth = plan && s && live ? planPrice(plan, s.interval === "annual" ? "annual" : "monthly") : null;
+  const perMonth = s && live && s.recurring_amount_agorot != null
+    ? s.recurring_amount_agorot / (s.interval === "annual" ? 12 : 1) : null;
 
   async function act(path: "cancel" | "resume") {
     if (path === "cancel") {

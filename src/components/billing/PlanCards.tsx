@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { Check, TriangleAlert } from "@/components/icons";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { ENTERPRISE_YEARLY_PER_MONTH, freePlanLines, planCopy, planHighlights, planName, type PlanAccent } from "@/lib/plans";
+import { freePlanLines, planCopy, planHighlights, planName, type PlanAccent } from "@/lib/plans";
 import { annualSaving, bestAnnualSaving, formatAgorot, hasFeature, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
 import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { useT } from "@/lib/i18n/client";
@@ -459,7 +459,7 @@ function PlanCard({
       }
       action={action}
       actionNote={
-        trialDays && !current && perMonth !== null
+        current ? t("plat.pricing.existingPriceNote") : trialDays && perMonth !== null
           ? trialDays === 7
             ? t("plat.pricing.weekFreeNote")
             : t("plat.pricing.trialNote", { days: trialDays })
@@ -469,10 +469,9 @@ function PlanCard({
   );
 }
 
-/** Enterprise: annual only, whichever cycle is shown, and bought by talking to us. */
+/** Enterprise is individually quoted; no fixed price or billing cycle is promised. */
 function EnterpriseCard({ headingLevel, onChoose }: Pick<PlanCardOptions, "headingLevel" | "onChoose">) {
   const t = useT();
-  const money = (agorot: number) => formatAgorot(agorot, t.locale) ?? "";
   return (
     <CardFrame
       accent="slate"
@@ -480,17 +479,7 @@ function EnterpriseCard({ headingLevel, onChoose }: Pick<PlanCardOptions, "headi
       name={t("plat.plans.enterprise.name")}
       tagline={t("plat.plans.enterprise.tagline")}
       price={
-        <PriceBlock figure={money(ENTERPRISE_YEARLY_PER_MONTH)} period={t("plat.pricing.perMonthYearly")}>
-          <p className="mt-2 text-[0.75rem] leading-5 text-[var(--muted)]">
-            <bdi>
-              {t("plat.pricing.yearTotal", {
-                total: money(ENTERPRISE_YEARLY_PER_MONTH * 12),
-              })}
-            </bdi>
-            {" · "}
-            {t("plat.pricing.annualOnly")}
-          </p>
-        </PriceBlock>
+        <PriceBlock figure={t("plat.plans.enterprise.customPrice")} period="" />
       }
       lines={[
         t("plat.plans.enterprise.everythingIn", {
