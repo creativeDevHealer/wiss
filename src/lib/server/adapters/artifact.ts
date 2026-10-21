@@ -20,7 +20,14 @@ export async function downloadArtifact(url: string, timeoutMs = 120_000): Promis
   try { parsed = new URL(url); } catch { throw new BotError("internal_error", "invalid artifact URL", false); }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new BotError("internal_error", "invalid artifact URL", false);
   try {
-    const res = await fetch(parsed.href, { signal: AbortSignal.timeout(timeoutMs) });
+    // A signed recording URL can first answer before the provider finishes
+    // writing its body. Every retry must read the current object, rather than
+    // reuse a framework/CDN-cached empty response.
+    const res = await fetch(parsed.href, {
+      cache: "no-store",
+      headers: { "cache-control": "no-cache" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!res.ok) throw new BotError("internal_error", `artifact download ${res.status}`, true);
     return res;
   } catch (err) {

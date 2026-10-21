@@ -246,7 +246,7 @@ function supabaseDriver(): Driver {
         try {
           await pipeline(Readable.fromWeb(body as NodeWebReadableStream<Uint8Array>), createWriteStream(file, { flags: "wx", mode: 0o600 }));
           const size = (await stat(file)).size;
-          if (size === 0) throw problem.validation("Refusing to store a zero-length object.", { code: "media_empty" });
+          if (size === 0) throw problem.validation("Refusing a zero-length recording source while spooling an undeclared-length transfer.", { code: "media_empty" });
           const stored = Readable.toWeb(createReadStream(file)) as ReadableStream<Uint8Array>;
           try {
             await this.putStream(bucket, key, stored, contentType, size);
@@ -595,7 +595,7 @@ export async function putObjectStream(
   }
   if (bytes === 0 || (length !== null && bytes !== length)) {
     await getDriver().remove(bucket, [key]).catch(() => {});
-    if (bytes === 0) throw problem.validation("Refusing to store a zero-length object.", { code: "media_empty" });
+    if (bytes === 0) throw problem.validation(`Refusing a zero-length recording source (declared length: ${length ?? "unknown"}).`, { code: "media_empty" });
     throw new Error(`storage put ${bucket}/${key}: source ended at ${bytes} of ${length} bytes`);
   }
   return { bucket, key, bytes, sha256: hash.digest("hex") };
