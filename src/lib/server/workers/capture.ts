@@ -477,6 +477,7 @@ export async function finalizeBotCapture(
 
   const graceOver = options.force || Date.now() - completedAt.getTime() > env.botRecordingGraceSeconds * 1000;
   let tooLarge: { bytes: number; limit: string } | null = null;
+  let recordingEmpty = false;
   let recording: RecordingFetch;
   try {
     recording = await bot(session.external_bot_id).fetchRecording(session.external_bot_id, { allowAudioFallback: graceOver });
@@ -506,6 +507,17 @@ export async function finalizeBotCapture(
       ? putObjectStream(BUCKETS.raw, key, recording.stream, mime, { length: recording.bytes, maxBytes: env.recordingMaxBytes })
       : putObject(BUCKETS.raw, key, recording.body, mime))
       .catch((err: unknown) => {
+        // A completed provider can repeatedly return an empty transfer even
+        // though its final transcript is available. After the grace window,
+        // keep that durable transcript instead of trapping the meeting in
+        // capturing forever. Never mask storage/auth errors or accept an
+        // empty transcript, and never claim the video was saved.
+        if (graceOver && snapshot && snapshot.segments > 0 &&
+            err instanceof ProblemError && err.meta.code === "media_empty") {
+          recordingEmpty = true;
+          log.warn("recording transfer empty; using provider transcript", { session_id: session.id, provider });
+          return null;
+        }
         // Refused for its size: every later scan would download the same
         // bytes and be refused again. Fall back to the provider's transcript.
         if (!(err instanceof ObjectTooLargeError)) throw err;
@@ -538,7 +550,7 @@ export async function finalizeBotCapture(
       transcript_provenance: {
         source: "provider_transcript",
         provider,
-        reason: tooLarge ? "recording_too_large" : recording.state === "pending" ? "recording_not_ready" : "no_recording",
+        reason: tooLarge ? "recording_too_large" : recordingEmpty ? "recording_transfer_empty" : recording.state === "pending" ? "recording_not_ready" : "no_recording",
         service_provenance: options.provenance ?? null,
       },
     });
