@@ -214,3 +214,23 @@ test('out-of-window or invalid replies never contact Meta',async()=>{
     assert.equal(mock.calls.length,0);
   });
 });
+
+
+test("rich summary sends eight body fields and a separate URL button suffix", async () => {
+  await withFetch([{ method: "POST", url: ENDPOINT, response: { json: fixture("meta", "message-sent") } }], async mock => {
+    await whatsapp().sendTemplate({ ...MESSAGE, template: "meeting_summary_rich", variables: Array(8).fill("בדיקה"), urlButtonSuffix: "01M5DWAAYEX14Y2HSEKEN22A9K" });
+    const body = jsonBody<{template: {name: string; components: unknown[]}}>(mock.calls[0]);
+    assert.equal(body.template.name, "wiss_meeting_summary_v2");
+    assert.deepEqual(body.template.components[1], {type: "button", sub_type: "url", index: "0", parameters: [{type: "text", text: "01M5DWAAYEX14Y2HSEKEN22A9K"}]});
+  });
+});
+
+test("rich summary refuses missing or unsafe URL suffix and incorrect body arity without sending", async () => {
+  await withFetch([], async mock => {
+    for (const suffix of [undefined, "https://evil.test/", "../settings", "01M5DWAAYEX14Y2HSEKEN22A9K?share=public"]) {
+      await assert.rejects(whatsapp().sendTemplate({...MESSAGE, template: "meeting_summary_rich", variables: Array(8).fill("בדיקה"), urlButtonSuffix: suffix}), DeliveryError);
+    }
+    await assert.rejects(whatsapp().sendTemplate({...MESSAGE, template: "meeting_summary_rich", urlButtonSuffix: "01M5DWAAYEX14Y2HSEKEN22A9K"}), DeliveryError);
+    assert.equal(mock.calls.length, 0);
+  });
+});

@@ -544,7 +544,7 @@ export function verifySvixSignature(input: {
 // Proactive summaries always use templates. Command replies below are limited
 // to the customer-initiated service window.
 // ---------------------------------------------------------------------------
-export type WhatsappTemplate = "meeting_summary";
+export type WhatsappTemplate = "meeting_summary" | "meeting_summary_rich";
 
 export interface WhatsappTemplateMessage {
   /** E.164. Never logged. [FR-DLV-024] */
@@ -554,6 +554,8 @@ export interface WhatsappTemplateMessage {
   language?: Locale;
   /** Positional template variables, {{1}}…{{n}}. */
   variables: string[];
+  /** Meeting ULID appended to the approved https://app.wiss.co.il/meetings/ prefix. */
+  urlButtonSuffix?: string;
   idempotencyKey: string;
 }
 
@@ -613,6 +615,11 @@ function metaAdapter(): WhatsappAdapter {
   return {
     name: "meta",
     async sendTemplate(input) {
+      const rich = input.template === "meeting_summary_rich";
+      if (rich && (!env.whatsappTemplateRichSummary || input.variables.length !== 8 ||
+        !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(input.urlButtonSuffix ?? ""))) {
+        throw new DeliveryError("not_configured", "Rich summary template or meeting button is not configured correctly.", false);
+      }
       // No idempotency header: the Cloud API has none, and input.idempotencyKey
       // is not sent. Duplicates are held off on our side instead —
       // deliveries.idempotency_key is unique, so a summary reaches a number
@@ -629,13 +636,17 @@ function metaAdapter(): WhatsappAdapter {
           to: input.to.replace(/^\+/, ""),
           type: "template",
           template: {
-            name: env.whatsappTemplateSummary,
+            name: rich ? env.whatsappTemplateRichSummary : env.whatsappTemplateSummary,
             language: { code: input.language ?? env.whatsappTemplateLanguage },
             components: [
               {
                 type: "body",
                 parameters: input.variables.map((text) => ({ type: "text", text: templateParam(text) })),
               },
+              ...(rich ? [{
+                type: "button", sub_type: "url", index: "0",
+                parameters: [{ type: "text", text: input.urlButtonSuffix! }],
+              }] : []),
             ],
           },
         }),
@@ -669,6 +680,9 @@ function twilioAdapter(): WhatsappAdapter {
   return {
     name: "twilio",
     async sendTemplate(input) {
+      if (input.template === "meeting_summary_rich") {
+        throw new DeliveryError("not_configured", "Rich summary requires the approved Meta template.", false);
+      }
       const variables = Object.fromEntries(input.variables.map((v, i) => [String(i + 1), templateParam(v)]));
       const res = await post(
         "twilio",
