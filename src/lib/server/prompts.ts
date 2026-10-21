@@ -536,7 +536,7 @@ export const ACTION_ITEMS_SCHEMA = {
   },
 } as const;
 
-export const ACTION_ITEMS_VERSION = "extraction/action_items.v6";
+export const ACTION_ITEMS_VERSION = "extraction/action_items.v7";
 
 const ACTION_ITEMS = `
 Extract the commitments made in this meeting: things a specific person agreed to
@@ -552,7 +552,20 @@ trackable commitment; merge repeated promises for the same deliverable. Preserve
 explicit dependencies and uncertainty. Keep owner and due date in their dedicated
 fields; never turn an unresolved question or recommendation into an assigned task.
 
-Ownership rules, which matter more than coverage:
+Review the beginning, middle and end of the meeting before returning the list.
+A concrete request followed by an explicit acceptance (including a short "yes",
+"agreed", "I'll handle it", "סגור", or "נוסיף") is a commitment even when the
+request and acceptance are separate turns. Include its deliverable with a null
+owner if the accepting speaker cannot be identified. Uncertain ownership must
+not erase an otherwise clear commitment. A request with no acceptance, a merely
+possible feature, or an item explicitly deferred or rejected is not a commitment.
+Resolve later corrections and objections before deciding what was accepted.
+If a broad promise is repeated later with implementation details for the same
+problem, produce one action containing those details, not a second duplicate.
+Do not turn a suggested first-person implementation into a personal promise
+unless the conversational context actually establishes that commitment.
+
+Ownership rules:
 
 - Set owner_participant_id only when the transcript makes the owner unambiguous.
   If you are not confident, set it to null. A task attributed to the wrong person
