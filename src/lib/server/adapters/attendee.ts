@@ -64,7 +64,7 @@ const KNOWN_FIELDS = [
 export function looksLikeBot(name: string | null | undefined): boolean {
   const lower = (name ?? "").trim().toLowerCase();
   if (!lower) return false;
-  if (lower === env.botDisplayName.trim().toLowerCase()) return true;
+  if (lower === env.botDisplayName.trim().toLowerCase() || /^העוזר של\s+/u.test(lower)) return true;
   return lower.split(/[^\p{L}\p{N}]+/u).some((word) => BOT_KEYWORDS.includes(word));
 }
 

@@ -7,7 +7,7 @@ import type { Principal } from "../../src/lib/server/auth";
 import { withUser } from "../../src/lib/server/db";
 import { readOwnedSession, type SessionRow } from "../../src/lib/server/sessions";
 import { ProblemError } from "../../src/lib/server/problem";
-import { bot } from "../../src/lib/server/adapters/bot";
+import { bot, botDisplayNameFor } from "../../src/lib/server/adapters/bot";
 import { applyBotState, botJoinMessage, captureHandlers } from "../../src/lib/server/workers/capture";
 import { policyFor, QUEUES, type JobRow } from "../../src/lib/server/jobs";
 import { handleFeedback, handleHelpNow, handleInterim, handleMute, handleSpeaking, handleWindow, loadContext } from "../../src/lib/server/realtime/pipeline";
@@ -95,8 +95,8 @@ const notFound = (err: unknown) => err instanceof ProblemError && err.status ===
 const refused = (err: unknown) =>
   notFound(err) || (err instanceof ProblemError && err.status === 403 && err.meta?.code === "not_owner");
 const message = (overrides: Partial<Parameters<typeof botJoinMessage>[0]> = {}) => botJoinMessage({
-  sessionId: SESSION, language: "en", displayName: "Wiss Notetaker (recording)",
-  appUrl: "https://wiss.example.com", announceRecording: true, ...overrides,
+  sessionId: SESSION, language: "en",
+  appUrl: "https://wiss.example.com", ...overrides,
 });
 
 const scanJob: JobRow = { id: 2, queue: QUEUES.captureScan, payload: {}, idempotency_key: "scan-test", attempts: 1, max_attempts: 3 };
@@ -337,47 +337,37 @@ test("capture scans still enforce the plan cap once and wait for a requested lea
   });
 });
 
-test("admission message includes an owner-only assistant destination without a bearer token", () => {
+test("the assistant name is personal and consistent in Hebrew and English accounts", () => {
+  assert.equal(botDisplayNameFor(" Adir  Cohen "), "העוזר של Adir Cohen");
+  assert.equal(botDisplayNameFor("אדיר כהן"), "העוזר של אדיר כהן");
+  for (const name of [null, undefined, "  "]) assert.equal(botDisplayNameFor(name), "העוזר של Wiss");
+});
+
+test("admission posts only the assistant invitation and a destination without a bearer token", () => {
   const text = message()!;
-  assert.match(text, /recording and transcribing/);
-  assert.ok(text.includes(INVITE));
-  assert.match(text, /Only the person who added this notetaker/);
+  assert.equal(text, `Open the live assistant: ${INVITE}`);
+  assert.equal(message({ language: "he" }), `פתיחת העוזר בזמן אמת: ${INVITE}`);
   const url = new URL(text.match(/https:\/\/\S+/)![0]);
   assert.equal(url.search, "");
   assert.equal(url.hash, "");
 });
 
-test("turning off the recording notice does not remove the assistant invitation", () => {
-  const text = message({ announceRecording: false })!;
-  assert.equal(text.includes("recording and transcribing"), false);
-  assert.ok(text.startsWith(`Open the live assistant: ${INVITE}`));
-});
-
-test("the invitation follows the meeting language and keeps its URL intact", () => {
-  const text = message({ language: "he", announceRecording: false })!;
-  assert.ok(text.includes(INVITE));
-  assert.match(text, /[\u0590-\u05ff]/);
-  assert.equal(text.includes("Open the live assistant"), false);
-});
-
 test("a local, malformed or credential-bearing app URL is never posted in meeting chat", () => {
   for (const appUrl of ["http://localhost:3000", "not-a-url", "https://user:secret@wiss.example.com"]) {
-    assert.equal(message({ appUrl, announceRecording: false }), null);
-    assert.match(message({ appUrl })!, /recording and transcribing/);
-    assert.equal(message({ appUrl })!.includes("secret"), false);
+    assert.equal(message({ appUrl }), null);
   }
 });
 
 test("dispatch preserves the owner-only invitation and respects the plan's video entitlement", async () => {
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
-  for (const [announce, video] of [[true, true], [true, false], [false, true], [false, false]]) {
+  for (const video of [true, false]) {
     await withDatabase((sql, params) => {
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
         ...row, status: "dispatching", owner_display_name: "Adir Cohen", features: { ...row.features, video },
       }];
-      if (sql.includes("announce_on_join")) {
+      if (sql.includes("select ui_locale from app.users")) {
         assert.deepEqual(params, [OWNER]);
-        return [{ announce, ui_locale: "en" }];
+        return [{ ui_locale: "en" }];
       }
       if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
       throw new Error(`Unexpected query: ${sql}`);
@@ -387,10 +377,8 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
       ], async (mock) => {
         await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
         const body = jsonBody(mock.calls[0]);
-        assert.equal(body.bot_name, "Adir Cohen - Wiss Notetaker - recording");
-        assert.ok(String(body.bot_message).includes(INVITE));
-        if (announce) assert.ok(String(body.bot_message).includes("Adir Cohen - Wiss Notetaker - recording is recording"));
-        assert.equal(String(body.bot_message).includes("recording and transcribing"), announce);
+        assert.equal(body.bot_name, "העוזר של Adir Cohen");
+        assert.equal(body.bot_message, `Open the live assistant: ${INVITE}`);
         assert.equal(body.video_required, video);
         assert.equal(mock.calls.length, 1);
       });
@@ -401,10 +389,10 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
 test("the meeting chat message is in the owner's interface language, Hebrew by default", async () => {
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
   // The session's transcript language is English (row.language); the owner reads Hebrew.
-  for (const [locale, expected] of [["he", "מקליט ומתמלל"], [null, "מקליט ומתמלל"], ["en", "recording and transcribing"]] as const) {
+  for (const [locale, expected] of [["he", "פתיחת העוזר בזמן אמת"], [null, "פתיחת העוזר בזמן אמת"], ["en", "Open the live assistant"]] as const) {
     await withDatabase((sql, params) => {
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-      if (sql.includes("announce_on_join")) {
+      if (sql.includes("select ui_locale from app.users")) {
         assert.deepEqual(params, [OWNER]);
         return [{ announce: null, ui_locale: locale }];
       }
@@ -428,7 +416,7 @@ test("a rejected live configuration still transitions to joining with the live f
   let joined = false;
   await withDatabase((sql, params) => {
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-    if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+    if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
     if (sql.startsWith("update app.sessions")) {
       assert.deepEqual(params, [SESSION, ["dispatching"], "joining", row.external_bot_id, false]);
       assert.match(sql, /live_transcript_enabled = \$5/);
@@ -448,7 +436,7 @@ test("a rejected live configuration still transitions to joining with the live f
       assert.equal(mock.calls.length, 2);
       const fallback = jsonBody(mock.calls[1]);
       assert.ok(String(fallback.bot_message).includes(INVITE));
-      assert.ok(String(fallback.bot_message).includes("recording and transcribing"));
+      assert.equal(fallback.bot_message, `Open the live assistant: ${INVITE}`);
       assert.equal(fallback.live_transcription_required, undefined);
       assert.equal(fallback.video_required, true);
     });
@@ -502,7 +490,7 @@ test("bots without a native message also wait for chat readiness after admission
       return [{}];
     }
     if (sql.includes("from app.users u")) return [];
-    if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+    if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
     throw new Error(`Unexpected query: ${sql}`);
   }, async () => {
     await withFetch([], async (mock) => {
@@ -555,7 +543,7 @@ function announcementRows(sql: string, params: readonly unknown[]) {
     assert.deepEqual(params, [SESSION, WORKSPACE]);
     return [{ ...row, status: "capturing" }];
   }
-  if (sql.includes("announce_on_join")) return [{ announce: true, ui_locale: "en" }];
+  if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
   throw new Error(`Unexpected query: ${sql}`);
 }
 

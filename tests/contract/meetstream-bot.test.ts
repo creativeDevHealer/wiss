@@ -723,7 +723,7 @@ test("presence counts people still in the meeting, never the bot itself", () => 
   }
   assert.equal(counts([{ fullName: "Other bot", is_bot: true }]).humans, 0);
   // This bot under a suffix or a new name, and other notetakers, are not people.
-  for (const name of [`${BOT} (You)`, "Wiss Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Read.ai meeting notes", "tl;dv"]) {
+  for (const name of ["העוזר של Adir Cohen", "העוזר של אדיר כהן", `${BOT} (You)`, "Wiss Notetaker", "Otter.ai", "Fireflies.ai Notetaker", "Read.ai meeting notes", "tl;dv"]) {
     assert.equal(counts([{ fullName: name, status: "active" }]).humans, 0, name);
   }
   assert.deepEqual(counts([BOT, "Otter.ai", "Alice"].map((fullName, i) => ({ fullName, status: i === 2 ? "left" : "active" }))), { humans: 1, present: 0 });

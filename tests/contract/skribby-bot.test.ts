@@ -190,6 +190,8 @@ test("Zoom carries the owner's ZAK for meetings that refuse guests; Teams its st
   assert.equal(teamsGuestName("Wiss Notetaker - recording"), "Wiss Notetaker - recording");
   assert.equal(teamsGuestName("Wiss [notes] (rec)"), "Wiss - notes - rec");
   assert.equal(teamsGuestName("()"), "Wiss");
+  assert.equal(teamsGuestName("העוזר של Adir Cohen"), "העוזר של Adir Cohen");
+  assert.equal(teamsGuestName("העוזר של אדיר כהן"), "העוזר של אדיר כהן");
 });
 
 test("an audio-only plan records audio; no language lets Soniox detect it; a retry is marked", async () => {

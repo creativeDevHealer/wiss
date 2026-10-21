@@ -112,7 +112,7 @@ const dispatchBot: Handler = async (payload) => {
       displayName: botDisplayNameFor(session.owner_display_name),
       sessionId,
       language: session.language,
-      joinMessage: await joinMessageForSession(session, session.owner_display_name),
+      joinMessage: await joinMessageForSession(session),
       recordVideo: !!session.features?.video,
       maxDurationSeconds: budget,
       // A calendar meeting's start; a link sent by hand joins at once.
@@ -163,51 +163,34 @@ const dispatchBot: Handler = async (payload) => {
 export function botJoinMessage(input: {
   sessionId: string;
   language: "he" | "en";
-  displayName: string;
   appUrl: string;
-  announceRecording: boolean;
 }): string | null {
-  const parts: string[] = [];
-  if (input.announceRecording) {
-    parts.push(input.language === "en"
-      ? `${input.displayName} is recording and transcribing this meeting. Participants who do not consent can ask for it to be stopped.`
-      : `${input.displayName} מקליט ומתמלל את הפגישה הזו. מי שאינו מסכים יכול לבקש לעצור את ההקלטה.`);
-  }
   try {
     const url = new URL(`/live/${encodeURIComponent(input.sessionId)}/float`, input.appUrl);
     // Local development URLs are not reachable by meeting participants.
     if (url.protocol === "https:" && !url.username && !url.password) {
-      parts.push(input.language === "en"
-        ? `Open the live assistant: ${url.href} \nOnly the person who added this notetaker can access it. Sign in with the same Wiss account.`
-        : `פתיחת העוזר בזמן אמת: ${url.href} \nהגישה זמינה רק למי שהוסיף את הבוט לפגישה. יש להתחבר עם אותו חשבון Wiss.`);
+      // Keep the link last and on the same line: Teams can strip line breaks.
+      return input.language === "en"
+        ? `Open the live assistant: ${url.href}`
+        : `פתיחת העוזר בזמן אמת: ${url.href}`;
     }
   } catch { /* A bad APP_URL must not interrupt the recording. */ }
-  // A space before every line break: Teams (through MeetStream) drops the
-  // breaks, which left "stopped.Open" and the link running into
-  // "…/floatOnly" — a broken link. Where breaks are kept, nothing shows.
-  return parts.join(" \n\n") || null;
+  return null;
 }
 
-async function joinMessageForSession(session: SessionRow, ownerName?: string | null): Promise<string | null> {
-  // The chat line is addressed to the people in the meeting in the owner's
-  // interface language (Hebrew unless they chose English), not the transcript
-  // language: a Hebrew team recording an English call still reads Hebrew.
+async function joinMessageForSession(session: SessionRow): Promise<string | null> {
+  // Use the owner's interface language, Hebrew by default, not the transcript language.
   const pref = await withService((db) =>
-    // Tenant predicate: the session owner's own user and preferences rows.
-    db.maybe<{ announce: boolean | null; ui_locale: string | null; display_name: string | null }>(
-      `select p.announce_on_join as announce, u.ui_locale, u.display_name
-         from app.users u
-         left join app.user_preferences p on p.user_id = u.id
-        where u.id = $1`,
+    // Tenant predicate: only the session owner's preferences.
+    db.maybe<{ ui_locale: string | null }>(
+      `select ui_locale from app.users where id = $1`,
       [session.owner_user_id],
     ),
   );
   return botJoinMessage({
     sessionId: session.id,
     language: pref?.ui_locale === "en" ? "en" : "he",
-    displayName: botDisplayNameFor(ownerName ?? pref?.display_name),
     appUrl: env.appUrl,
-    announceRecording: pref?.announce !== false,
   });
 }
 
