@@ -215,7 +215,7 @@ test("getSubscription GETs the subscription and maps the 2024-06-20 shape", asyn
       cancelAtPeriodEnd: false,
       trialEnd: 1758264000,
       metadata: { workspace_id: WS, plan_code: "pro" },
-      items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_1PqRsTuVwXyZpro", quantity: 3 }],
+      items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_1PqRsTuVwXyZpro", unitAmount: 14900, currency: "ils", quantity: 3 }],
     });
     const [call] = mock.calls;
     assert.equal(call.method, "GET");
@@ -554,7 +554,7 @@ test("normalizeEvent reads the newer subscription shape: period end on items, ca
       cancelAtPeriodEnd: true,
       trialEnd: null,
       metadata: { workspace_id: WS, plan_code: "pro" },
-      items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_1PqRsTuVwXyZpro", quantity: 3 }],
+      items: [{ id: "si_Qa1b2C3d4E5f6G", priceId: "price_1PqRsTuVwXyZpro", unitAmount: 14900, currency: "ils", quantity: 3 }],
     },
   });
   assert.deepEqual(psp().normalizeEvent("radar.early_fraud_warning.created", event), {

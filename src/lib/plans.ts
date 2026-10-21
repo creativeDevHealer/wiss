@@ -142,15 +142,6 @@ export function planHighlights(plan: LivePlan, locale: Locale = "he", unit: "hou
   );
 }
 
-/**
- * Enterprise is sold by conversation, not by checkout: it has no plan row and
- * nothing enforces or charges it. This is the owner's sales quote (17 September
- * 2026, annual only), shown so the ladder reads end to end on the landing page,
- * /pricing and the upgrade dialog alike. If Enterprise ever becomes a plan a
- * customer can buy, it belongs in app.plans and this goes.
- */
-export const ENTERPRISE_YEARLY_PER_MONTH = 11_900;
-
 /** What the Free card lists after its meeting allowance, wherever the row grants it. */
 const FREE_CARD_FEATURES: FeatureKey[] = ["transcript", "summary", "chat", "auto_join", "cross_meeting"];
 

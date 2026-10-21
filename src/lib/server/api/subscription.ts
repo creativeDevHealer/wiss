@@ -7,6 +7,7 @@ import { field, readJson, route } from "../http";
 import { notify } from "../notify";
 import { problem } from "../problem";
 import { readPlan, requestAutoRecharge } from "../quota";
+import { subscribedTotal } from "../plan-price-items";
 import { ensurePlanPrice } from "../pspPrices";
 import { psp } from "../adapters/psp";
 import { email, emailConfigured, renderNoticeEmail } from "../adapters/delivery";
@@ -403,7 +404,13 @@ export async function sendTrialReminder(
   // otherwise would be false.
   if (row.cancel_at_period_end) return "cancelled";
 
-  const amount = firstChargeAgorot(row);
+  // Existing subscribers retain their contracted price after catalogue changes.
+  // A failed provider read must not send a reminder using the new public price.
+  const remote = row.psp_subscription_id ? await psp().getSubscription(row.psp_subscription_id) : null;
+  if (remote?.cancelAtPeriodEnd) return "cancelled";
+  if (remote && remote.status !== "trialing") return "not_due";
+  const amount = row.psp_subscription_id ? (remote ? subscribedTotal(remote.items) : null) : firstChargeAgorot(row);
+  if (row.psp_subscription_id && amount === null) throw new Error("Subscription price unavailable for trial reminder");
   const date = formatDateHe(row.trial_end);
   const amountText = amount === null ? "המחיר של התוכנית" : formatIls(amount);
   const cadence = row.interval === "annual" ? "מדי שנה" : "מדי חודש";
@@ -459,6 +466,17 @@ export const GET_subscription = route(async ({ principal }) => {
   const sub = await currentSubscription(principal.workspaceId);
   // Tenant predicate: the caller's own workspace.
   const eligible = await withService((db) => trialEligible(db, principal.workspaceId));
+  let recurringAmount: number | null = null;
+  if (sub?.psp_subscription_id && isLive(sub.status) && psp().configured) {
+    try {
+      // Provider ID comes from this workspace's subscription; no client-supplied ID.
+      const remote = await psp().getSubscription(sub.psp_subscription_id);
+      if (remote) recurringAmount = subscribedTotal(remote.items);
+    } catch {
+      // An unavailable price stays unknown, never replaced by the current catalogue.
+      console.warn("[billing] subscribed amount temporarily unavailable");
+    }
+  }
   return {
     plan_code: principal.planCode,
     is_admin: principal.role === "admin",
@@ -472,6 +490,7 @@ export const GET_subscription = route(async ({ principal }) => {
           trial_end: sub.trial_end,
           extra_seats: sub.extra_seats,
           has_billing_account: !!sub.psp_customer_id,
+          recurring_amount_agorot: recurringAmount,
         }
       : null,
     trial_eligible: eligible,

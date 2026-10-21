@@ -27,6 +27,8 @@ import { PspError, stripe } from "../stripe";
 export interface PspSubscriptionItem {
   id: string;
   priceId: string | null;
+  unitAmount?: number | null;
+  currency?: string | null;
   quantity: number;
 }
 
@@ -357,6 +359,8 @@ function toSubscription(o: Obj): PspSubscription {
     items: items.map((i) => ({
       id: str(i.id) ?? "",
       priceId: idOf(i.price),
+      unitAmount: num((i.price as Obj | undefined)?.unit_amount),
+      currency: str((i.price as Obj | undefined)?.currency),
       quantity: num(i.quantity) ?? 1,
     })),
   };

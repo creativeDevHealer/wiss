@@ -118,6 +118,7 @@ export const platformHe = {
     enterprise: {
       name: "אנטרפרייז",
       tagline: "לארגונים עם צרכים מותאמים",
+      customPrice: "מחיר מותאם",
       cta: "דברו איתנו",
       everythingIn: "כל מה שבמסלול {plan}",
       tailored: "הצעה מותאמת לארגון",
@@ -127,6 +128,7 @@ export const platformHe = {
     heading: "בחרו חבילה",
     moreFeatures: "כל מה שכלול",
     currentPlan: "חבילה נוכחית: {plan}",
+    existingPriceNote: "מחיר המנוי שלך מופיע בהגדרות החיוב.",
     cancelled: "התשלום בוטל ולא חויבתם. אפשר לבחור שוב בכל עת.",
     cycleSavingUpTo: "עד {percent}% הנחה",
     popular: "מומלץ",
@@ -1089,6 +1091,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     enterprise: {
       name: "Enterprise",
       tagline: "For organisations with their own needs",
+      customPrice: "Custom pricing",
       cta: "Talk to us",
       everythingIn: "Everything in {plan}",
       tailored: "A plan shaped around your organisation",
@@ -1098,6 +1101,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     heading: "Choose a plan",
     moreFeatures: "Everything included",
     currentPlan: "Current plan: {plan}",
+    existingPriceNote: "Your subscription price is shown in billing settings.",
     cancelled: "Checkout was cancelled and you weren't charged. You can choose again any time.",
     cycleSavingUpTo: "Save up to {percent}%",
     popular: "Recommended",

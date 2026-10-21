@@ -19,8 +19,9 @@ import { env, capabilities } from "../env";
 import { readPublicPlanPreview } from "../public-plan-preview";
 import { enqueueNow, QUEUES } from "../jobs";
 import { recordNullPrice } from "../metrics";
+import { classifyItems } from "../plan-price-items";
 import { ensurePlanPrice } from "../pspPrices";
-import { psp, pspName, type PspEvent, type PspSubscription, type PspSubscriptionItem } from "../adapters/psp";
+import { psp, pspName, type PspEvent, type PspSubscription } from "../adapters/psp";
 import {
   customerIdFor,
   formatDateHe,
@@ -259,42 +260,6 @@ function submitMessage(q: Quote): string | null {
   return q.trialEnd
     ? `תקופת ניסיון עד ${formatDateHe(q.trialEnd)}. החיוב הראשון: ${amount} (כולל מע״מ) ב־${formatDateHe(q.trialEnd)}, ואחר כך ${cadence}. ביטול עד אז — בלי חיוב.`
     : `יחויב היום: ${amount} (כולל מע״מ). החיוב הבא: ${formatDateHe(q.renewsAt)}, ואחר כך ${cadence}.`;
-}
-
-/** Which of a subscription's items is the plan and which the extra seats, by price id. */
-async function classifyItems(
-  db: Db,
-  items: PspSubscriptionItem[],
-): Promise<{
-  base: (PspSubscriptionItem & { planCode: string; interval: Interval }) | null;
-  seat: (PspSubscriptionItem & { planCode: string; interval: Interval }) | null;
-}> {
-  const priceIds = items.map((i) => i.priceId).filter((p): p is string => !!p);
-  if (!priceIds.length) return { base: null, seat: null };
-  const rows = await db.query<{
-    code: string;
-    psp_price_monthly: string | null;
-    psp_price_annual: string | null;
-    psp_price_seat_monthly: string | null;
-    psp_price_seat_annual: string | null;
-  }>(
-    `select code, psp_price_monthly, psp_price_annual, psp_price_seat_monthly, psp_price_seat_annual
-       from app.plans
-      where psp_price_monthly = any($1) or psp_price_annual = any($1)
-         or psp_price_seat_monthly = any($1) or psp_price_seat_annual = any($1)`,
-    [priceIds],
-  );
-  let base = null;
-  let seat = null;
-  for (const item of items) {
-    for (const p of rows.rows) {
-      if (item.priceId === p.psp_price_monthly) base = { ...item, planCode: p.code, interval: "monthly" as const };
-      else if (item.priceId === p.psp_price_annual) base = { ...item, planCode: p.code, interval: "annual" as const };
-      else if (item.priceId === p.psp_price_seat_monthly) seat = { ...item, planCode: p.code, interval: "monthly" as const };
-      else if (item.priceId === p.psp_price_seat_annual) seat = { ...item, planCode: p.code, interval: "annual" as const };
-    }
-  }
-  return { base, seat };
 }
 
 /**
