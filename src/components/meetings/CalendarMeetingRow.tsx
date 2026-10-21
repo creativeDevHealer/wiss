@@ -70,7 +70,7 @@ export function CalendarMeetingRow({
   const body = (
     <>
       <span className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
-        {opening ? <Spinner size={18} /> : <MeetingIcon />}
+        {opening ? <Spinner size={18} /> : <MeetingIcon platform={meeting.platform} />}
       </span>
 
       <span className="min-w-0 flex-1">
