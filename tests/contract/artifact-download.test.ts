@@ -2,12 +2,13 @@ import "./env/attendee-bot";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { downloadArtifact, openRecording } from "../../src/lib/server/adapters/artifact";
+import { artifactTransport } from "../../src/lib/server/adapters/artifact-http";
 
 test("a finalizing provider URL is fetched afresh and its later recording remains readable", async () => {
-  const realFetch = globalThis.fetch;
+  const realFetch = artifactTransport.fetch;
   let ready = false;
   const audio = Buffer.from("completed recording bytes");
-  globalThis.fetch = async (_input, init) => {
+  artifactTransport.fetch = async (_input, init) => {
     // Simulate a stale cached response from before the object was finalized.
     const fresh = init?.cache === "no-store" && new Headers(init.headers).get("cache-control") === "no-cache";
     const bytes = ready && fresh ? audio : Buffer.alloc(0);
@@ -22,6 +23,6 @@ test("a finalizing provider URL is fetched afresh and its later recording remain
     assert.equal(recording.bytes, audio.length);
     assert.deepEqual(Buffer.from(await new Response(recording.stream).arrayBuffer()), audio);
   } finally {
-    globalThis.fetch = realFetch;
+    artifactTransport.fetch = realFetch;
   }
 });

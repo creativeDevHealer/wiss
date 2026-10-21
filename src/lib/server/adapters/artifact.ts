@@ -4,6 +4,7 @@ import { log } from "../log";
 import { ObjectTooLargeError } from "../storage";
 import { BotError } from "./bot";
 import { transportKind } from "./failure";
+import { artifactTransport } from "./artifact-http";
 
 /**
  * Recordings from a bot provider's storage: a short-lived HTTPS URL fetched
@@ -23,7 +24,7 @@ export async function downloadArtifact(url: string, timeoutMs = 120_000): Promis
     // A signed recording URL can first answer before the provider finishes
     // writing its body. Every retry must read the current object, rather than
     // reuse a framework/CDN-cached empty response.
-    const res = await fetch(parsed.href, {
+    const res = await artifactTransport.fetch(parsed.href, {
       cache: "no-store",
       headers: { "cache-control": "no-cache" },
       signal: AbortSignal.timeout(timeoutMs),
