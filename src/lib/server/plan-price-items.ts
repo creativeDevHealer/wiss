@@ -37,6 +37,7 @@ export async function classifyItems(
   let base = null;
   let seat = null;
   for (const item of items) {
+    if (!item.priceId) continue;
     for (const p of rows.rows) {
       if (item.priceId === p.psp_price_monthly) base = { ...item, planCode: p.code, interval: "monthly" as const };
       else if (item.priceId === p.psp_price_annual) base = { ...item, planCode: p.code, interval: "annual" as const };

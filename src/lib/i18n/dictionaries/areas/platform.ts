@@ -90,7 +90,7 @@ export const platformHe = {
         tagline: "למשתמש יחיד / פרילנסר",
         cta: "שדרגו ל־Pro",
         highlights: {
-          h1: "{hours} שעות תמלול בחודש",
+          h1: "{hours} שעות תמלול בחודש לכל הצוות",
           h2: "כל מה שבמסלול החינמי, וסיכומים לוואטסאפ ולמייל",
           h3: "לוחש AI בזמן הפגישה",
           h4: "הקלטת אודיו עד {length}",
@@ -1063,7 +1063,7 @@ export const platformEn: Mirror<typeof platformHe> = {
         tagline: "For individuals / freelancers",
         cta: "Upgrade to Pro",
         highlights: {
-          h1: "{hours} transcription hours a month",
+          h1: "{hours} transcription hours a month for the whole team",
           h2: "Everything in Free, plus summaries to WhatsApp and email",
           h3: "AI whisperer during the meeting",
           h4: "Audio recording up to {length}",

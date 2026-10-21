@@ -117,7 +117,7 @@ export const CREDITS_PER_MINUTE = 10;
 
 function creditAllowance(plan: LivePlan, locale: Locale): string {
   const credits = (plan.quota_seconds / 60) * CREDITS_PER_MINUTE;
-  return translate(locale, plan.code === "business"
+  return translate(locale, plan.seats_included > 1
     ? "landing.pricing.sharedCreditsPerMonth"
     : "landing.pricing.creditsPerMonth", {
     credits: credits.toLocaleString(INTL_LOCALE[locale], { maximumFractionDigits: 2 }),
