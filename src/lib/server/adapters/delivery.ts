@@ -5,6 +5,7 @@ import { safeEqual } from "../crypto";
 import { log } from "../log";
 import type { Locale } from "@/lib/i18n/config";
 import { translate } from "@/lib/i18n/translate";
+import { summaryTextLines } from "@/lib/summaryText";
 import { noteRefusal, operatorDetail, parseObject, providerErrorCode, transportKind } from "./failure";
 
 /**
@@ -69,6 +70,13 @@ export function isolateRuns(text: string): string {
     last = m.index + m[0].length;
   }
   return html + escapeHtml(text.slice(last));
+}
+
+/** Preserve the summary's topic hierarchy without trusting model-supplied markup. */
+export function summaryHtml(text: string): string {
+  return summaryTextLines(text).map(({ label, body }) =>
+    `${label ? `<strong>${isolateRuns(label)}:</strong> ` : ""}${isolateRuns(body)}`,
+  ).join("<br>");
 }
 
 interface Palette {
@@ -228,9 +236,9 @@ export function renderSummaryEmail(input: SummaryEmailInput): { html: string; te
     `<tr><td style="padding:0 32px 0 32px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">` +
     (input.overview
       ? row(p, escapeHtml(t.overview), "padding-top:14px;padding-bottom:6px;font-size:13px;font-weight:bold;color:#475569;") +
-        row(p, isolateRuns(input.overview), "font-size:15px;line-height:1.7;color:#1f2933;")
+        row(p, summaryHtml(input.overview), "font-size:15px;line-height:1.7;color:#1f2933;")
       : "") +
-    section(p, t.keyPoints, input.keyPoints.map(isolateRuns)) +
+    section(p, t.keyPoints, input.keyPoints.map(summaryHtml)) +
     section(p, t.decisions, input.decisions.map(isolateRuns)) +
     section(p, t.openQuestions, input.openQuestions.map(isolateRuns)) +
     (input.sections ?? []).map((s) => section(p, s.heading, s.items.map(isolateRuns))).join("") +

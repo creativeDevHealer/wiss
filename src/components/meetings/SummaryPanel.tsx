@@ -23,6 +23,7 @@ import {
 } from "./detail";
 import { PanelEmpty } from "./PanelEmpty";
 import { summaryMentions } from "./summaryPeople";
+import { summaryTextLines } from "@/lib/summaryText";
 import { HUES, SECTION_HUES, type Hue } from "./hues";
 
 /**
@@ -52,7 +53,14 @@ function Line({ block, onCite, renderText }: { block: Block; onCite: (uid: strin
         title={first ? t("mtg.summary.jumpToMoment") : undefined}
       >
         {block.person ? <strong className="font-bold text-[var(--ink)]">{renderText(block.person)}: </strong> : null}
-        <span dir="auto">{renderText(block.text)}</span>
+        <span className="space-y-2">
+          {summaryTextLines(block.text).map((line, i) => (
+            <span key={i} dir="auto" className="block">
+              {line.label ? <strong className="font-bold text-[var(--ink)]">{renderText(line.label)}: </strong> : null}
+              {renderText(line.body)}
+            </span>
+          ))}
+        </span>
       </button>{" "}
       {block.citations.map((c, i) => (
         <button
