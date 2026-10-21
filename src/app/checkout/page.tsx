@@ -1,5 +1,7 @@
 "use client";
 
+import { billingCycleFromQuery } from "@/lib/billing-cycle";
+
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { PlanCheckout, PlanCheckoutSkeleton, type PlanCheckoutDone } from "@/components/billing/PlanCheckout";
@@ -42,7 +44,7 @@ function Checkout() {
   const t = useT();
   const params = useSearchParams();
   const code = params.get("plan") ?? "";
-  const interval = params.get("interval") === "annual" ? "annual" : "monthly";
+  const interval = billingCycleFromQuery(params.get("interval"));
   const [changed, setChanged] = useState<string | null>(null);
 
   if (changed) {

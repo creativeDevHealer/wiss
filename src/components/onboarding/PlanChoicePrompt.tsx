@@ -110,7 +110,8 @@ export function PlanChoicePrompt() {
   const free: LivePlan | null = byCode("trial") ?? plans?.find((p) => p.is_free) ?? null;
   const freeName = free ? planName(free.code, free.display_name, t.locale) : null;
   const trial: LivePlan | null = byCode("pro");
-  const trialPrice = trial ? formatAgorot(planPrice(trial, "monthly"), t.locale) : null;
+  const annualMonthly = trial ? planPrice(trial, "annual") : null;
+  const trialPrice = formatAgorot(annualMonthly === null ? null : annualMonthly * 12, t.locale);
 
   return (
     <section aria-labelledby="plan-choice-title" className="px-5 pt-5">

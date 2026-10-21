@@ -1,4 +1,5 @@
 import "server-only";
+import { DEFAULT_BILLING_CYCLE, billingCycleFromQuery } from "../../billing-cycle";
 import { NextResponse } from "next/server";
 import { withUser, withService, withServiceTx, type Db } from "../db";
 import { route, publicRoute, readJson, field, clientIp } from "../http";
@@ -246,7 +247,7 @@ function quoteJson(q: Quote) {
 export const GET_checkoutQuote = route(async ({ principal, url }) => {
   const planCode = url.searchParams.get("plan_code") ?? "";
   if (!planCode || planCode.length > 40) throw problem.validation("plan_code is required.", { field: "plan_code" });
-  const interval: Interval = url.searchParams.get("interval") === "annual" ? "annual" : "monthly";
+  const interval: Interval = billingCycleFromQuery(url.searchParams.get("interval"));
   const quote = await buildQuote(principal.workspaceId, planCode, interval);
   if (quote.blocked === "price_unavailable") recordNullPrice(quote.plan.code);
   return quoteJson(quote);
@@ -318,7 +319,7 @@ export const POST_checkout = route(
     requireAdmin(principal);
     const body = await readJson(request);
     const planCode = field.string(body, "plan_code", { max: 40 });
-    const interval = field.enum(body, "interval", ["monthly", "annual"] as const, "monthly");
+    const interval = field.enum(body, "interval", ["monthly", "annual"] as const, DEFAULT_BILLING_CYCLE);
     const hosted = field.bool(body, "hosted", false);
 
     const q = await buildQuote(principal.workspaceId, planCode, interval);
@@ -560,7 +561,7 @@ export const POST_switchPreview = route(
     requireAdmin(principal);
     const body = await readJson(request);
     const planCode = field.string(body, "plan_code", { max: 40 });
-    const interval = field.enum(body, "interval", ["monthly", "annual"] as const, "monthly");
+    const interval = field.enum(body, "interval", ["monthly", "annual"] as const, DEFAULT_BILLING_CYCLE);
     const q = await buildQuote(principal.workspaceId, planCode, interval);
     if (q.mode !== "change" || !q.subscription?.psp_subscription_id || q.blocked) {
       throw problem.conflict("This is not a switch of a running subscription.", { code: "not_a_switch" });

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CycleToggle, PlanCards, usePlanOffer } from "@/components/billing/PlanCards";
 import { useDialogBehaviour } from "@/components/ui/Modal";
 import type { Cycle } from "@/lib/usePlans";
+import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import { useT } from "@/lib/i18n/client";
 import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { useStore } from "@/lib/store";
@@ -26,7 +27,7 @@ import { useStore } from "@/lib/store";
 export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const t = useT();
   const { user } = useStore();
-  const [cycle, setCycle] = useState<Cycle>("monthly");
+  const [cycle, setCycle] = useState<Cycle>(DEFAULT_BILLING_CYCLE);
   const { trialEligible, hasLiveSubscription } = usePlanOffer(open);
   const panelRef = useRef<HTMLDivElement>(null);
   const router = useRouter();

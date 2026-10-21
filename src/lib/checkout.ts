@@ -1,5 +1,7 @@
 "use client";
 
+import { billingCycleFromQuery } from "@/lib/billing-cycle";
+
 import { useEffect, useSyncExternalStore } from "react";
 import type { Cycle } from "./usePlans";
 
@@ -88,7 +90,7 @@ export function checkoutTarget(href: string | null | undefined): { plan: string;
   }
   const plan = url.searchParams.get("plan");
   if (url.pathname !== "/checkout" || !plan) return null;
-  return { plan, interval: url.searchParams.get("interval") === "annual" ? "annual" : "monthly" };
+  return { plan, interval: billingCycleFromQuery(url.searchParams.get("interval")) };
 }
 
 /**
