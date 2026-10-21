@@ -48,6 +48,20 @@ interface Overview {
     auto_recharge_disabled: number;
   };
 }
+interface Onboarding {
+  funnel: {
+    signups: number;
+    verified: number;
+    onboarded: number;
+    chose_plan: number;
+    chose_trial: number;
+    chose_free: number;
+  };
+  milestones: { calendar_connected: number; first_meeting: number; card_trial: number };
+  stuck_now: { step: number; count: number; stale_48h: number }[];
+  attribution: { answer: string | null; count: number }[];
+  roles: { answer: string | null; count: number }[];
+}
 interface SeriesDay {
   day: string;
   signups: number;
@@ -224,6 +238,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
   const rangeQuery = custom ? `from=${customFrom}&to=${customTo}` : `preset=${preset === "custom" ? "today" : preset}`;
 
   const [overview, setOverview] = useState<Section<Overview>>(initial());
+  const [onboarding, setOnboarding] = useState<Section<Onboarding>>(initial());
   const [series, setSeries] = useState<Section<{ data: SeriesDay[] }>>(initial());
   const [meetings, setMeetings] = useState<Section<Meetings>>(initial());
   const [usage, setUsage] = useState<Section<Usage>>(initial());
@@ -235,6 +250,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
     // someone reading it is worse than a stale one with a spinner.
     const mark = <T,>(s: Section<T>): Section<T> => ({ ...s, loading: true });
     setOverview(mark);
+    setOnboarding(mark);
     setSeries(mark);
     setMeetings(mark);
     setUsage(mark);
@@ -246,6 +262,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
       );
     void Promise.allSettled([
       run<Overview>(`admin/overview?${rangeQuery}`, setOverview),
+      run<Onboarding>(`admin/onboarding?${rangeQuery}`, setOnboarding),
       run<{ data: SeriesDay[] }>(`admin/series?${rangeQuery}`, setSeries),
       run<Meetings>(`admin/meetings?${rangeQuery}`, setMeetings),
       run<Usage>(`admin/usage?${rangeQuery}`, setUsage),
@@ -317,6 +334,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
       </div>
 
       <OverviewSection s={overview} />
+      <OnboardingSection s={onboarding} />
       <SeriesSection s={series} />
       <MeetingsSection s={meetings} />
       <UsageSection s={usage} />
@@ -478,6 +496,148 @@ function OverviewSection({ s }: { s: Section<Overview> }) {
         </>
       ) : null}
     </SectionShell>
+  );
+}
+
+function OnboardingSection({ s }: { s: Section<Onboarding> }) {
+  const d = s.data;
+  const steps = d
+    ? [
+        { label: "נרשמו", count: d.funnel.signups },
+        { label: "אימתו אימייל", count: d.funnel.verified },
+        { label: "השלימו אונבורדינג", count: d.funnel.onboarded },
+        { label: "בחרו מסלול", count: d.funnel.chose_plan },
+      ]
+    : [];
+  const base = d?.funnel.signups ?? 0;
+  const stuckTotal = d ? d.stuck_now.reduce((sum, r) => sum + r.count, 0) : 0;
+  return (
+    <SectionShell
+      title="משפך הצטרפות"
+      note="מי שנרשמו בטווח — וכמה מהם הגיעו לכל שלב, גם אם מאוחר יותר (קוהורט, לא מדד תקופתי)"
+      error={s.error}
+      loading={s.loading}
+    >
+      {d ? (
+        <>
+          <div className="surface p-4">
+            {base > 0 ? (
+              <div className="grid gap-2">
+                {steps.map((step, i) => {
+                  const dropped = i > 0 ? steps[i - 1].count - step.count : 0;
+                  return (
+                    <div key={step.label} className="grid grid-cols-[8.5rem_1fr] items-center gap-3">
+                      <div className="text-[0.8125rem]">{step.label}</div>
+                      <div>
+                        <div className="h-5 overflow-hidden rounded-md bg-[var(--sunken)]">
+                          <div
+                            className="h-full rounded-md bg-[var(--accent-brand)]"
+                            style={{ width: `${Math.max(step.count > 0 ? 2 : 0, (step.count / base) * 100)}%` }}
+                          />
+                        </div>
+                        <div className="mt-0.5 text-[0.75rem] text-[var(--faint)]" style={{ fontVariantNumeric: "tabular-nums" }}>
+                          {fmtN(step.count)} · {fmtPct(step.count / base)} מהנרשמים
+                          {dropped > 0 ? ` · עזבו כאן: ${fmtN(dropped)}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <p className="mt-1 text-[0.75rem] text-[var(--faint)]">
+                  בחירת המסלול: {fmtN(d.funnel.chose_trial)} ניסיון · {fmtN(d.funnel.chose_free)} חינם
+                </p>
+              </div>
+            ) : (
+              <p className="text-[0.75rem] text-[var(--faint)]">אין נרשמים בטווח שנבחר.</p>
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
+            <Card
+              label="חיברו יומן"
+              value={base > 0 ? fmtPct(d.milestones.calendar_connected / base) : "—"}
+              sub={`${fmtN(d.milestones.calendar_connected)} מהקוהורט · Google או Microsoft`}
+            />
+            <Card
+              label="קיימו פגישה ראשונה"
+              value={base > 0 ? fmtPct(d.milestones.first_meeting / base) : "—"}
+              sub={`${fmtN(d.milestones.first_meeting)} מהקוהורט`}
+            />
+            <Card
+              label="התחילו ניסיון עם כרטיס"
+              value={base > 0 ? fmtPct(d.milestones.card_trial / base) : "—"}
+              sub={`${fmtN(d.milestones.card_trial)} מהקוהורט`}
+            />
+          </div>
+
+          <div className="surface mt-3 overflow-x-auto p-4">
+            <div className="mb-1 text-[0.8125rem] font-medium">תקועים באונבורדינג עכשיו · {fmtN(stuckTotal)} חשבונות</div>
+            <p className="mb-2 text-[0.75rem] text-[var(--faint)]">
+              כל החשבונות שטרם השלימו, לפי הצעד האחרון שנשמר — מצב עכשווי, סינון התאריכים לא חל כאן.
+            </p>
+            {d.stuck_now.length > 0 ? (
+              <table className="w-full text-[0.75rem]">
+                <thead>
+                  <tr>
+                    <th className={th}>צעד</th>
+                    <th className={th}>חשבונות</th>
+                    <th className={th}>מעל 48 שעות</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.stuck_now.map((r) => (
+                    <tr key={r.step}>
+                      <td className={td}>{r.step === 0 ? "לא התחילו (אף צעד לא נשמר)" : `צעד ${fmtN(r.step)} מתוך 12`}</td>
+                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.count)}</td>
+                      <td className={`${td} ${r.stale_48h > 0 ? "text-[var(--color-warn)]" : ""}`} style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {fmtN(r.stale_48h)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="text-[0.75rem] text-[var(--faint)]">אין חשבונות באמצע אונבורדינג כרגע.</p>
+            )}
+          </div>
+
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <AnswerBreakdown title="איך שמעו עלינו (בקוהורט)" rows={d.attribution} total={base} />
+            <AnswerBreakdown title="מה התפקיד (בקוהורט)" rows={d.roles} total={base} />
+          </div>
+        </>
+      ) : null}
+    </SectionShell>
+  );
+}
+
+function AnswerBreakdown({
+  title,
+  rows,
+  total,
+}: {
+  title: string;
+  rows: { answer: string | null; count: number }[];
+  total: number;
+}) {
+  return (
+    <div className="surface p-4">
+      <div className="mb-2 text-[0.8125rem] font-medium">{title}</div>
+      {total > 0 && rows.length > 0 ? (
+        <ul className="grid gap-1 text-[0.75rem]">
+          {rows.map((r) => (
+            <li key={r.answer ?? "__none"} className="flex items-baseline justify-between gap-2">
+              <span className={r.answer ? "" : "text-[var(--faint)]"}>{r.answer ?? "לא ענו (השאלה ניתנת לדילוג)"}</span>
+              <span className="text-[var(--muted)]" style={{ fontVariantNumeric: "tabular-nums" }}>
+                {fmtN(r.count)} · {fmtPct(r.count / total)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[0.75rem] text-[var(--faint)]">אין נתונים בטווח.</p>
+      )}
+    </div>
   );
 }
 

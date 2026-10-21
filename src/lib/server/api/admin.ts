@@ -219,6 +219,111 @@ export const GET_adminOverview = adminRoute(async ({ principal, request }, range
 });
 
 // ---------------------------------------------------------------------------
+// GET /admin/onboarding — the join funnel, in cohort terms: of the accounts
+// CREATED in the range, how many reached each milestone — ever, not only
+// inside the range, so the rows can only shrink left to right and a late
+// completion still counts. Plus a snapshot of who is stuck mid-onboarding now
+// (onboarding_state keeps the last saved step, 1–12, cleared on completion),
+// and the cohort's answers to "how did you hear about us" and "what do you do".
+// ---------------------------------------------------------------------------
+interface OnboardingFunnelRow {
+  signups: number;
+  verified: number;
+  onboarded: number;
+  chose_plan: number;
+  chose_trial: number;
+  chose_free: number;
+  calendar_connected: number;
+  first_meeting: number;
+  card_trial: number;
+}
+
+export const GET_adminOnboarding = adminRoute(async (_ctx, range) => {
+  // tenancy: exempt — platform-admin dashboard; onboarding-funnel aggregates across tenants, gated by requirePlatformAdmin.
+  const data = await withService(async (db) => {
+    const funnel = await db.one<OnboardingFunnelRow>(
+      `with cohort as (
+         select u.id, u.email_verified_at, u.onboarding_done_at, u.plan_choice
+           from app.users u
+          where u.created_at >= ${START} and u.created_at < ${END}
+       )
+       select
+         count(*)::int as signups,
+         count(*) filter (where c.email_verified_at is not null)::int as verified,
+         count(*) filter (where c.onboarding_done_at is not null)::int as onboarded,
+         count(*) filter (where c.plan_choice is not null)::int as chose_plan,
+         count(*) filter (where c.plan_choice = 'trial')::int as chose_trial,
+         count(*) filter (where c.plan_choice = 'free')::int as chose_free,
+         count(*) filter (where exists (
+           select 1 from app.integrations i
+            where i.user_id = c.id and i.kind in ('google_calendar','microsoft')))::int as calendar_connected,
+         count(*) filter (where exists (
+           select 1 from app.sessions s
+            where s.owner_user_id = c.id and s.deleted_at is null))::int as first_meeting,
+         count(*) filter (where exists (
+           select 1 from app.memberships m
+             join app.billing_profiles b on b.workspace_id = m.workspace_id
+            where m.user_id = c.id and m.revoked_at is null and b.trial_used_at is not null))::int as card_trial
+         from cohort c`,
+      [range.fromDay, range.toDay],
+    );
+
+    // Who is stuck where, right now. Step 0 = registered but never saved a
+    // step; completion clears the state, so everyone here is genuinely mid-way.
+    const stuck = await db.query<{ step: number; count: number; stale_48h: number }>(
+      `select coalesce(nullif(u.onboarding_state->>'step', ''), '0')::int as step,
+              count(*)::int as count,
+              count(*) filter (where u.created_at < now() - interval '48 hours')::int as stale_48h
+         from app.users u
+        where u.onboarding_done_at is null and u.deleted_at is null
+        group by 1 order by 1`,
+    );
+
+    const attribution = await db.query<{ answer: string | null; count: number }>(
+      `select nullif(trim(u.attribution), '') as answer, count(*)::int as count
+         from app.users u
+        where u.created_at >= ${START} and u.created_at < ${END}
+        group by 1 order by count desc, answer nulls last
+        limit 12`,
+      [range.fromDay, range.toDay],
+    );
+
+    const roles = await db.query<{ answer: string | null; count: number }>(
+      `select nullif(trim(u.role_tag), '') as answer, count(*)::int as count
+         from app.users u
+        where u.created_at >= ${START} and u.created_at < ${END}
+        group by 1 order by count desc, answer nulls last
+        limit 12`,
+      [range.fromDay, range.toDay],
+    );
+
+    return { funnel, stuck: stuck.rows, attribution: attribution.rows, roles: roles.rows };
+  });
+
+  return {
+    range,
+    // The strict sequence every account passes through, in order.
+    funnel: {
+      signups: data.funnel.signups,
+      verified: data.funnel.verified,
+      onboarded: data.funnel.onboarded,
+      chose_plan: data.funnel.chose_plan,
+      chose_trial: data.funnel.chose_trial,
+      chose_free: data.funnel.chose_free,
+    },
+    // Optional milestones after joining — unordered, so cards, not a funnel.
+    milestones: {
+      calendar_connected: data.funnel.calendar_connected,
+      first_meeting: data.funnel.first_meeting,
+      card_trial: data.funnel.card_trial,
+    },
+    stuck_now: data.stuck,
+    attribution: data.attribution,
+    roles: data.roles,
+  };
+});
+
+// ---------------------------------------------------------------------------
 // GET /admin/series — one row per Israeli day in the range, zeros filled, for
 // the charts. Days with no events still appear.
 // ---------------------------------------------------------------------------

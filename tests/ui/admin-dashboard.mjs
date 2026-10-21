@@ -33,6 +33,20 @@ const overview = (complete) => ({
   cancellations: { deleted_events: complete ? 1 : null, window_complete: complete, renewal_off_now: 5 },
   snapshot: { users_total: 310, trialing: 11, active: 42, past_due: 3, canceled: 17, ever_paid_workspaces: 55, auto_recharge_disabled: 2 },
 });
+const onboarding = {
+  range: range("2026-10-21", "2026-10-21"),
+  funnel: { signups: 12, verified: 10, onboarded: 9, chose_plan: 8, chose_trial: 5, chose_free: 3 },
+  milestones: { calendar_connected: 6, first_meeting: 4, card_trial: 2 },
+  stuck_now: [
+    { step: 0, count: 2, stale_48h: 1 },
+    { step: 3, count: 4, stale_48h: 2 },
+    { step: 7, count: 1, stale_48h: 0 },
+  ],
+  attribution: [
+    { answer: "חבר המליץ", count: 5 }, { answer: "גוגל", count: 3 }, { answer: null, count: 4 },
+  ],
+  roles: [{ answer: "מנהל/ת מכירות", count: 6 }, { answer: null, count: 6 }],
+};
 const series = { range: range("2026-10-15", "2026-10-21"), data: Array.from({ length: 7 }, (_, i) => ({
   day: `2026-10-${15 + i}`, signups: [3, 0, 5, 2, 8, 1, 12][i], revenue_agorot: [0, 120000, 0, 450000, 90000, 0, 1234500][i],
   meetings: [4, 6, 0, 9, 7, 3, 11][i], meetings_failed: [0, 1, 0, 0, 2, 0, 1][i],
@@ -83,6 +97,7 @@ const server = createServer((req, res) => {
   if (url.pathname === "/test.js") { res.writeHead(200, { "content-type": "text/javascript" }); res.end(compiled.outputFiles[0].text); return; }
   const api = (body) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (url.pathname === "/api/v1/admin/overview") return api(overview(!url.searchParams.get("from")));
+  if (url.pathname === "/api/v1/admin/onboarding") return api(onboarding);
   if (url.pathname === "/api/v1/admin/series") return api(series);
   if (url.pathname === "/api/v1/admin/meetings") return api(meetings);
   if (url.pathname === "/api/v1/admin/usage") return api(usage);
@@ -110,6 +125,16 @@ try {
     await expect(page.getByText("7 חיובים שעברו")).toBeVisible();
     await expect(page.getByText("אצל 2 לקוחות · מאירועי הספק")).toBeVisible();
     await expect(page.getByText("2 שילמו לראשונה ÷ 4 ניסיונות", { exact: false })).toBeVisible();
+
+    // Onboarding funnel: cohort shares, drop-off per stage, and who is stuck now.
+    await expect(page.getByText("השלימו אונבורדינג")).toBeVisible();
+    await expect(page.getByText("9 · 75% מהנרשמים · עזבו כאן: 1")).toBeVisible(); // onboarded of 12, after 10 verified
+    await expect(page.getByText("בחירת המסלול: 5 ניסיון · 3 חינם")).toBeVisible();
+    await expect(page.getByText("תקועים באונבורדינג עכשיו · 7 חשבונות")).toBeVisible();
+    await expect(page.getByText("צעד 3 מתוך 12")).toBeVisible();
+    await expect(page.getByText("לא התחילו (אף צעד לא נשמר)")).toBeVisible();
+    await expect(page.getByText("חבר המליץ")).toBeVisible();
+    await expect(page.getByText("לא ענו (השאלה ניתנת לדילוג)").first()).toBeVisible();
 
     // Meetings: outcomes, punctuality and the failure table in Hebrew.
     await expect(page.getByText("89.2%")).toBeVisible(); // ready ÷ concluded = 33 ÷ (33+4)

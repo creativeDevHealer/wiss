@@ -283,6 +283,7 @@ const ROUTES = {
   // --- [admin] platform-admin dashboard (/admin). Read-only, cross-tenant,
   // gated per-request by the ADMIN_EMAILS allowlist (api/admin.ts).
   "admin/overview":                    ["api/admin", { GET: "GET_adminOverview" }],
+  "admin/onboarding":                  ["api/admin", { GET: "GET_adminOnboarding" }],
   "admin/series":                      ["api/admin", { GET: "GET_adminSeries" }],
   "admin/users":                       ["api/admin", { GET: "GET_adminUsers" }],
   "admin/meetings":                    ["api/admin", { GET: "GET_adminMeetings" }],
