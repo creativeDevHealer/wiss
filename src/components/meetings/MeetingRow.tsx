@@ -160,7 +160,7 @@ export function MeetingRow({
         className={`flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pe-5 ${selectable ? "ps-3" : "ps-5"}`}
       >
         <span className="icon-surface grid size-9 shrink-0 place-items-center rounded-[10px]">
-          <MeetingIcon />
+          <MeetingIcon platform={session.platform} />
         </span>
 
         <span className="min-w-0 flex-1">
