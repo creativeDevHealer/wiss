@@ -144,6 +144,17 @@ export async function scheduleAccountDeletion(
       "update app.workspaces set deleted_at = now(), domain_autojoin = null where id = any($1::char(26)[])",
       [plan.personal],
     );
+    await db.query(
+      "update app.billing_profiles set auto_recharge_enabled = false where workspace_id = any($1::char(26)[])",
+      [plan.personal],
+    );
+    // Only this new deletion requests cancellation. Do not sweep historical
+    // deleted accounts: their subscriptions require a separate owner decision.
+    for (const workspaceId of plan.personal) {
+      await enqueue(db, QUEUES.billingDeletedWorkspace, { workspace_id: workspaceId }, {
+        key: `account_billing_end|${workspaceId}|${options.purgeAfter.toISOString()}`,
+      });
+    }
   }
 
   // Nothing keeps acting on the person's behalf once this has run.

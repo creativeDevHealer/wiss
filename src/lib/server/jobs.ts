@@ -30,6 +30,8 @@ export const QUEUES = {
   retentionSweep: "maintenance.retention_sweep",
   purge: "maintenance.purge",
   billingReconcile: "maintenance.billing_reconcile",
+  /** Scoped cancellation created only by a new account-deletion request. */
+  billingDeletedWorkspace: "billing.deleted_workspace",
   integrationHealth: "maintenance.integration_health",
   partitions: "maintenance.partitions",
   /** Signed bot-provider webhook events, applied off the request path. §8.2, §15.4 */
@@ -118,6 +120,7 @@ const POLICIES: Record<string, Policy> = {
   // [billing] A charge is keyed per workspace, period and block, so a retry
   // cannot charge twice; after three tries the switch is turned off and said so.
   [QUEUES.autoRecharge]: { maxAttempts: 3, backoff: EXPONENTIAL(900) },
+  [QUEUES.billingDeletedWorkspace]: { maxAttempts: 8, backoff: EXPONENTIAL(3600) },
   // [ops] An operator is waiting on the bake-off; a rerun skips what is stored.
   [QUEUES.opsAsrBakeoff]: { maxAttempts: 3, backoff: FIXED(60) },
 };
