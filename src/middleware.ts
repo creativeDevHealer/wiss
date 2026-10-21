@@ -40,7 +40,7 @@ const APP = ["/dashboard", "/meetings", "/tasks", "/checkout", "/record", "/uplo
  * stays public. Confirming a delivery from an email link needs a sign-in but
  * not a finished onboarding, so it is protected without being "the app".
  */
-const PROTECTED = [...APP, "/onboarding", "/deliveries/confirm"];
+const PROTECTED = [...APP, "/onboarding", "/deliveries/confirm", "/admin"];
 
 /** Signed-in visitors have no business on these. */
 const AUTH_ONLY = ["/login", "/register", "/reset"];
