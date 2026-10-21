@@ -5,6 +5,7 @@ import { QUEUES } from "../jobs";
 import { audit } from "../audit";
 import { psp, type PspSubscription } from "../adapters/psp";
 import { PspError } from "../stripe";
+import { cancelDeletedWorkspaceSubscription } from "../billingDeletion";
 import {
   applyPaidTopup,
   applyPspEvent,
@@ -367,7 +368,23 @@ const trialReminders: Handler = async () => {
   return { due: due.rows.length, sent };
 };
 
+/** Only future account deletions enqueue this; periodic reconciliation never calls it. */
+const endDeletedWorkspaceBilling: Handler = async (payload) => {
+  if (typeof payload.workspace_id !== "string" || !payload.workspace_id) throw new Error("Missing deleted workspace");
+  const provider = psp();
+  if (!provider.configured) throw new Error("Billing provider unavailable for account deletion");
+  // Tenant predicate: only the workspace explicitly queued by the account deletion transaction.
+  const ended = await withService((db) => cancelDeletedWorkspaceSubscription(db, provider, payload.workspace_id as string));
+  if (ended) await audit({
+    workspaceId: payload.workspace_id,
+    action: "billing.plan_changed",
+    metadata: { source: "account_deletion", status: "canceled" },
+  });
+  return { ended };
+};
+
 export const billingHandlers: HandlerMap = {
+  [QUEUES.billingDeletedWorkspace]: { run: endDeletedWorkspaceBilling },
   [QUEUES.webhookApply]: { run: applyWebhook },
   [QUEUES.quotaRollover]: { run: rolloverQuota },
   [QUEUES.billingReconcile]: { run: reconcileBilling },
