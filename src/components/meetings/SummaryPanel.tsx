@@ -57,7 +57,7 @@ function Line({ block, onCite, renderText }: { block: Block; onCite: (uid: strin
         {block.person ? <strong className="font-bold text-[var(--ink)]">{renderText(block.person)}: </strong> : null}
         <span className="space-y-2">
           {summaryTextLines(block.text).map((line, i) => (
-            <span key={i} dir="auto" className="block">
+            <span key={i} dir={t.dir} className="block">
               {line.label ? <strong className="font-bold text-[var(--ink)]">{renderText(line.label)}: </strong> : null}
               {renderText(line.body)}
             </span>
@@ -106,7 +106,7 @@ function TopicNotes({ blocks, onCite, renderText, utterances }: {
   const times = new Map(utterances.map(u => [u.id, u.startMs]));
   return <>
     {groups.map(([category, items]) => <section key={category} dir={t.locale === "he" ? "rtl" : "ltr"} className="space-y-5">
-      <h3 dir="auto" className="text-lg font-bold text-[var(--ink)]">{renderText(category)}</h3>
+      <h3 dir={t.dir} className="text-lg font-bold text-[var(--ink)]">{renderText(category)}</h3>
       {items.map(({ block, topic }, index) => <div key={index} className="space-y-2">
         <h4 className="flex flex-wrap items-baseline gap-x-2 text-[0.9375rem] font-semibold text-[var(--ink)]">
           {renderText(topic.title)}
@@ -141,7 +141,7 @@ function ActionRecap({ actions, participants, utterances, onCite }: {
   return <section dir={t.locale === "he" ? "rtl" : "ltr"} className="space-y-5 border-t border-[var(--line)] pt-6">
     <h3 className="text-lg font-bold text-[var(--ink)]">{t.locale === "he" ? "משימות לביצוע" : "Action items"}</h3>
     {[...groups.entries()].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : 0).map(([owner, items]) => <div key={owner ?? "unassigned"} className="space-y-2">
-      <h4 dir="auto" className="text-[0.9375rem] font-semibold text-[var(--ink)]">{participants.find(p => p.id === owner)?.displayName ?? (t.locale === "he" ? "ללא אחראי מאומת" : "Owner unconfirmed")}</h4>
+      <h4 dir={t.dir} className="text-[0.9375rem] font-semibold text-[var(--ink)]">{participants.find(p => p.id === owner)?.displayName ?? (t.locale === "he" ? "ללא אחראי מאומת" : "Owner unconfirmed")}</h4>
       <ul className="list-disc space-y-2 ps-5 text-[0.875rem] leading-6 text-[var(--ink-2)]">
         {items.map(action => <li key={action.id}>
           <span className={action.status === "done" ? "line-through opacity-60" : undefined}>{action.text}</span>
@@ -415,7 +415,7 @@ export function SummaryPanel({
           {items.map((b, i) => (
             <textarea
               key={i}
-              dir="auto"
+              dir={t.dir}
               aria-label={`${label} ${i + 1}`}
               value={b.text}
               onChange={(e) => set(items.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
@@ -437,7 +437,7 @@ export function SummaryPanel({
         <label className="block">
           <span className="mb-1 block text-[0.8125rem] font-bold text-[var(--muted)]">{t("mtg.parts.overview")}</span>
           <textarea
-            dir="auto"
+            dir={t.dir}
             value={draft.overview.text}
             onChange={(e) => setDraft({ ...draft, overview: { ...draft.overview, text: e.target.value } })}
             className="field min-h-[6rem] text-[0.875rem]"
