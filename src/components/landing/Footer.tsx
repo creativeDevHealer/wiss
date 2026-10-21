@@ -132,7 +132,7 @@ export function LandingFooter() {
           is what made it a smudge. 424px tall and cropped to the column, as the
           reference sets it, and it rises into place as the footer is scrolled
           to. */}
-      <div ref={reveal} className={`${styles.footerReveal} relative mx-auto h-[210px] max-w-[1280px] overflow-hidden sm:h-[320px] lg:h-[424px]`}>
+      <div ref={reveal} className={`${styles.footerReveal} ${styles.footerWordmark} relative mx-auto w-full max-w-[1280px] overflow-hidden`}>
         <Image
           ref={mark}
           src="/landing/footer-wordmark.webp"

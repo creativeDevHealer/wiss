@@ -61,7 +61,7 @@ export function useLandingMotion(root: RefObject<HTMLDivElement | null>) {
         reveal(element);
         observer.unobserve(element);
       }
-    }, { threshold: 0.2 });
+    }, { threshold: 0.5 });
     const register = () => {
       for (const element of shell.querySelectorAll<HTMLElement>("[data-reveal], [data-reveal-load]")) {
         if (targets.has(element) || element.parentElement?.closest("[data-reveal], [data-reveal-load]")) continue;
