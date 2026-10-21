@@ -6,6 +6,7 @@ import { ArrowLeft } from "@/components/icons";
 import { CycleToggle, PlanCards, usePlanOffer } from "@/components/billing/PlanCards";
 import { planName } from "@/lib/plans";
 import { usePlans, type Cycle } from "@/lib/usePlans";
+import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import { useT } from "@/lib/i18n/client";
 import { useStore } from "@/lib/store";
 
@@ -25,7 +26,7 @@ export default function PricingPage() {
   const t = useT();
   const { user, signedIn } = useStore();
   const { plans } = usePlans();
-  const [cycle, setCycle] = useState<Cycle>("annual");
+  const [cycle, setCycle] = useState<Cycle>(DEFAULT_BILLING_CYCLE);
   const { trialEligible, hasLiveSubscription } = usePlanOffer(true);
   const [cancelled, setCancelled] = useState(false);
   // Opened from the billing tab (?from=billing): back goes there, not home.

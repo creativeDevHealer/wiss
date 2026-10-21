@@ -5,6 +5,7 @@ import styles from "./Landing.module.css";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
 import { CREDITS_PER_MINUTE, freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
+import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import { useT } from "@/lib/i18n/client";
 import { CheckMark, CtaLink } from "./Shared";
 
@@ -195,7 +196,7 @@ function Cards({ plans, cycle }: { plans: LivePlan[]; cycle: Cycle }) {
 
 export function LandingPlans({ className = "" }: { className?: string }) {
   const t = useT();
-  const [cycle, setCycle] = useState<Cycle>("monthly");
+  const [cycle, setCycle] = useState<Cycle>(DEFAULT_BILLING_CYCLE);
   const { plans, loading, error } = usePlans();
 
   return (
