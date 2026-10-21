@@ -144,3 +144,19 @@
 .faqAnswer { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 400ms cubic-bezier(.12,.23,.5,1), opacity 400ms ease; }
 .faqAnswer[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .faqAnswer { transition: none; } }
+
+.summaryArtwork { aspect-ratio: 500 / 549; object-fit: cover; }
+.closingBanner { min-height: 345px; padding: 40px 48px; }
+.footerWordmark { aspect-ratio: 1280 / 427; }
+@media (max-width: 1199px) { .closingBanner { min-height: 280px; } }
+@media (max-width: 809px) {
+  .closingBanner { min-height: 486px; padding: 40px 10px 32px; }
+  .footerWordmark { aspect-ratio: 335 / 118; }
+}
+
+.closingSection { background: var(--page); padding: 0 40px 80px; }
+@media (max-width: 809px) {
+  .closingSection { padding: 0 20px 60px; }
+  .faqTitleCard { min-height: 245px; display: flex; align-items: center; justify-content: center; }
+  .faqTitleCard h2 { text-align: center; }
+}

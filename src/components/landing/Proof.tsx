@@ -197,7 +197,7 @@ export function Faq() {
       <div className="mx-auto flex max-w-[1280px] flex-col gap-8 min-[1200px]:flex-row min-[1200px]:items-start min-[1200px]:gap-12">
         {/* A fixed height, the reference's 433x534: stretching it would make the
             card grow and shrink every time an answer opened. */}
-        <div className="relative isolate w-full shrink-0 overflow-hidden rounded-[22px] px-6 py-10 min-[1200px]:min-h-[534px] min-[1200px]:w-[430px] lg:px-10 lg:py-14">
+        <div className={`${styles.faqTitleCard} relative isolate w-full shrink-0 overflow-hidden rounded-[22px] px-6 py-10 min-[1200px]:min-h-[534px] min-[1200px]:w-[430px] lg:px-10 lg:py-14`}>
           <Image
             src="/landing/faq-sky.webp"
             alt=""
@@ -249,17 +249,14 @@ export function Faq() {
 export function FinalCta() {
   const t = useT();
   return (
-    <section aria-labelledby="closing-title" className="bg-[var(--page)] px-4 pb-20 sm:px-10">
-      <div className="relative isolate mx-auto flex min-h-[280px] max-w-[1280px] items-start justify-center overflow-hidden rounded-[22px] px-6 py-10 sm:justify-start sm:px-12 lg:min-h-[345px] lg:py-[40px]">
-        <Image
-          src="/landing/cta-sky.webp"
-          alt=""
-          fill
-          sizes="(max-width: 1280px) 100vw, 1280px"
-          className="-z-20 object-cover object-center"
-        />
+    <section aria-labelledby="closing-title" className={styles.closingSection}>
+      <div className={`${styles.closingBanner} relative isolate mx-auto flex max-w-[1280px] items-start justify-center overflow-hidden rounded-[22px] min-[810px]:justify-start`}>
+        <picture className="absolute inset-0 -z-20">
+          <source media="(max-width: 809px)" srcSet="/landing/cta-sky-mobile.webp" />
+          <img src="/landing/cta-sky.webp" alt="" width={1280} height={345} loading="lazy" className="h-full w-full object-cover object-center" />
+        </picture>
         <div aria-hidden className="absolute inset-0 -z-10 bg-[image:var(--clouds-scrim)]" />
-        <div className="flex w-full flex-col items-center gap-7 md:w-[48%]">
+        <div className="flex w-full flex-col items-center gap-7 min-[810px]:w-[48%]">
           <h2 data-reveal
             id="closing-title"
             className="text-center text-[2rem] leading-[1.18] tracking-[-0.02em] text-[var(--landing-panel-ink)] sm:text-[2.5rem] lg:text-[3rem]"

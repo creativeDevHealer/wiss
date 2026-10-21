@@ -6,6 +6,8 @@ The landing illustrations are exported from Wiss's published Framer page (20 Oct
 - `hero-assistant-tablet-original.svg`: original 429 × 290 tablet composition.
 - `hero-assistant-mobile-original.svg`: original 316 × 238.1875 phone composition.
 - `feature-summary-original.svg`: original 500 × 549 composition, including the sheet, people, destination icons, dashed outline and insight badge.
+- `feature-summary-mobile.webp`: original Framer responsive asset `cUQLjG2VlOgFepugEX9um7VHxRE.png` (below 1200px).
+- `cta-sky-mobile.webp`: original portrait CTA asset `kCXHSoDPSAWmAveBisFLLKU4.png` (below 810px).
 - `meeting-controls-glass.webp`: original Framer asset `ZqWuEPtkyKmft7E2PJV5dhRb4OQ.png`.
 - `metrics-grid.webp`: original Framer asset `yKhYjevICvseb70icSpwgt83USk.png`.
 

@@ -202,7 +202,10 @@ export function FeatureBlocks() {
         cta={t("landing.blocks.summary.cta")}
         flip
       >
-        <img src="/landing/feature-summary-original.svg" alt={t("landing.summaryCard.alt")} width={500} height={549} loading="lazy" className={styles.originalArtwork} />
+        <picture>
+          <source media="(max-width: 1199px)" srcSet="/landing/feature-summary-mobile.webp" />
+          <img src="/landing/feature-summary-original.svg" alt={t("landing.summaryCard.alt")} width={500} height={549} loading="lazy" className={`${styles.originalArtwork} ${styles.summaryArtwork}`} />
+        </picture>
       </Block>
 
       <Block
