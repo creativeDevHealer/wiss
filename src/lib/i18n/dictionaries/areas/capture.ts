@@ -44,7 +44,7 @@ export const captureHe = {
     hebrew: { title: "עברית מדויקת", body: "תמלול מותאם לעברית מדוברת, כולל סלנג ומילים לועזיות" },
     assistant: { title: "AI Coaching חי", body: "הצעות בזמן אמת תוך כדי השיחה" },
     summary: { title: "סיכום אוטומטי", body: "נקודות מפתח, החלטות ומשימות. מוכן לשליחה מיד" },
-    long: { title: "הקלטות עד שעתיים", body: "פגישות ארוכות, הרצאות, ראיונות. הכל מתומלל בדקות" },
+    long: { title: "כל שיחה הופכת לתובנות", body: "פגישות, הרצאות וראיונות. תמלול וסיכום מסודר במקום אחד" },
     batch: { title: "כמה קבצים ברצף", body: "בחרו כמה הקלטות — הן עולות אחת אחרי השנייה" },
   },
   record: {
@@ -1324,7 +1324,7 @@ export const captureEn: Mirror<typeof captureHe> = {
     hebrew: { title: "Accurate Hebrew", body: "Transcription tuned for spoken Hebrew, slang and foreign words included" },
     assistant: { title: "Live AI coaching", body: "Real-time suggestions during the conversation" },
     summary: { title: "Automatic summary", body: "Key points, decisions and action items. Ready to send right away" },
-    long: { title: "Recordings up to two hours", body: "Long meetings, lectures, interviews. All transcribed in minutes" },
+    long: { title: "Turn conversations into insights", body: "Meetings, lectures and interviews. Transcripts and organized summaries in one place" },
     batch: { title: "Several files in a row", body: "Pick a few recordings — they upload one after another" },
   },
   record: {
