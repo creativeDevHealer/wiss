@@ -771,6 +771,7 @@ export const en: Mirror<typeof he> = {
       "{brand} takes care of the transcript, the WhatsApp summary and real-time guidance, so you can simply be present in the conversation.",
     ctaPrimary: "Connect {brand} to your calendar, free",
     noCard: "No credit card needed.",
+    privacyReassurance: "Protected recordings. You control sharing.",
     mock: {
       label: "How it looks in a meeting: {brand} listens, summarises and suggests what to say",
       assistant: "The {brand} assistant",

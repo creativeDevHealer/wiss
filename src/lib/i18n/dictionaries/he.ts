@@ -768,6 +768,7 @@ export const he = {
       "{brand} דואג לתמלול, לסיכום בוואטסאפ ולהנחיות בזמן אמת, כדי שאתם תוכלו פשוט להיות נוכחים בשיחה.",
     ctaPrimary: "חברו את {brand} ליומן בחינם",
     noCard: "ללא צורך בכרטיס אשראי",
+    privacyReassurance: "הקלטות מוגנות, השיתוף בשליטתכם",
     /* The still of a live call under the headline. It is a picture of the
        product, not a claim about a real meeting — the numbers in the answer
        are the reference site's own example. */
