@@ -101,12 +101,49 @@ export function chunkTranscript(
   return chunks;
 }
 
+/**
+ * Splits one over-sized block down to the token cap: first on single line
+ * breaks, then on sentence ends, then on a hard character window. Without
+ * this, a CSV (rows joined by single \n) or a PDF (unpdf merges pages the
+ * same way) has no blank lines at all and became ONE chunk the size of the
+ * whole file — which blows the embedding model's per-input limit or buries
+ * everything past the first slice the prompts take.
+ */
+function splitOversized(block: string): string[] {
+  if (estimateTokens(block) <= KB_CHUNK_TOKENS) return [block];
+  // Token estimate is ~chars/ratio, so the cap in characters:
+  const maxChars = Math.max(200, Math.floor((block.length / Math.max(1, estimateTokens(block))) * KB_CHUNK_TOKENS));
+  const parts =
+    block.includes("\n") ? block.split("\n") : block.split(/(?<=[.!?׃؟])\s+/);
+  const out: string[] = [];
+  let current = "";
+  for (const part of parts) {
+    const piece = part.length > maxChars
+      ? Array.from({ length: Math.ceil(part.length / maxChars) }, (_, i) => part.slice(i * maxChars, (i + 1) * maxChars))
+      : [part];
+    for (const p of piece) {
+      if (current && current.length + p.length + 1 > maxChars) {
+        out.push(current);
+        current = p;
+      } else {
+        current = current ? `${current}\n${p}` : p;
+      }
+    }
+  }
+  if (current) out.push(current);
+  return out.filter((b) => b.trim().length > 0);
+}
+
 /** ~500 tokens with 100 overlap, split on document structure where the format exposes it. */
 export function chunkDocument(text: string): string[] {
   // Blank-line-delimited blocks approximate structure in the formats that
-  // survive plain-text extraction; where they do not, the token cap still bounds
-  // the chunk.
-  const blocks = text.split(/\n{2,}/).filter((b) => b.trim().length > 0);
+  // expose it; a block over the cap (CSV, PDF) is split further by
+  // splitOversized, so no single chunk can exceed the cap by more than one
+  // sentence.
+  const blocks = text
+    .split(/\n{2,}/)
+    .filter((b) => b.trim().length > 0)
+    .flatMap(splitOversized);
   const chunks: string[] = [];
   let current: string[] = [];
   let tokens = 0;
@@ -1095,7 +1132,15 @@ export async function answerInSession(input: {
   }
 
   // --- the knowledge base (C17) ----------------------------------------------
-  const kb = kbScope && kbExists && vector ? await knowledgeChunks(kbScope, vector).catch(() => []) : [];
+  const kb =
+    kbScope && kbExists && vector
+      ? await knowledgeChunks(kbScope, vector).catch((err) => {
+          // The answer silently loses its grounding; at least the operator
+          // can see it happened. Never fails the question itself.
+          console.warn("[retrieval] kb lookup failed", { workspace: kbScope, err: err instanceof Error ? err.message : String(err) });
+          return [];
+        })
+      : [];
 
   if (!contextIds.size && !kb.length) return notFound();
 

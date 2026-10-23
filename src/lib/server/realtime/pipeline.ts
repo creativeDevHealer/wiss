@@ -7,6 +7,7 @@ import { nameKey } from "../participants";
 import { readPlan } from "../quota";
 import { llm } from "../adapters/llm";
 import { embeddings, toVector } from "../adapters/embeddings";
+import { denseFloor } from "../retrieval";
 import { env } from "../env";
 import { RECAP_SCHEMA, SUGGESTION_SCHEMA, languageName, recapPrompt } from "../prompts";
 import type { Principal } from "../auth";
@@ -473,9 +474,9 @@ const EMPTY_KB = { knowledge: "", documents: [] as { id: string; filename: strin
  */
 async function retrieveKnowledge(principal: Principal, workspaceId: string, text: string) {
   const [vector] = await embeddings().embed([text.slice(-2000)]);
-  const hits = await withUser(principal.userId, (db) =>
-    db.query<{ source_id: string; content: string; filename: string }>(
-      `select e.source_id, e.content, d.filename
+  const all = await withUser(principal.userId, (db) =>
+    db.query<{ source_id: string; content: string; filename: string; distance: number }>(
+      `select e.source_id, e.content, d.filename, e.distance
          from app.search_embeddings($1, '{}'::char(26)[], $2::vector, 12) e
          join app.kb_documents d on d.id = e.source_id
         where e.source = 'kb_chunk'
@@ -484,6 +485,11 @@ async function retrieveKnowledge(principal: Principal, workspaceId: string, text
       [workspaceId, toVector(vector)],
     ),
   );
+  // The same relevance floor chat retrieval applies (knowledgeChunks): the
+  // top-4 with no floor injected whatever the workspace had uploaded, however
+  // unrelated, and invited wrong source_document attributions.
+  const floor = denseFloor(embeddings().name);
+  const hits = { rows: all.rows.filter((h) => 1 - h.distance >= floor) };
   if (!hits.rows.length) return EMPTY_KB;
   return {
     knowledge:
@@ -529,7 +535,12 @@ async function produce(
   const started = Date.now();
   const work = (async () => {
     const kb = ctx.entitled.kb
-      ? await retrieveKnowledge(principal, ctx.workspaceId, opts.window.text).catch(() => EMPTY_KB)
+      ? await retrieveKnowledge(principal, ctx.workspaceId, opts.window.text).catch((err) => {
+          // A suggestion without its KB is still produced; the drop is logged
+          // so a broken embeddings setup is visible to the operator.
+          console.warn("[live] kb retrieval failed", { workspace: ctx.workspaceId, err: err instanceof Error ? err.message : String(err) });
+          return EMPTY_KB;
+        })
       : EMPTY_KB;
     const { text } = generatePrompt(
       {

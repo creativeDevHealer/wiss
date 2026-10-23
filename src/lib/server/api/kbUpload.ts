@@ -2,8 +2,9 @@ import "server-only";
 import { withUser, withServiceTx } from "../db";
 import { route, readJson, field } from "../http";
 import { problem, ProblemError } from "../problem";
+import { requireAdmin } from "../auth";
 import { readPlan } from "../quota";
-import { enqueue, QUEUES } from "../jobs";
+import { drainSoon, enqueue, QUEUES } from "../jobs";
 import { BUCKETS, getObject, signUpload } from "../storage";
 import { ulid } from "../crypto";
 import { ACCEPTED_DOCUMENT_EXTENSIONS, detectFormat, type DocumentFormat } from "../documents";
@@ -63,6 +64,10 @@ export const POST_kbUpload = route(
     const filename = field.string(body, "filename", { max: 300 });
     const bytes = field.int(body, "bytes", { min: 0, max: Number.MAX_SAFE_INTEGER });
     const mime = field.optionalString(body, "mime", { max: 200 }) ?? "";
+    // Writes are admin-only (RLS enforces it on the insert); refusing here
+    // keeps a non-admin from parking orphan objects in storage through the
+    // signed URL and then seeing an internal_error instead of the real reason.
+    requireAdmin(principal);
     if (bytes === 0) throw problem.validation("The file is empty.", { code: "file_empty" });
     if (bytes > KB_MAX_BYTES) throw tooLarge();
     const format = acceptedFormat(filename, mime);
@@ -88,6 +93,7 @@ export const POST_kbUpload = route(
 /** POST /assistant/kb/:id/complete {filename, mime} — the upload landed; index it. */
 export const POST_kbComplete = route(
   async ({ principal, params, request }) => {
+    requireAdmin(principal);
     const documentId = params.id;
     if (!ULID.test(documentId)) throw problem.notFound("document");
     const body = await readJson(request);
@@ -135,6 +141,9 @@ export const POST_kbComplete = route(
     await withServiceTx((db) =>
       enqueue(db, QUEUES.embed, { kind: "kb", document_id: row.id, workspace_id: principal.workspaceId }),
     );
+    // Index now, not at the next cron tick: the screen polls "Processing"
+    // every 4 seconds, and a minute of queue latency reads as a hang.
+    drainSoon([QUEUES.embed]);
 
     return docWire({ ...row, indexed_at: null, index_error: null, approximate }, mime, format);
   },

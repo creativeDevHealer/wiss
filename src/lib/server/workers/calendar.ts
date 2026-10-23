@@ -236,7 +236,13 @@ export function normaliseMicrosoftEvent(
     startsAt: startsAt ?? new Date().toISOString(),
     endsAt,
     isAllDay: item.isAllDay === true,
-    conferenceUrl: target?.meetingUrl ?? null,
+    // Like the Google path (above): an unsupported platform's link is KEPT
+    // with platform 'other', so the rail can show "no bot for this platform"
+    // instead of silently showing no meeting link at all.
+    conferenceUrl:
+      target?.meetingUrl ??
+      (typeof onlineMeeting.joinUrl === "string" && onlineMeeting.joinUrl ? onlineMeeting.joinUrl : null) ??
+      (typeof item.onlineMeetingUrl === "string" && item.onlineMeetingUrl ? item.onlineMeetingUrl : null),
     target,
     selfResponse: graphResponse((item.responseStatus as { response?: unknown } | undefined)?.response),
     attendees,
@@ -418,14 +424,20 @@ async function applyCancellations(integration: IntegrationRow, pending: PendingC
       // events whose intent is on and that the user has not skipped).
       free = p.reason === "reschedule" || p.reason === "declined";
     } else if (p.reason === "reschedule") {
-      // Nothing to cancel because the bot for the old time already failed (not
-      // admitted, nobody came) or was cancelled: the new time still deserves a
-      // bot. A capture under way is left bound — the move does not stop it.
+      // Nothing to cancel because the bound session is past cancelling. The
+      // new time still deserves a bot whenever that session's capture has
+      // CONCLUDED — failed, cancelled, or finished (ready and every
+      // post-capture stage). A recurring Zoom-list meeting shares one
+      // external id across occurrences, so each new occurrence arrives as a
+      // "move"; binding it forever to the first occurrence's finished session
+      // meant exactly one bot, ever. Only a capture still under way is left
+      // bound — the move does not stop it.
       const status = await withService((db) =>
         // Tenant predicate: the session the integration owner's own event points at.
         db.maybe<{ status: string }>("select status::text as status from app.sessions where id = $1", [p.sessionId]),
       );
-      free = !status || status.status === "failed" || status.status === "cancelled";
+      const live = ["scheduled", "dispatching", "joining", "waiting_room", "capturing"];
+      free = !status || !live.includes(status.status);
     }
     if (free) {
       await withService((db) =>
@@ -622,7 +634,19 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
         if (c) pending.push(c);
         continue;
       }
-      if (!inWindow.has(event)) continue;
+      if (!inWindow.has(event)) {
+        // An incremental change that moved the event BEYOND the horizon must
+        // take its stored row with it: the row kept the old time, stayed
+        // eligible, and a bot was sent to the meeting's old slot until the
+        // next day's full listing. Only the beyond-horizon move is removed —
+        // an edit to a past event must not delete its history.
+        const at = Date.parse(event.startsAt);
+        if (!fullListing && Number.isFinite(at) && at > horizon) {
+          const c = await removeEvent(db, integration, event.externalId);
+          if (c) pending.push(c);
+        }
+        continue;
+      }
       seen.push(event.externalId);
       const c = await upsertEvent(db, integration, event, stored.get(event.externalId) ?? null, joinAll);
       if (c) pending.push(c);
@@ -792,20 +816,27 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
       // A bot already recording in the room counts whenever it was sent (by
       // link well before the start, or for the meeting before on the same
       // link): a second bot would record alongside it and post the link again.
+      //
+      // WORKSPACE-wide, not per owner: two members invited to the same
+      // meeting used to each get a bot — two bots visibly in the room, two
+      // quota holds, two charges. The workspace lock above serialises this,
+      // so the first member's dispatch wins and the second's event links to
+      // it. Known cost until session sharing covers it: the second member
+      // sees the meeting handled but may not open the recording themself.
       const candidates = await db.query<{ id: string; status: string; join_url: string | null; listed_key: string | null }>(
         `select s.id, s.status, s.join_url, c.meeting_key as listed_key
            from app.sessions s
            left join app.calendar_events c on c.id = s.calendar_event_id and c.user_id = s.owner_user_id
-          where s.owner_user_id = $1 and s.workspace_id = $2 and s.source = 'bot'
+          where s.workspace_id = $1 and s.source = 'bot'
             and s.deleted_at is null
             and s.status in ('scheduled','dispatching','joining','waiting_room','capturing')
             and s.provider_completed_at is null and s.leave_requested_at is null
             and s.created_at > now() - interval '4 hours'
             and (s.status = 'capturing'
-                 or s.scheduled_at between $3::timestamptz - make_interval(secs => $4)
-                                       and $3::timestamptz + make_interval(secs => $4))
+                 or s.scheduled_at between $2::timestamptz - make_interval(secs => $3)
+                                       and $2::timestamptz + make_interval(secs => $3))
           order by s.created_at desc limit 25`,
-        [event.user_id, event.workspace_id, event.starts_at, LINK_WINDOW_SECONDS],
+        [event.workspace_id, event.starts_at, LINK_WINDOW_SECONDS],
       );
       // Compared as meetings, not as text: a link joined by hand is stored as
       // parsed, the calendar's as listed, and the two rarely match exactly.
