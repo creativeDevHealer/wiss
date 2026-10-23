@@ -62,6 +62,22 @@ interface Onboarding {
   attribution: { answer: string | null; count: number }[];
   roles: { answer: string | null; count: number }[];
 }
+interface Sources {
+  available: boolean;
+  reason?: string;
+  visits?: { loads: number; unknown_loads: number };
+  visits_by_source?: { key: string | null; loads: number }[];
+  funnel_by_source?: {
+    key: string | null;
+    signups: number;
+    calendar: number;
+    meeting: number;
+    trial: number;
+    paid: number;
+  }[];
+  coverage?: { users_created: number; signup_touches: number; unmeasured: number };
+  checkout?: { workspaces: number; trialed: number };
+}
 interface SeriesDay {
   day: string;
   signups: number;
@@ -239,6 +255,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
 
   const [overview, setOverview] = useState<Section<Overview>>(initial());
   const [onboarding, setOnboarding] = useState<Section<Onboarding>>(initial());
+  const [sources, setSources] = useState<Section<Sources>>(initial());
   const [series, setSeries] = useState<Section<{ data: SeriesDay[] }>>(initial());
   const [meetings, setMeetings] = useState<Section<Meetings>>(initial());
   const [usage, setUsage] = useState<Section<Usage>>(initial());
@@ -251,6 +268,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
     const mark = <T,>(s: Section<T>): Section<T> => ({ ...s, loading: true });
     setOverview(mark);
     setOnboarding(mark);
+    setSources(mark);
     setSeries(mark);
     setMeetings(mark);
     setUsage(mark);
@@ -263,6 +281,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
     void Promise.allSettled([
       run<Overview>(`admin/overview?${rangeQuery}`, setOverview),
       run<Onboarding>(`admin/onboarding?${rangeQuery}`, setOnboarding),
+      run<Sources>(`admin/sources?${rangeQuery}`, setSources),
       run<{ data: SeriesDay[] }>(`admin/series?${rangeQuery}`, setSeries),
       run<Meetings>(`admin/meetings?${rangeQuery}`, setMeetings),
       run<Usage>(`admin/usage?${rangeQuery}`, setUsage),
@@ -334,6 +353,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
       </div>
 
       <OverviewSection s={overview} />
+      <SourcesSection s={sources} />
       <OnboardingSection s={onboarding} />
       <SeriesSection s={series} />
       <MeetingsSection s={meetings} />
@@ -499,6 +519,118 @@ function OverviewSection({ s }: { s: Section<Overview> }) {
   );
 }
 
+const SOURCE_UNKNOWN = "לא ידוע (ללא UTM וללא מפנה)";
+
+function SourcesSection({ s }: { s: Section<Sources> }) {
+  const d = s.data;
+  return (
+    <SectionShell
+      title="מקורות והמרה"
+      note="מעקב first-party ללא עוגיות · מקור = utm_source, ואם אין — דומיין המפנה · ללא שניהם נספר כ״לא ידוע״"
+      error={s.error}
+      loading={s.loading}
+    >
+      {d && !d.available ? (
+        <div className="surface p-4 text-[0.8125rem]">
+          לא זמין עדיין — מיגרציית <span className="bdi">growth_events</span> טרם הורצה על בסיס הנתונים. עד אז
+          האפליקציה עובדת כרגיל ופשוט לא נאסף מדד; שום דבר כאן אינו אפס.
+        </div>
+      ) : d && d.visits ? (
+        <>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Card
+              label="טעינות דפי נחיתה"
+              value={fmtN(d.visits.loads)}
+              sub={`אין זיהוי בין ביקורים — אדם שחוזר נספר שוב · ${fmtN(d.visits.unknown_loads)} ממקור לא ידוע`}
+            />
+            <Card
+              label="הרשמות עם מקור מתועד"
+              value={fmtN(d.coverage?.signup_touches ?? 0)}
+              sub={
+                (d.coverage?.unmeasured ?? 0) > 0
+                  ? `ועוד ${fmtN(d.coverage!.unmeasured)} חשבונות ללא מדידה (נרשמו לפני המעקב או בלי עוגייה)`
+                  : "כל הנרשמים בטווח נמדדו"
+              }
+            />
+            <Card
+              label="פתחו דף תשלום"
+              value={fmtN(d.checkout?.workspaces ?? 0)}
+              sub={`מתוכם ${fmtN(d.checkout?.trialed ?? 0)} התחילו ניסיון · סביבות עבודה ייחודיות`}
+            />
+            <Card
+              label="נטשו בדף התשלום"
+              value={fmtN(Math.max(0, (d.checkout?.workspaces ?? 0) - (d.checkout?.trialed ?? 0)))}
+              sub="פתחו ולא התחילו ניסיון עד כה"
+            />
+          </div>
+
+          {(d.visits_by_source?.length ?? 0) > 0 ? (
+            <div className="surface mt-3 overflow-x-auto p-4">
+              <div className="mb-2 text-[0.8125rem] font-medium">טעינות לפי מקור</div>
+              <table className="w-full text-[0.75rem]">
+                <thead>
+                  <tr>
+                    <th className={th}>מקור</th>
+                    <th className={th}>טעינות</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.visits_by_source!.map((r) => (
+                    <tr key={r.key ?? "__unknown"}>
+                      <td className={td}>
+                        {r.key ? <span className="bdi">{r.key}</span> : <span className="text-[var(--faint)]">{SOURCE_UNKNOWN}</span>}
+                      </td>
+                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.loads)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="mt-3 text-[0.75rem] text-[var(--faint)]">אין כניסות מתועדות בטווח (המעקב נאסף רק מרגע פריסתו).</p>
+          )}
+
+          {(d.funnel_by_source?.length ?? 0) > 0 ? (
+            <div className="surface mt-3 overflow-x-auto p-4">
+              <div className="mb-1 text-[0.8125rem] font-medium">המרה לפי מקור ההרשמה</div>
+              <p className="mb-2 text-[0.75rem] text-[var(--faint)]">
+                קוהורט: מי שנרשמו בטווח, לפי מקור המגע הראשון · אבני הדרך נספרות גם אם קרו אחרי הטווח.
+              </p>
+              <table className="w-full text-[0.75rem]">
+                <thead>
+                  <tr>
+                    <th className={th}>מקור</th>
+                    <th className={th}>נרשמו</th>
+                    <th className={th}>חיברו יומן</th>
+                    <th className={th}>הוקלטה פגישה</th>
+                    <th className={th}>התחילו ניסיון</th>
+                    <th className={th}>שילמו</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.funnel_by_source!.map((r) => (
+                    <tr key={r.key ?? "__unknown"}>
+                      <td className={td}>
+                        {r.key ? <span className="bdi">{r.key}</span> : <span className="text-[var(--faint)]">{SOURCE_UNKNOWN}</span>}
+                      </td>
+                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.signups)}</td>
+                      {[r.calendar, r.meeting, r.trial, r.paid].map((v, i) => (
+                        <td key={i} className={td} style={{ fontVariantNumeric: "tabular-nums" }}>
+                          {fmtN(v)} <span className="text-[var(--faint)]">({fmtPct(r.signups > 0 ? v / r.signups : null)})</span>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </SectionShell>
+  );
+}
+
 function OnboardingSection({ s }: { s: Section<Onboarding> }) {
   const d = s.data;
   const steps = d
@@ -559,9 +691,9 @@ function OnboardingSection({ s }: { s: Section<Onboarding> }) {
               sub={`${fmtN(d.milestones.calendar_connected)} מהקוהורט · Google או Microsoft`}
             />
             <Card
-              label="קיימו פגישה ראשונה"
+              label="הוקלטה פגישה ראשונה"
               value={base > 0 ? fmtPct(d.milestones.first_meeting / base) : "—"}
-              sub={`${fmtN(d.milestones.first_meeting)} מהקוהורט`}
+              sub={`${fmtN(d.milestones.first_meeting)} מהקוהורט · פגישה שנקלטה בפועל, לא מתוזמנת`}
             />
             <Card
               label="התחילו ניסיון עם כרטיס"

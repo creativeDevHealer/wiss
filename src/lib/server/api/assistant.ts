@@ -2,9 +2,10 @@ import "server-only";
 import { withUser, withServiceTx } from "../db";
 import { route, readJson, field } from "../http";
 import { problem, ProblemError } from "../problem";
+import { requireAdmin } from "../auth";
 import { readPlan } from "../quota";
 import { audit } from "../audit";
-import { enqueue, QUEUES } from "../jobs";
+import { drainSoon, enqueue, QUEUES } from "../jobs";
 import { BUCKETS, putObject, signRead, removeObjects } from "../storage";
 import { ulid } from "../crypto";
 import { capabilities } from "../env";
@@ -59,6 +60,10 @@ export const GET_profile = route(async ({ principal }) =>
               indexed_at, index_error, created_at,
               case when index_error is not null then 'failed'
                    when indexed_at is not null then 'indexed'
+                   -- A worker that died mid-job leaves neither mark; after half
+                   -- an hour "Processing" is a lie, and the screen would poll
+                   -- forever. Shown as failed so delete-and-reupload is offered.
+                   when created_at < now() - interval '30 minutes' then 'failed'
                    else 'pending' end as index_status
          from app.kb_documents where workspace_id = $1 order by created_at desc`,
       [principal.workspaceId],
@@ -183,6 +188,9 @@ const MIME_BY_FORMAT: Record<DocumentFormat, string> = {
  */
 export const POST_kb = route(
   async ({ principal, request }) => {
+    // Writes are admin-only (RLS enforces it); refusing first gives the real
+    // reason instead of an internal_error after the storage write.
+    requireAdmin(principal);
     const form = await request.formData().catch(() => null);
     const file = form?.get("file");
     if (!(file instanceof File)) throw problem.validation("Expected a file field.");
@@ -225,6 +233,9 @@ export const POST_kb = route(
     await withServiceTx((db) =>
       enqueue(db, QUEUES.embed, { kind: "kb", document_id: row.id, workspace_id: principal.workspaceId }),
     );
+    // Index now, not at the next cron tick: "Processing" that waits a minute
+    // for the queue reads as a hang on the screen.
+    drainSoon([QUEUES.embed]);
 
     const name = file.name.slice(0, 300);
     return {

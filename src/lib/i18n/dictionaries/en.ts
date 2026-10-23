@@ -338,7 +338,7 @@ export const en: Mirror<typeof he> = {
     },
     trial: {
       title: "Start a 7-day Pro trial",
-      sub: "A card is required, and nothing is charged today. After 7 days the subscription continues as paid unless you cancel — cancel in one click at any time.",
+      sub: "A payment method is required, and nothing is charged today. After 7 days the subscription continues as paid unless you cancel — cancel in one click at any time.",
       features: {
         assistant: "The AI Whisperer during the meeting",
         video: "Audio recording, up to two hours",

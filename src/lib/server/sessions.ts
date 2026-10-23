@@ -1,5 +1,6 @@
 import "server-only";
-import { withServiceTx, type Db } from "./db";
+import { lockWorkspace, withServiceTx, type Db } from "./db";
+import { mayCancelSharedSession } from "./calendar-rules";
 import { problem, type FailureCode } from "./problem";
 import { enqueue, idempotencyKey, QUEUES } from "./jobs";
 import { hasConsumed, hold as holdQuota, release as releaseHold } from "./quota";
@@ -293,7 +294,52 @@ export async function cancelSession(
   // Tenant predicate: the session's primary key; every caller has authorised it (RLS read, or its own calendar row).
   const row = await withServiceTx((db) => transition(db, sessionId, CANCELLABLE, "cancelled"));
   if (!row) return null;
+  await afterCancel(row, sessionId, input);
+  return row;
+}
 
+/**
+ * As cancelSession, but refuses while any OTHER calendar event actively
+ * rides the session (join intent on, not cancelled) — one member's decline,
+ * delete or move must never recall a bot the rest still need.
+ *
+ * Atomic against dispatch: the riders count and the cancel transition run in
+ * ONE transaction under the same workspace advisory lock the dispatch scan
+ * takes before it links an event, so a link committed first is seen here and
+ * a cancel committed first is seen there. Any error leaves the session
+ * untouched — verification that cannot run is a reason to keep the bot,
+ * never to cancel it (fail closed; the caller decides whether to rethrow).
+ */
+export async function cancelSessionIfUnshared(
+  sessionId: string,
+  exceptEventId: string | null,
+  input: { reason: "user" | "reschedule" | "declined" | "removed"; actorUserId?: string | null },
+): Promise<{ row: SessionRow | null; blocked: boolean }> {
+  // Tenant predicate: the session's primary key; riders are its own workspace's calendar rows.
+  const out = await withServiceTx(async (db) => {
+    const s = await db.maybe<{ workspace_id: string }>("select workspace_id from app.sessions where id = $1", [sessionId]);
+    if (!s) return { row: null, blocked: false };
+    // Same lock, same order as the dispatch scan (lock first, then rows).
+    await lockWorkspace(db, s.workspace_id);
+    const riders = await db.one<{ n: number }>(
+      `select count(*)::int as n from app.calendar_events e
+        where e.dispatched_session_id = $1 and ($2::char(26) is null or e.id <> $2)
+          and e.join_intent and e.join_cancelled_at is null`,
+      [sessionId, exceptEventId],
+    );
+    if (!mayCancelSharedSession(riders.n)) return { row: null, blocked: true };
+    return { row: await transition(db, sessionId, CANCELLABLE, "cancelled"), blocked: false };
+  });
+  if (out.row) await afterCancel(out.row, sessionId, input);
+  return out;
+}
+
+/** What every cancel does once the transition committed: recall, refund, record. */
+async function afterCancel(
+  row: SessionRow,
+  sessionId: string,
+  input: { reason: "user" | "reschedule" | "declined" | "removed"; actorUserId?: string | null },
+): Promise<void> {
   if (row.external_bot_id) {
     log.info("bot leave requested", { session_id: sessionId, reason: `cancelled:${input.reason}` });
     await bot(row.external_bot_id)
@@ -309,7 +355,6 @@ export async function cancelSession(
     targetId: sessionId,
     metadata: { reason: input.reason },
   });
-  return row;
 }
 
 /**

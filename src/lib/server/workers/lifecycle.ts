@@ -8,6 +8,7 @@ import { env } from "../env";
 import { log } from "../log";
 import { applyBotState, finalizeBotCapture } from "./capture";
 import type { Handler, HandlerMap } from "./types";
+import { forcedCollectAction } from "../calendar-rules";
 
 /**
  * Session lifecycle: the dwell-limit sweep. §7.1
@@ -148,6 +149,18 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
     return orphaned || overran ? finaliseBrowser(session) : null;
   }
 
+  // [pipeline] A bot that already asked to leave (everyone left, the host
+  // ended early, a manual stop) must not wait for the plan cap before it is
+  // collected — that read as "saving…" for up to two hours after a short
+  // meeting. Once the recording grace has passed since the leave request,
+  // collect now, whatever the dwell says.
+  if (session.status === "capturing" && session.external_bot_id && session.leave_requested_at) {
+    const sinceLeave = now - new Date(session.leave_requested_at).getTime();
+    if (forcedCollectAction(sinceLeave, env.botRecordingGraceSeconds) !== "wait") {
+      return forceCollect(session, sinceLeave);
+    }
+  }
+
   const rule = DWELL[session.status];
   if (!rule) return null;
   const limit = typeof rule.seconds === "function" ? rule.seconds(session, session.plan_cap) : rule.seconds;
@@ -186,8 +199,8 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
       return "leave_requested";
     }
     const sinceLeave = now - new Date(session.leave_requested_at).getTime();
-    if (sinceLeave > (env.botRecordingGraceSeconds + 600) * 1000) {
-      return `forced:${await finalizeBotCapture(session, { force: true })}`;
+    if (forcedCollectAction(sinceLeave, env.botRecordingGraceSeconds) !== "wait") {
+      return forceCollect(session, sinceLeave);
     }
     return "awaiting_provider";
   }
@@ -215,6 +228,29 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
     );
   });
   return `requeued:${attempt}`;
+}
+
+/**
+ * The forced collection of a capture whose bot already left — and the exit
+ * when even that keeps failing. finalizeBotCapture asks the provider for the
+ * bot's details, and a bot the provider has purged (404 on every call) used
+ * to throw here on every sweep, leaving the session in `capturing` forever
+ * and holding a slot in the polling scan. One grace window of retries is
+ * allowed; past twice the window the session fails honestly with
+ * internal_error (any provider-transcript snapshot already saved stays).
+ */
+async function forceCollect(session: SweepRow, sinceLeaveMs: number): Promise<string> {
+  const action = forcedCollectAction(sinceLeaveMs, env.botRecordingGraceSeconds);
+  try {
+    return `forced:${await finalizeBotCapture(session, { force: true })}`;
+  } catch (err) {
+    if (action === "fail_if_force_throws") {
+      await failSession(session.id, "internal_error", "forced finalise kept failing; provider bot unreachable");
+      return "failed:internal_error";
+    }
+    // Logged by the sweep loop; retried on the next sweep until the hard exit.
+    throw err;
+  }
 }
 
 const sweepSessions: Handler = async () => {

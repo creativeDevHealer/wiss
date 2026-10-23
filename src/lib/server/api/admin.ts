@@ -58,6 +58,24 @@ const END = `((($2)::date) + 1)::timestamp at time zone '${ADMIN_TZ}'`;
 /** Webhook events are purged after this many days (workers/retention.ts). */
 const WEBHOOK_RETENTION_DAYS = 30;
 
+/**
+ * A session that was actually RECORDED: capture concluded with media, or the
+ * pipeline is at/past captured. The same shape as the capture-success SLI
+ * (api/metrics.ts). Scheduled, dispatching, waiting-room and failed sessions
+ * all fall outside it — "held a meeting" must not be satisfiable by a bot
+ * stuck in a waiting room. `{a}` is the sessions alias.
+ */
+const RECORDED = (a: string) =>
+  `(${a}.media_key is not null or ${a}.canonical_key is not null
+    or ${a}.status in ('captured','transcribing','transcribed','summarising','ready'))`;
+
+/**
+ * A real payment: the charge collected a positive amount. billing_charges
+ * also mirrors zero-amount invoices (a card-gated trial's first invoice is
+ * ₪0), and those must not make a workspace a "payer".
+ */
+const PAID = (a: string) => `${a}.amount_agorot > 0`;
+
 function webhookWindowComplete(range: AdminRange): boolean {
   // Complete when the whole range falls inside the retention window.
   return range.fromDay >= addDays(todayIn(ADMIN_TZ), -(WEBHOOK_RETENTION_DAYS - 1));
@@ -115,11 +133,12 @@ export const GET_adminOverview = adminRoute(async ({ principal, request }, range
            where c.refunded_at >= ${START} and c.refunded_at < ${END}) as refunds_agorot,
          (select count(*)::int from app.billing_charges c
            where c.refunded_at >= ${START} and c.refunded_at < ${END}) as refunds_count,
-         -- Conversion numerator: workspaces whose FIRST successful charge ever
-         -- falls in the range. A renewal keeps a payer; it does not create one.
+         -- Conversion numerator: workspaces whose FIRST positive charge ever
+         -- falls in the range. A renewal keeps a payer; it does not create
+         -- one — and a mirrored ₪0 invoice (a trial's first) never does.
          (select count(*)::int from (
             select c.workspace_id, min(c.paid_at) as first_paid
-              from app.billing_charges c group by c.workspace_id) f
+              from app.billing_charges c where ${PAID("c")} group by c.workspace_id) f
            where f.first_paid >= ${START} and f.first_paid < ${END}) as new_paying_workspaces,
          -- Billing failures: provider webhooks. The table is purged after
          -- ${WEBHOOK_RETENTION_DAYS} days, so a wider range is reported as partial, never as zero.
@@ -139,7 +158,8 @@ export const GET_adminOverview = adminRoute(async ({ principal, request }, range
          (select count(*)::int from app.subscriptions s where s.status = 'canceled') as snap_canceled,
          (select count(*)::int from app.subscriptions s
            where s.cancel_at_period_end and s.status in ('trialing','active','past_due')) as snap_cancel_at_period_end,
-         (select count(distinct c.workspace_id)::int from app.billing_charges c) as snap_paying_workspaces,
+         (select count(distinct c.workspace_id)::int from app.billing_charges c
+           where ${PAID("c")}) as snap_paying_workspaces,
          (select count(*)::int from app.billing_profiles b
            where b.auto_recharge_disabled_reason is not null) as snap_auto_recharge_off,
          (select count(*)::int from app.users u where u.deleted_at is null) as snap_users_total`,
@@ -259,7 +279,7 @@ export const GET_adminOnboarding = adminRoute(async (_ctx, range) => {
             where i.user_id = c.id and i.kind in ('google_calendar','microsoft')))::int as calendar_connected,
          count(*) filter (where exists (
            select 1 from app.sessions s
-            where s.owner_user_id = c.id and s.deleted_at is null))::int as first_meeting,
+            where s.owner_user_id = c.id and s.deleted_at is null and ${RECORDED("s")}))::int as first_meeting,
          count(*) filter (where exists (
            select 1 from app.memberships m
              join app.billing_profiles b on b.workspace_id = m.workspace_id
@@ -321,6 +341,126 @@ export const GET_adminOnboarding = adminRoute(async (_ctx, range) => {
     attribution: data.attribution,
     roles: data.roles,
   };
+});
+
+// ---------------------------------------------------------------------------
+// GET /admin/sources — acquisition and conversion by first-touch source, from
+// app.growth_events (visits, signup touches, checkout opens) joined to the
+// ordinary tables for the later milestones. Until the growth migration runs
+// the table does not exist; the endpoint then says `available: false` and the
+// dashboard must show "not available" — never zeros.
+//
+// Grouping key: utm_source, else the external referrer host, else null — the
+// "unknown" bucket, reported as its own row.
+// ---------------------------------------------------------------------------
+export const GET_adminSources = adminRoute(async (_ctx, range) => {
+  try {
+    // tenancy: exempt — platform-admin dashboard; acquisition aggregates across tenants, gated by requirePlatformAdmin.
+    const data = await withService(async (db) => {
+      // visitor_id is random PER PAGE LOAD (no cookie), so the honest unit is
+      // the page load: distinct ids de-duplicate a load's double-fired
+      // beacons and nothing more. There is no person-level count to show.
+      const visitTotals = await db.one<{ loads: number; unknown_loads: number }>(
+        `select count(distinct visitor_id)::int as loads,
+                count(distinct visitor_id) filter (where source is null and referrer_host is null)::int
+                  as unknown_loads
+           from app.growth_events
+          where event = 'visit' and occurred_at >= ${START} and occurred_at < ${END}`,
+        [range.fromDay, range.toDay],
+      );
+
+      const visitsBySource = await db.query<{ key: string | null; loads: number }>(
+        `select coalesce(source, referrer_host) as key,
+                count(distinct visitor_id)::int as loads
+           from app.growth_events
+          where event = 'visit' and occurred_at >= ${START} and occurred_at < ${END}
+          group by 1 order by loads desc, key nulls last limit 15`,
+        [range.fromDay, range.toDay],
+      );
+
+      // Cohort: accounts whose signup touch landed in the range. Milestones
+      // are "ever reached", from the tables that already record them.
+      const funnelBySource = await db.query<{
+        key: string | null;
+        signups: number;
+        calendar: number;
+        meeting: number;
+        trial: number;
+        paid: number;
+      }>(
+        `with s as (
+           select g.user_id, g.workspace_id, coalesce(g.source, g.referrer_host) as key
+             from app.growth_events g
+            where g.event = 'signup' and g.occurred_at >= ${START} and g.occurred_at < ${END}
+         )
+         select s.key, count(*)::int as signups,
+                count(*) filter (where exists (
+                  select 1 from app.integrations i
+                   where i.user_id = s.user_id and i.kind in ('google_calendar','microsoft')))::int as calendar,
+                count(*) filter (where exists (
+                  select 1 from app.sessions se
+                   where se.owner_user_id = s.user_id and se.deleted_at is null
+                     and ${RECORDED("se")}))::int as meeting,
+                count(*) filter (where exists (
+                  select 1 from app.billing_profiles b
+                   where b.workspace_id = s.workspace_id and b.trial_used_at is not null))::int as trial,
+                count(*) filter (where exists (
+                  select 1 from app.billing_charges c
+                   where c.workspace_id = s.workspace_id and ${PAID("c")}))::int as paid
+           from s group by s.key order by signups desc, s.key nulls last limit 15`,
+        [range.fromDay, range.toDay],
+      );
+
+      // Coverage: accounts created in the range with no signup touch at all —
+      // registered before the beacon shipped, or with cookies unavailable.
+      // Their source is not "unknown", it is unmeasured; say which.
+      const coverage = await db.one<{ users_created: number; touches: number }>(
+        `select
+           (select count(*)::int from app.users u
+             where u.created_at >= ${START} and u.created_at < ${END}) as users_created,
+           (select count(*)::int from app.growth_events g
+             where g.event = 'signup' and g.occurred_at >= ${START} and g.occurred_at < ${END}) as touches`,
+        [range.fromDay, range.toDay],
+      );
+
+      const checkout = await db.one<{ workspaces: number; trialed: number }>(
+        `with o as (
+           select distinct g.workspace_id from app.growth_events g
+            where g.event = 'checkout_opened'
+              and g.occurred_at >= ${START} and g.occurred_at < ${END}
+              and g.workspace_id is not null
+         )
+         select count(*)::int as workspaces,
+                count(*) filter (where exists (
+                  select 1 from app.billing_profiles b
+                   where b.workspace_id = o.workspace_id and b.trial_used_at is not null))::int as trialed
+           from o`,
+        [range.fromDay, range.toDay],
+      );
+
+      return { visitTotals, visitsBySource: visitsBySource.rows, funnelBySource: funnelBySource.rows, coverage, checkout };
+    });
+
+    return {
+      range,
+      available: true,
+      visits: data.visitTotals,
+      visits_by_source: data.visitsBySource,
+      funnel_by_source: data.funnelBySource,
+      coverage: {
+        users_created: data.coverage.users_created,
+        signup_touches: data.coverage.touches,
+        unmeasured: Math.max(0, data.coverage.users_created - data.coverage.touches),
+      },
+      checkout: data.checkout,
+    };
+  } catch (err) {
+    // relation does not exist — the growth migration has not been applied.
+    if ((err as { code?: string }).code === "42P01") {
+      return { range, available: false, reason: "not_migrated" };
+    }
+    throw err;
+  }
 });
 
 // ---------------------------------------------------------------------------

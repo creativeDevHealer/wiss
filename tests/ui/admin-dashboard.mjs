@@ -47,6 +47,24 @@ const onboarding = {
   ],
   roles: [{ answer: "מנהל/ת מכירות", count: 6 }, { answer: null, count: 6 }],
 };
+const sources = (available) =>
+  available
+    ? {
+        range: range("2026-10-23", "2026-10-23"), available: true,
+        visits: { loads: 220, unknown_loads: 80 },
+        visits_by_source: [
+          { key: "facebook", loads: 84 },
+          { key: "www.google.com", loads: 56 },
+          { key: null, loads: 80 },
+        ],
+        funnel_by_source: [
+          { key: "facebook", signups: 10, calendar: 6, meeting: 5, trial: 3, paid: 1 },
+          { key: null, signups: 4, calendar: 1, meeting: 1, trial: 0, paid: 0 },
+        ],
+        coverage: { users_created: 18, signup_touches: 14, unmeasured: 4 },
+        checkout: { workspaces: 7, trialed: 3 },
+      }
+    : { range: range("2026-01-01", "2026-01-31"), available: false, reason: "not_migrated" };
 const series = { range: range("2026-10-15", "2026-10-21"), data: Array.from({ length: 7 }, (_, i) => ({
   day: `2026-10-${15 + i}`, signups: [3, 0, 5, 2, 8, 1, 12][i], revenue_agorot: [0, 120000, 0, 450000, 90000, 0, 1234500][i],
   meetings: [4, 6, 0, 9, 7, 3, 11][i], meetings_failed: [0, 1, 0, 0, 2, 0, 1][i],
@@ -98,6 +116,7 @@ const server = createServer((req, res) => {
   const api = (body) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (url.pathname === "/api/v1/admin/overview") return api(overview(!url.searchParams.get("from")));
   if (url.pathname === "/api/v1/admin/onboarding") return api(onboarding);
+  if (url.pathname === "/api/v1/admin/sources") return api(sources(!url.searchParams.get("from")));
   if (url.pathname === "/api/v1/admin/series") return api(series);
   if (url.pathname === "/api/v1/admin/meetings") return api(meetings);
   if (url.pathname === "/api/v1/admin/usage") return api(usage);
@@ -125,6 +144,19 @@ try {
     await expect(page.getByText("7 חיובים שעברו")).toBeVisible();
     await expect(page.getByText("אצל 2 לקוחות · מאירועי הספק")).toBeVisible();
     await expect(page.getByText("2 שילמו לראשונה ÷ 4 ניסיונות", { exact: false })).toBeVisible();
+
+    // Sources: entries by source, the explicit unknown bucket, per-source
+    // conversion, unmeasured coverage, and checkout abandonment.
+    await expect(page.getByText("מקורות והמרה")).toBeVisible();
+    await expect(page.getByText("טעינות דפי נחיתה")).toBeVisible();
+    await expect(page.getByText("אין זיהוי בין ביקורים", { exact: false }).first()).toBeVisible();
+    await expect(page.getByText("הוקלטה פגישה", { exact: false }).first()).toBeVisible();
+    await expect(page.getByText("facebook").first()).toBeVisible();
+    await expect(page.getByText("לא ידוע (ללא UTM וללא מפנה)").first()).toBeVisible();
+    await expect(page.getByText("ועוד 4 חשבונות ללא מדידה", { exact: false })).toBeVisible();
+    await expect(page.getByText("מתוכם 3 התחילו ניסיון", { exact: false })).toBeVisible();
+    await expect(page.getByText("נטשו בדף התשלום")).toBeVisible();
+    await expect(page.getByText("3 (30%)")).toBeVisible(); // facebook trial 3 of 10
 
     // Onboarding funnel: cohort shares, drop-off per stage, and who is stuck now.
     await expect(page.getByText("השלימו אונבורדינג")).toBeVisible();
@@ -162,6 +194,8 @@ try {
     await page.locator('input[type="date"]').nth(1).fill("2026-01-31");
     await expect(page.getByText("לא זמין").first()).toBeVisible();
     await expect(page.getByText("בחלון הזמין: 1", { exact: false })).toBeVisible();
+    // Sources before the migration ran: an explicit not-available state, no zeros.
+    await expect(page.getByText("טרם הורצה על בסיס הנתונים", { exact: false })).toBeVisible();
     await page.screenshot({ path: `${output}/admin-${width}-unavailable.png`, fullPage: false, animations: "disabled" });
 
     assert.deepEqual(errors, []);

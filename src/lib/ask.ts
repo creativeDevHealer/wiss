@@ -60,6 +60,9 @@ export function askMeetings(question: string, filters: AskFilters = {}): Promise
  */
 export function askErrorKey(err: unknown, surface: "archive" | "dashboard"): TKey {
   if (err instanceof ApiError && err.code === "rate_limited") return "mtg.ask.errRateLimited";
+  // A deployment without an LLM key must say so, not "try again in a moment"
+  // — retrying cannot help. Same copy the meeting chat shows.
+  if (err instanceof ApiError && err.code === "not_configured") return "mtg.chat.errNotConfigured";
   if (err instanceof ApiError && err.code === "plan_required") {
     return surface === "archive" ? "mtg.ask.errPlanArchive" : "mtg.ask.errPlanDashboard";
   }

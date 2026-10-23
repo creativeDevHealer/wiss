@@ -6,6 +6,7 @@ import { route, publicRoute, readJson, field, clientIp } from "../http";
 import { problem } from "../problem";
 import { requireAdmin } from "../auth";
 import { audit } from "../audit";
+import { recordGrowthEvent } from "../growth/events";
 import {
   consentEntry,
   recordTermsConsent,
@@ -418,6 +419,16 @@ export const POST_checkout = route(
       // parameters changed. A checkout session is only a page; no subscription
       // exists until it is paid, and the route's idempotency covers retries.
       idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${requestedAt}`,
+    });
+    // [growth] A payment page existed — today an abandoned one leaves no
+    // local trace at all. Best-effort, after the checkout is already made;
+    // the client re-fires this route on remounts, so the dashboard counts
+    // distinct workspaces, not rows.
+    await recordGrowthEvent({
+      event: "checkout_opened",
+      userId: principal.userId,
+      workspaceId: principal.workspaceId,
+      meta: { plan: planCode, interval, trial: !!q.trialEnd },
     });
     return { ...checkoutHandoff(checkout), ...quoteJson(q) };
   },

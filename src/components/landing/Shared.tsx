@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useT } from "@/lib/i18n/client";
 import { Check } from "@/components/icons";
+import { useSourceSuffix } from "@/components/growth/SourceCapture";
 
 /**
  * The pieces every landing section below the hero is built from.
@@ -137,7 +138,10 @@ export function CtaLink({
   children: ReactNode;
 }) {
   const t = useT();
-  const destination = href.startsWith("/") ? `https://app.wiss.co.il${href}?lang=${t.locale}` : href;
+  // [growth] the app is another origin, so only the URL can carry the
+  // landing's UTM source onto the signup it leads to.
+  const sourceSuffix = useSourceSuffix();
+  const destination = href.startsWith("/") ? `https://app.wiss.co.il${href}?lang=${t.locale}${sourceSuffix}` : href;
   const solid = variant === "solid";
   return (
     <Link data-reveal

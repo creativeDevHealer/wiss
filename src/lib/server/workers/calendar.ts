@@ -1,7 +1,8 @@
 import "server-only";
 import { withService, withServiceTx, lockWorkspace, type Db } from "../db";
 import { enqueue, idempotencyKey, QUEUES } from "../jobs";
-import { cancelSession } from "../sessions";
+import { cancelSessionIfUnshared } from "../sessions";
+import { findExistingSession, incrementalMoveRemoves, sessionConcludedFreesEvent } from "../calendar-rules";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
 import { firstMeetingLink, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
@@ -236,7 +237,13 @@ export function normaliseMicrosoftEvent(
     startsAt: startsAt ?? new Date().toISOString(),
     endsAt,
     isAllDay: item.isAllDay === true,
-    conferenceUrl: target?.meetingUrl ?? null,
+    // Like the Google path (above): an unsupported platform's link is KEPT
+    // with platform 'other', so the rail can show "no bot for this platform"
+    // instead of silently showing no meeting link at all.
+    conferenceUrl:
+      target?.meetingUrl ??
+      (typeof onlineMeeting.joinUrl === "string" && onlineMeeting.joinUrl ? onlineMeeting.joinUrl : null) ??
+      (typeof item.onlineMeetingUrl === "string" && item.onlineMeetingUrl ? item.onlineMeetingUrl : null),
     target,
     selfResponse: graphResponse((item.responseStatus as { response?: unknown } | undefined)?.response),
     attendees,
@@ -403,13 +410,38 @@ async function removeEvent(db: Db, integration: IntegrationRow, externalId: stri
 }
 
 /** Cancels sessions a sync made pointless, after its transaction committed. */
-async function applyCancellations(integration: IntegrationRow, pending: PendingCancel[]): Promise<number> {
+export async function applyCancellations(integration: IntegrationRow, pending: PendingCancel[]): Promise<number> {
   let cancelled = 0;
   for (const p of pending) {
-    const row = await cancelSession(p.sessionId, { reason: p.reason }).catch((err) => {
+    // Workspace-wide dedupe means another member's event may ride the same
+    // session. This member declining, deleting or moving THEIR copy must not
+    // recall a bot the others still need. The riders check and the cancel
+    // run in ONE transaction under the dispatch scan's workspace lock
+    // (cancelSessionIfUnshared); an error cancels nothing and unbinds
+    // nothing — verification that cannot run keeps the bot (fail closed).
+    let outcome: Awaited<ReturnType<typeof cancelSessionIfUnshared>>;
+    try {
+      outcome = await cancelSessionIfUnshared(p.sessionId, p.eventId, { reason: p.reason });
+    } catch (err) {
       console.warn(`[calendar_sync] cancel ${p.sessionId}:`, (err as Error).message);
-      return null;
-    });
+      continue;
+    }
+    if (outcome.blocked) {
+      log.info("calendar cancel skipped: other events still ride the session", {
+        session_id: p.sessionId,
+        event_id: p.eventId,
+      });
+      await withService((db) =>
+        // Tenant predicate: the integration owner's own event.
+        db.query(
+          `update app.calendar_events set dispatched_session_id = null
+            where id = $1 and user_id = $2 and dispatched_session_id = $3`,
+          [p.eventId, integration.user_id, p.sessionId],
+        ),
+      );
+      continue;
+    }
+    const row = outcome.row;
     let free = false;
     if (row) {
       cancelled++;
@@ -418,14 +450,19 @@ async function applyCancellations(integration: IntegrationRow, pending: PendingC
       // events whose intent is on and that the user has not skipped).
       free = p.reason === "reschedule" || p.reason === "declined";
     } else if (p.reason === "reschedule") {
-      // Nothing to cancel because the bot for the old time already failed (not
-      // admitted, nobody came) or was cancelled: the new time still deserves a
-      // bot. A capture under way is left bound — the move does not stop it.
+      // Nothing to cancel because the bound session is past cancelling. The
+      // new time still deserves a bot whenever that session's capture has
+      // CONCLUDED — failed, cancelled, or finished (ready and every
+      // post-capture stage). A recurring Zoom-list meeting shares one
+      // external id across occurrences, so each new occurrence arrives as a
+      // "move"; binding it forever to the first occurrence's finished session
+      // meant exactly one bot, ever. Only a capture still under way is left
+      // bound — the move does not stop it.
       const status = await withService((db) =>
         // Tenant predicate: the session the integration owner's own event points at.
         db.maybe<{ status: string }>("select status::text as status from app.sessions where id = $1", [p.sessionId]),
       );
-      free = !status || status.status === "failed" || status.status === "cancelled";
+      free = sessionConcludedFreesEvent(status?.status ?? null);
     }
     if (free) {
       await withService((db) =>
@@ -622,7 +659,18 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
         if (c) pending.push(c);
         continue;
       }
-      if (!inWindow.has(event)) continue;
+      if (!inWindow.has(event)) {
+        // An incremental change that moved the event BEYOND the horizon must
+        // take its stored row with it: the row kept the old time, stayed
+        // eligible, and a bot was sent to the meeting's old slot until the
+        // next day's full listing. Only the beyond-horizon move is removed —
+        // an edit to a past event must not delete its history.
+        if (incrementalMoveRemoves(Date.parse(event.startsAt), horizon, fullListing)) {
+          const c = await removeEvent(db, integration, event.externalId);
+          if (c) pending.push(c);
+        }
+        continue;
+      }
       seen.push(event.externalId);
       const c = await upsertEvent(db, integration, event, stored.get(event.externalId) ?? null, joinAll);
       if (c) pending.push(c);
@@ -652,7 +700,7 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
       `update app.integrations
           set sync_cursor = case when $4::boolean then $3 else coalesce($3, sync_cursor) end,
               sync_window = case when $4::boolean then $5 else sync_window end,
-              last_sync_at = now(), last_error = null
+              last_sync_at = now(), last_error = null${await hasSyncAttemptColumn() ? ", last_sync_attempt_at = now()" : ""}
         where id = $1 and user_id = $2`,
       [integration.id, integration.user_id, nextCursor, fullListing && integration.kind === "google_calendar", windowKey],
     );
@@ -663,6 +711,25 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
   return { events: events.length, cancelled };
 }
 
+/**
+ * Whether app.integrations.last_sync_attempt_at exists yet (its migration is
+ * applied separately from the deploy). Probed once per process; until it
+ * exists the sweep keeps the old ordering and failure handling.
+ */
+let syncAttemptColumn: Promise<boolean> | null = null;
+function hasSyncAttemptColumn(): Promise<boolean> {
+  syncAttemptColumn ??= withService((db) =>
+    // tenancy: exempt — schema introspection, no tenant rows involved.
+    db.maybe(
+      `select 1 as present from information_schema.columns
+        where table_schema = 'app' and table_name = 'integrations' and column_name = 'last_sync_attempt_at'`,
+    ),
+  )
+    .then((r) => !!r)
+    .catch(() => false);
+  return syncAttemptColumn;
+}
+
 const syncCalendars: Handler = async (payload) => {
   const onlyUser = typeof payload.user_id === "string" ? payload.user_id : null;
   const onlyKind =
@@ -670,6 +737,9 @@ const syncCalendars: Handler = async (payload) => {
       ? payload.kind
       : null;
 
+  // Rotation is by last ATTEMPT where the column exists (failures rotate
+  // too), by last success until its migration runs.
+  const attemptCol = await hasSyncAttemptColumn();
   const integrations = await withService((db) =>
     // tenancy: exempt — calendar sync sweep over active integrations; each row carries its own user and workspace.
     db.query<IntegrationRow>(
@@ -677,7 +747,7 @@ const syncCalendars: Handler = async (payload) => {
         where kind in ('google_calendar','zoom','microsoft') and status = 'active'
           and ($1::char(26) is null or user_id = $1)
           and ($2::text is null or kind::text = $2)
-        order by coalesce(last_sync_at, 'epoch') limit 25`,
+        order by ${attemptCol ? "coalesce(last_sync_attempt_at, last_sync_at, 'epoch')" : "coalesce(last_sync_at, 'epoch')"} limit 25`,
       [onlyUser, onlyKind],
     ),
   );
@@ -691,12 +761,20 @@ const syncCalendars: Handler = async (payload) => {
       cancelled += r.cancelled;
     } catch (err) {
       console.error("[calendar_sync]", integration.id, err instanceof Error ? err.message : err);
+      // The ATTEMPT rotates to the back of the sweep queue, so 25 permanently
+      // failing integrations cannot occupy every tick and starve the rest —
+      // while last_sync_at stays what the product shows: the last SUCCESSFUL
+      // sync. Until the attempt column's migration runs, only the error is
+      // recorded (the old behaviour).
+      const attemptCol = await hasSyncAttemptColumn();
       await withService((db) =>
         // Tenant predicate: the integration id from the sweep row.
-        db.query("update app.integrations set last_error = $2 where id = $1", [
-          integration.id,
-          `sync: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`,
-        ]),
+        db.query(
+          attemptCol
+            ? "update app.integrations set last_error = $2, last_sync_attempt_at = now() where id = $1"
+            : "update app.integrations set last_error = $2 where id = $1",
+          [integration.id, `sync: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`],
+        ),
       ).catch(() => {});
     }
   }
@@ -792,27 +870,32 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
       // A bot already recording in the room counts whenever it was sent (by
       // link well before the start, or for the meeting before on the same
       // link): a second bot would record alongside it and post the link again.
+      //
+      // WORKSPACE-wide, not per owner: two members invited to the same
+      // meeting used to each get a bot — two bots visibly in the room, two
+      // quota holds, two charges. The workspace lock above serialises this,
+      // so the first member's dispatch wins and the second's event links to
+      // it. Known cost until session sharing covers it: the second member
+      // sees the meeting handled but may not open the recording themself.
       const candidates = await db.query<{ id: string; status: string; join_url: string | null; listed_key: string | null }>(
         `select s.id, s.status, s.join_url, c.meeting_key as listed_key
            from app.sessions s
            left join app.calendar_events c on c.id = s.calendar_event_id and c.user_id = s.owner_user_id
-          where s.owner_user_id = $1 and s.workspace_id = $2 and s.source = 'bot'
+          where s.workspace_id = $1 and s.source = 'bot'
             and s.deleted_at is null
             and s.status in ('scheduled','dispatching','joining','waiting_room','capturing')
             and s.provider_completed_at is null and s.leave_requested_at is null
             and s.created_at > now() - interval '4 hours'
             and (s.status = 'capturing'
-                 or s.scheduled_at between $3::timestamptz - make_interval(secs => $4)
-                                       and $3::timestamptz + make_interval(secs => $4))
+                 or s.scheduled_at between $2::timestamptz - make_interval(secs => $3)
+                                       and $2::timestamptz + make_interval(secs => $3))
           order by s.created_at desc limit 25`,
-        [event.user_id, event.workspace_id, event.starts_at, LINK_WINDOW_SECONDS],
+        [event.workspace_id, event.starts_at, LINK_WINDOW_SECONDS],
       );
       // Compared as meetings, not as text: a link joined by hand is stored as
       // parsed, the calendar's as listed, and the two rarely match exactly.
       const key = event.meeting_key ?? meetingKeyOfUrl(event.conference_url);
-      const existing = candidates.rows.find(
-        (s) => s.join_url === event.conference_url || (key !== null && (s.listed_key === key || meetingKeyOfUrl(s.join_url) === key)),
-      );
+      const existing = findExistingSession(candidates.rows, event.conference_url, key, meetingKeyOfUrl);
       if (existing) {
         await db.query("update app.calendar_events set dispatched_session_id = $2, skip_reason = null where id = $1 and user_id = $3", [
           event.id,
