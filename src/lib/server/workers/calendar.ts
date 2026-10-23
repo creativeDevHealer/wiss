@@ -1,7 +1,13 @@
 import "server-only";
 import { withService, withServiceTx, lockWorkspace, type Db } from "../db";
 import { enqueue, idempotencyKey, QUEUES } from "../jobs";
-import { cancelSession } from "../sessions";
+import { cancelSession, otherActiveRiders } from "../sessions";
+import {
+  findExistingSession,
+  incrementalMoveRemoves,
+  mayCancelSharedSession,
+  sessionConcludedFreesEvent,
+} from "../calendar-rules";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
 import { firstMeetingLink, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
@@ -412,6 +418,27 @@ async function removeEvent(db: Db, integration: IntegrationRow, externalId: stri
 async function applyCancellations(integration: IntegrationRow, pending: PendingCancel[]): Promise<number> {
   let cancelled = 0;
   for (const p of pending) {
+    // Workspace-wide dedupe means another member's event may ride the same
+    // session. This member declining, deleting or moving THEIR copy must not
+    // recall a bot the others still need: their event is unbound below, the
+    // session stays.
+    const riders = await otherActiveRiders(p.sessionId, p.eventId).catch(() => 0);
+    if (!mayCancelSharedSession(riders)) {
+      log.info("calendar cancel skipped: other events still ride the session", {
+        session_id: p.sessionId,
+        event_id: p.eventId,
+        riders,
+      });
+      await withService((db) =>
+        // Tenant predicate: the integration owner's own event.
+        db.query(
+          `update app.calendar_events set dispatched_session_id = null
+            where id = $1 and user_id = $2 and dispatched_session_id = $3`,
+          [p.eventId, integration.user_id, p.sessionId],
+        ),
+      );
+      continue;
+    }
     const row = await cancelSession(p.sessionId, { reason: p.reason }).catch((err) => {
       console.warn(`[calendar_sync] cancel ${p.sessionId}:`, (err as Error).message);
       return null;
@@ -436,8 +463,7 @@ async function applyCancellations(integration: IntegrationRow, pending: PendingC
         // Tenant predicate: the session the integration owner's own event points at.
         db.maybe<{ status: string }>("select status::text as status from app.sessions where id = $1", [p.sessionId]),
       );
-      const live = ["scheduled", "dispatching", "joining", "waiting_room", "capturing"];
-      free = !status || !live.includes(status.status);
+      free = sessionConcludedFreesEvent(status?.status ?? null);
     }
     if (free) {
       await withService((db) =>
@@ -640,8 +666,7 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
         // eligible, and a bot was sent to the meeting's old slot until the
         // next day's full listing. Only the beyond-horizon move is removed —
         // an edit to a past event must not delete its history.
-        const at = Date.parse(event.startsAt);
-        if (!fullListing && Number.isFinite(at) && at > horizon) {
+        if (incrementalMoveRemoves(Date.parse(event.startsAt), horizon, fullListing)) {
           const c = await removeEvent(db, integration, event.externalId);
           if (c) pending.push(c);
         }
@@ -717,7 +742,11 @@ const syncCalendars: Handler = async (payload) => {
       console.error("[calendar_sync]", integration.id, err instanceof Error ? err.message : err);
       await withService((db) =>
         // Tenant predicate: the integration id from the sweep row.
-        db.query("update app.integrations set last_error = $2 where id = $1", [
+        // last_sync_at advances on FAILURE too: the batch is the 25 synced
+        // longest ago, so 25 permanently-failing integrations would otherwise
+        // occupy every tick and starve everyone behind them. The failure
+        // itself stays visible in last_error for the health worker.
+        db.query("update app.integrations set last_error = $2, last_sync_at = now() where id = $1", [
           integration.id,
           `sync: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`,
         ]),
@@ -841,9 +870,7 @@ async function dispatchEvent(event: DueEvent): Promise<string> {
       // Compared as meetings, not as text: a link joined by hand is stored as
       // parsed, the calendar's as listed, and the two rarely match exactly.
       const key = event.meeting_key ?? meetingKeyOfUrl(event.conference_url);
-      const existing = candidates.rows.find(
-        (s) => s.join_url === event.conference_url || (key !== null && (s.listed_key === key || meetingKeyOfUrl(s.join_url) === key)),
-      );
+      const existing = findExistingSession(candidates.rows, event.conference_url, key, meetingKeyOfUrl);
       if (existing) {
         await db.query("update app.calendar_events set dispatched_session_id = $2, skip_reason = null where id = $1 and user_id = $3", [
           event.id,

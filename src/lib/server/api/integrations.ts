@@ -10,7 +10,8 @@ import { capabilities, env } from "../env";
 import { encryptSecret, decryptSecret, newToken } from "../crypto";
 import { enqueueNow, idempotencyKey, QUEUES } from "../jobs";
 import { notify } from "../notify";
-import { cancelSession, CANCELLABLE, type SessionStatus } from "../sessions";
+import { cancelSession, otherActiveRiders, CANCELLABLE, type SessionStatus } from "../sessions";
+import { mayCancelSharedSession } from "../calendar-rules";
 import { meetingKey, parseMeetingUrl, type MeetingPlatform } from "../meetingLinks";
 import { defaultEnd, EVENT_TITLE_MAX, eventJoinIntent, planEventEdit, type EventEdit } from "../../calendar";
 
@@ -519,8 +520,15 @@ export const POST_calendarSkip = route(async ({ principal, params }) => {
 
   let sessionStatus = row.session_status;
   if (row.dispatched_session_id && sessionStatus && CANCELLABLE.includes(sessionStatus)) {
-    const cancelled = await cancelSession(row.dispatched_session_id, { reason: "user", actorUserId: principal.userId });
-    if (cancelled) sessionStatus = "cancelled";
+    // Dispatch dedupe is workspace-wide, so another member's event may ride
+    // this very session. This member skipping THEIR copy (already recorded
+    // above as join_cancelled_at) must not recall a bot the others still
+    // need: the bot is cancelled only when nobody else rides it.
+    const riders = await otherActiveRiders(row.dispatched_session_id, row.id);
+    if (mayCancelSharedSession(riders)) {
+      const cancelled = await cancelSession(row.dispatched_session_id, { reason: "user", actorUserId: principal.userId });
+      if (cancelled) sessionStatus = "cancelled";
+    }
   }
   return { id: row.id, join_cancelled_at: row.join_cancelled_at, join_intent: false, session_status: sessionStatus };
 });
@@ -614,14 +622,21 @@ async function joinsAll(db: Db, userId: string): Promise<boolean> {
   return (prefs?.join_mode ?? "all") === "all";
 }
 
-/** Recalls a bot sent for a meeting since moved, relinked or deleted — unless capture has begun. */
+/**
+ * Recalls a bot sent for a meeting since moved, relinked or deleted — unless
+ * capture has begun, or another member's calendar event still rides the same
+ * session (workspace-wide dedupe): one member's edit must never take the bot
+ * away from the rest.
+ */
 async function recallBot(
   sessionId: string | null,
   status: SessionStatus | null,
   reason: "user" | "reschedule",
   actorUserId: string,
+  exceptEventId: string | null = null,
 ): Promise<boolean> {
   if (!sessionId || !status || !CANCELLABLE.includes(status)) return false;
+  if (!mayCancelSharedSession(await otherActiveRiders(sessionId, exceptEventId))) return false;
   return !!(await cancelSession(sessionId, { reason, actorUserId }));
 }
 
@@ -783,7 +798,7 @@ export const PATCH_calendarEvent = route(
       return { row, changed: plan.changed, synced, sessionStatus: session?.status ?? null };
     });
 
-    if (await recallBot(out.row.dispatched_session_id, out.sessionStatus, "reschedule", principal.userId)) {
+    if (await recallBot(out.row.dispatched_session_id, out.sessionStatus, "reschedule", principal.userId, out.row.id)) {
       // Freed, so the scan dispatches the meeting afresh at its new time or link.
       await withUser(principal.userId, (db) =>
         db.query(
@@ -854,7 +869,7 @@ export const DELETE_calendarEvent = route(
       return { ...current, sessionStatus: session?.status ?? null };
     });
 
-    await recallBot(out.dispatched_session_id, out.sessionStatus, "user", principal.userId);
+    await recallBot(out.dispatched_session_id, out.sessionStatus, "user", principal.userId, out.id);
     await audit({
       actorUserId: principal.userId,
       workspaceId: principal.workspaceId,

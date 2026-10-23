@@ -8,6 +8,7 @@ import { env } from "../env";
 import { log } from "../log";
 import { applyBotState, finalizeBotCapture } from "./capture";
 import type { Handler, HandlerMap } from "./types";
+import { forcedCollectAction } from "../calendar-rules";
 
 /**
  * Session lifecycle: the dwell-limit sweep. §7.1
@@ -155,7 +156,7 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
   // collect now, whatever the dwell says.
   if (session.status === "capturing" && session.external_bot_id && session.leave_requested_at) {
     const sinceLeave = now - new Date(session.leave_requested_at).getTime();
-    if (sinceLeave > (env.botRecordingGraceSeconds + 600) * 1000) {
+    if (forcedCollectAction(sinceLeave, env.botRecordingGraceSeconds) !== "wait") {
       return forceCollect(session, sinceLeave);
     }
   }
@@ -198,7 +199,7 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
       return "leave_requested";
     }
     const sinceLeave = now - new Date(session.leave_requested_at).getTime();
-    if (sinceLeave > (env.botRecordingGraceSeconds + 600) * 1000) {
+    if (forcedCollectAction(sinceLeave, env.botRecordingGraceSeconds) !== "wait") {
       return forceCollect(session, sinceLeave);
     }
     return "awaiting_provider";
@@ -239,10 +240,11 @@ async function sweepOne(session: SweepRow): Promise<string | null> {
  * internal_error (any provider-transcript snapshot already saved stays).
  */
 async function forceCollect(session: SweepRow, sinceLeaveMs: number): Promise<string> {
+  const action = forcedCollectAction(sinceLeaveMs, env.botRecordingGraceSeconds);
   try {
     return `forced:${await finalizeBotCapture(session, { force: true })}`;
   } catch (err) {
-    if (sinceLeaveMs > 2 * (env.botRecordingGraceSeconds + 600) * 1000) {
+    if (action === "fail_if_force_throws") {
       await failSession(session.id, "internal_error", "forced finalise kept failing; provider bot unreachable");
       return "failed:internal_error";
     }

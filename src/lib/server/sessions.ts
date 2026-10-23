@@ -1,5 +1,5 @@
 import "server-only";
-import { withServiceTx, type Db } from "./db";
+import { withService, withServiceTx, type Db } from "./db";
 import { problem, type FailureCode } from "./problem";
 import { enqueue, idempotencyKey, QUEUES } from "./jobs";
 import { hasConsumed, hold as holdQuota, release as releaseHold } from "./quota";
@@ -286,6 +286,25 @@ export async function failSession(
  * given back. Returns the cancelled row, or null when the session had already
  * moved past the point where cancelling means anything.
  */
+/**
+ * How many OTHER calendar events still actively ride this session (join
+ * intent on, not cancelled). Since dispatch dedupe became workspace-wide,
+ * one member's event-driven cancel must first prove nobody else needs the
+ * bot — mayCancelSharedSession(calendar-rules.ts) decides on this count.
+ */
+export async function otherActiveRiders(sessionId: string, exceptEventId: string | null): Promise<number> {
+  // Tenant predicate: the session's primary key, resolved by an authorised caller.
+  const row = await withService((db) =>
+    db.one<{ n: number }>(
+      `select count(*)::int as n from app.calendar_events e
+        where e.dispatched_session_id = $1 and ($2::char(26) is null or e.id <> $2)
+          and e.join_intent and e.join_cancelled_at is null`,
+      [sessionId, exceptEventId],
+    ),
+  );
+  return row.n;
+}
+
 export async function cancelSession(
   sessionId: string,
   input: { reason: "user" | "reschedule" | "declined" | "removed"; actorUserId?: string | null },
