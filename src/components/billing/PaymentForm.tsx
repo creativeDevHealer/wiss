@@ -343,6 +343,8 @@ export function PaymentForm({
   const [walletHost, setWalletHost] = useState<HTMLDivElement | null>(null);
   const [cardHost, setCardHost] = useState<HTMLDivElement | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  /** The short technical reason the form failed, for the screen and the log. */
+  const [failure, setFailure] = useState<string | null>(null);
   const [wallets, setWallets] = useState<WalletState>(layout === "accordion" ? "none" : "pending");
   const [cardRequested, setCardRequested] = useState(false);
   const [cardReady, setCardReady] = useState(false);
@@ -448,9 +450,19 @@ export function PaymentForm({
     let teardown: (() => void) | null = null;
     let walletTimer: number | undefined;
     setState("loading");
+    // Every way this effect can fail used to be swallowed, which left a
+    // production failure with no console line at all. Each path now names
+    // itself: the log carries the full error, the screen a short reason.
+    const fail = (stage: string, err?: unknown) => {
+      console.error(`[checkout] form failed at ${stage}`, err ?? "(timeout)");
+      if (!cancelled) {
+        setFailure(`${stage}: ${err instanceof Error ? err.message : err ? String(err) : "timeout"}`.slice(0, 300));
+        setState("failed");
+      }
+    };
     const formTimer = window.setTimeout(() => {
       cancelled = true;
-      setState("failed");
+      fail(`init>${FORM_READY_TIMEOUT_MS / 1000}s`);
     }, FORM_READY_TIMEOUT_MS);
     stripeFor(publishableKey, locale)
       .then((stripe) => {
@@ -490,7 +502,10 @@ export function PaymentForm({
             const m = e.availablePaymentMethods;
             if (!cancelled) setWallets(m?.applePay || m?.googlePay ? "available" : "none");
           });
-          express.on("loaderror", () => !cancelled && setWallets("none"));
+          express.on("loaderror", (e) => {
+            console.error("[checkout] express element loaderror", e);
+            if (!cancelled) setWallets("none");
+          });
           express.on("confirm", (e) => void payRef.current(e));
           express.mount(walletHost);
           walletTimer = window.setTimeout(() => setWallets((w) => (w === "pending" ? "none" : w)), WALLET_READY_TIMEOUT_MS);
@@ -505,9 +520,9 @@ export function PaymentForm({
           setState("ready");
         });
       })
-      .catch(() => {
+      .catch((err) => {
         window.clearTimeout(formTimer);
-        if (!cancelled) setState("failed");
+        fail("loadActions", err);
       });
     return () => {
       cancelled = true;
@@ -524,10 +539,15 @@ export function PaymentForm({
     const sdk = sdkRef.current;
     if (state !== "ready" || !cardOpen || !sdk || !cardHost) return;
     let disposed = false;
-    const cardTimer = window.setTimeout(() => {
+    const cardFail = (stage: string, err?: unknown) => {
+      console.error(`[checkout] payment element failed at ${stage}`, err ?? "(timeout)");
+      if (!disposed) {
+        setFailure(`${stage}: ${err instanceof Error ? err.message : err ? JSON.stringify(err).slice(0, 200) : "timeout"}`);
+        setState("failed");
+      }
       disposed = true;
-      setState("failed");
-    }, FORM_READY_TIMEOUT_MS);
+    };
+    const cardTimer = window.setTimeout(() => cardFail(`element>${FORM_READY_TIMEOUT_MS / 1000}s`), FORM_READY_TIMEOUT_MS);
     const card = sdk.createPaymentElement(layout === "accordion" ? ACCORDION_OPTIONS : CARD_OPTIONS);
     card.on("ready", () => {
       if (disposed) return;
@@ -535,9 +555,9 @@ export function PaymentForm({
       setCardReady(true);
       if (focusCardRef.current) card.focus();
     });
-    card.on("loaderror", () => {
+    card.on("loaderror", (e) => {
       window.clearTimeout(cardTimer);
-      if (!disposed) setState("failed");
+      cardFail("element loaderror", (e as { error?: unknown }).error ?? e);
     });
     card.mount(cardHost);
     return () => {
@@ -564,6 +584,9 @@ export function PaymentForm({
   const failed = (
     <div role="alert" className="space-y-3 rounded-2xl bg-[var(--sunken)] px-4 py-4 text-[0.875rem] leading-6 text-[var(--ink-2)]">
       <p>{t("plat.checkout.formFailed")}</p>
+      {/* The short technical reason, so a screenshot of this state carries
+          the diagnosis — the ad-blocker guess hid a real failure once. */}
+      {failure ? <p className="bdi break-words text-[0.6875rem] leading-4 text-[var(--faint)]">{failure}</p> : null}
       {fallbackConsent}
       <Button size="sm" variant="secondary" onClick={onFallback}>
         {t("plat.checkout.openPaymentPage")}
