@@ -19,6 +19,7 @@ import { CreditCard, Lock } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { payErrorText } from "@/lib/payment-errors";
+import { failureLabel, safeErrorFields } from "@/lib/payment-failure";
 import { formatAgorot } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import { PillButton, useFrameBusy } from "./CheckoutSheet";
@@ -452,18 +453,19 @@ export function PaymentForm({
     setState("loading");
     // Every way this effect can fail used to be swallowed, which left a
     // production failure with no console line at all. Each path now names
-    // itself: the log carries the full error, the screen a short reason.
+    // itself. Only the STAGE and a known error code are surfaced — never a
+    // message or a serialised error, which can carry the client secret or
+    // customer details.
     const fail = (stage: string, err?: unknown) => {
-      console.error(`[checkout] form failed at ${stage}`, err ?? "(timeout)");
+      console.error("[checkout] form failed", { stage, ...safeErrorFields(err) });
       if (!cancelled) {
-        setFailure(`${stage}: ${err instanceof Error ? err.message : err ? String(err) : "timeout"}`.slice(0, 300));
+        setFailure(failureLabel(stage, err));
         setState("failed");
       }
-    };
-    const formTimer = window.setTimeout(() => {
+      // After a failure nothing later may flip the state back.
       cancelled = true;
-      fail(`init>${FORM_READY_TIMEOUT_MS / 1000}s`);
-    }, FORM_READY_TIMEOUT_MS);
+    };
+    const formTimer = window.setTimeout(() => fail(`init_timeout_${FORM_READY_TIMEOUT_MS / 1000}s`), FORM_READY_TIMEOUT_MS);
     stripeFor(publishableKey, locale)
       .then((stripe) => {
         // Closed while the script loaded: build nothing nobody will see.
@@ -503,7 +505,7 @@ export function PaymentForm({
             if (!cancelled) setWallets(m?.applePay || m?.googlePay ? "available" : "none");
           });
           express.on("loaderror", (e) => {
-            console.error("[checkout] express element loaderror", e);
+            console.error("[checkout] express element loaderror", safeErrorFields((e as { error?: unknown }).error ?? e));
             if (!cancelled) setWallets("none");
           });
           express.on("confirm", (e) => void payRef.current(e));
@@ -540,14 +542,14 @@ export function PaymentForm({
     if (state !== "ready" || !cardOpen || !sdk || !cardHost) return;
     let disposed = false;
     const cardFail = (stage: string, err?: unknown) => {
-      console.error(`[checkout] payment element failed at ${stage}`, err ?? "(timeout)");
+      console.error("[checkout] form failed", { stage, ...safeErrorFields(err) });
       if (!disposed) {
-        setFailure(`${stage}: ${err instanceof Error ? err.message : err ? JSON.stringify(err).slice(0, 200) : "timeout"}`);
+        setFailure(failureLabel(stage, err));
         setState("failed");
       }
       disposed = true;
     };
-    const cardTimer = window.setTimeout(() => cardFail(`element>${FORM_READY_TIMEOUT_MS / 1000}s`), FORM_READY_TIMEOUT_MS);
+    const cardTimer = window.setTimeout(() => cardFail(`element_timeout_${FORM_READY_TIMEOUT_MS / 1000}s`), FORM_READY_TIMEOUT_MS);
     const card = sdk.createPaymentElement(layout === "accordion" ? ACCORDION_OPTIONS : CARD_OPTIONS);
     card.on("ready", () => {
       if (disposed) return;
@@ -557,7 +559,7 @@ export function PaymentForm({
     });
     card.on("loaderror", (e) => {
       window.clearTimeout(cardTimer);
-      cardFail("element loaderror", (e as { error?: unknown }).error ?? e);
+      cardFail("element_loaderror", (e as { error?: unknown }).error ?? e);
     });
     card.mount(cardHost);
     return () => {
