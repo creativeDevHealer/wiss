@@ -322,7 +322,7 @@ function TrialArt() {
   // No made-up figure while the plans load or if they fail: the card says the
   // subscription continues at Pro's price without naming one.
   const annualMonthly = pro ? planPrice(pro, "annual") : null;
-  const price = formatAgorot(annualMonthly === null ? null : annualMonthly * 12, t.locale);
+  const price = formatAgorot(annualMonthly, t.locale);
   return <HowItWorksCard price={price} />;
 }
 
