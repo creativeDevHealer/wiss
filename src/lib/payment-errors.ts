@@ -1,5 +1,13 @@
 import type { TKey } from "./i18n/translate";
 
+/** Match an explicit funding-policy refusal, never a generic bank decline. */
+export function isDebitRejection(message?: string | null): boolean {
+  const text = (message ?? '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
+  return /\bdebit cards?\b[^.!?]{0,60}\b(?:not (?:accepted|supported|allowed|permitted)|aren't accepted|isn't accepted)\b/i.test(text)
+    || /\b(?:do not|don't|does not|doesn't|cannot|can't) (?:accept|support)\b[^.!?]{0,30}\bdebit cards?\b/i.test(text)
+    || /(?:דביט|חיוב מיידי|חיוב מידי)[^.!?]{0,35}(?:אינם|אינן|אינו|לא) (?:מתקבלים|נתמכים|מתקבל|נתמך)/.test(text);
+}
+
 /**
  * A refused payment, in a sentence of ours. FR-BIL-014.
  *
@@ -14,6 +22,7 @@ import type { TKey } from "./i18n/translate";
  * plan switch and the dialog told the customer to update a card that was fine.
  */
 export type PayErrorKind =
+  | "debit_unsupported"
   | "blocked"
   | "insufficient_funds"
   | "incorrect_cvc"
@@ -25,6 +34,7 @@ export type PayErrorKind =
 export interface PayErrorInput {
   /** StripeError.type: card_error, invalid_request_error, … */
   type?: string | null;
+  message?: string | null;
   /** StripeError.code / the server's psp_code: card_declined, incorrect_cvc, … */
   code?: string | null;
   declineCode?: string | null;
@@ -45,6 +55,7 @@ export function payErrorKind(e: PayErrorInput): PayErrorKind | null {
   const code = e.code ?? null;
   const decline = e.declineCode ?? null;
   if (e.outcome === "blocked" || (decline && BLOCKED.has(decline))) return "blocked";
+  if (isDebitRejection(e.message)) return "debit_unsupported";
   if (decline === "insufficient_funds" || code === "insufficient_funds") return "insufficient_funds";
   if (decline === "incorrect_cvc" || decline === "invalid_cvc" || code === "incorrect_cvc" || code === "invalid_cvc") {
     return "incorrect_cvc";
@@ -57,6 +68,7 @@ export function payErrorKind(e: PayErrorInput): PayErrorKind | null {
 }
 
 export const PAY_ERROR_KEYS: Record<PayErrorKind, TKey> = {
+  debit_unsupported: "plat.checkout.payError.debitUnsupported",
   blocked: "plat.checkout.payError.blocked",
   insufficient_funds: "plat.checkout.payError.insufficientFunds",
   incorrect_cvc: "plat.checkout.payError.incorrectCvc",

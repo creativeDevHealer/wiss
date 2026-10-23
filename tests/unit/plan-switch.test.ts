@@ -83,3 +83,13 @@ test("a switch ends the trial from the provider's own status, whatever the mirro
   assert.equal(endsTrialNow({ status: "active" }, { trial_days: null }), false);
   assert.equal(endsTrialNow({ status: "past_due" }, { trial_days: null }), false);
 });
+
+test("explicit debit policy rejection is clear in Checkout, without relabelling bank declines", () => {
+  for (const message of ["כרטיסי חיוב מידי אינם מתקבלים.", "Debit cards are not accepted.", "Your debit card is not supported."]) {
+    assert.equal(payErrorKind({ code: "paymentFailed", message }), "debit_unsupported");
+    assert.match(payErrorText(k => translate("he", k), { code: null, message }), /אנחנו לא מקבלים כרטיסי דביט/);
+  }
+  for (const message of ["Your card was declined.", "Your debit card has expired.", "Credit cards are not supported."]) {
+    assert.equal(payErrorKind({ code: "paymentFailed", message }), "declined");
+  }
+});

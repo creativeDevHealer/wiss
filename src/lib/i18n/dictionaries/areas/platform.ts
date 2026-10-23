@@ -220,6 +220,7 @@ export const platformHe = {
     payNow: "לתשלום {amount}",
     paying: "מעבד את התשלום…",
     payError: {
+      debitUnsupported: "אנחנו לא מקבלים כרטיסי דביט (חיוב מיידי). נסו כרטיס אשראי אחר.",
       generic: "התשלום לא הושלם. בדקו את הפרטים המסומנים ונסו שוב.",
       blocked:
         "בדיקות האבטחה של ספק התשלום חסמו את התשלום הזה, ולא חויבתם. נסו כרטיס אחר, או פנו אלינו ונעזור.",
@@ -1195,6 +1196,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     payNow: "Pay {amount}",
     paying: "Processing payment…",
     payError: {
+      debitUnsupported: "We do not accept debit cards. Please try a credit card instead.",
       generic: "The payment didn't go through. Check the highlighted details and try again.",
       blocked:
         "The payment provider's security checks blocked this payment, and you weren't charged. Try another card, or contact us and we'll help.",
