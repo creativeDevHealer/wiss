@@ -714,7 +714,7 @@ function NewSubscription({
           {t("plat.checkout.cancelDisclosure")}
         </summary>
         <div className="mt-2 space-y-1.5 text-start">
-          <p>{t("plat.checkout.cancelTerms", { trialNote: trial ? t("plat.checkout.trialNote") : "" })}</p>
+          <p>{trial ? t("plat.checkout.trialCancelTerms") : t("plat.checkout.cancelTerms", { trialNote: "" })}</p>
           {!termsAlreadyShown && q.net_agorot !== null && q.vat_agorot !== null ? (
             <p>
               {t.rich("plat.checkout.vatBreakdown", {

@@ -231,7 +231,8 @@ export const platformHe = {
       declined: "הבנק סירב לתשלום, ולא חויבתם. נסו כרטיס אחר או פנו לבנק.",
     },
     trialTitle: "הפעלת תקופת ניסיון",
-    trialSubtitle: "לא תחויבו היום. אמצעי התשלום יישמר לסיום תקופת הניסיון.",
+    trialCancelTerms: "אפשר לבטל את הניסיון בכל עת דרך הגדרות החשבון.",
+    trialSubtitle: "לא תחויבו היום. הזינו כרטיס להפעלת הניסיון.",
     priceTrialMonthly: "אחרי {days} ימים: {total} לחודש (כולל מע״מ), חיוב ראשון ב־{date} · אפשר לבטל עד אז.",
     priceTrialAnnual:
       "אחרי {days} ימים: {total} לשנה ({perMonth} לחודש, כולל מע״מ), חיוב ראשון ב־{date} · אפשר לבטל עד אז.",
@@ -1204,7 +1205,8 @@ export const platformEn: Mirror<typeof platformHe> = {
       declined: "The bank declined the payment, and you weren't charged. Try another card or contact your bank.",
     },
     trialTitle: "Start your free trial",
-    trialSubtitle: "You won't be charged today. Your payment method is kept for when the trial ends.",
+    trialCancelTerms: "You can cancel your trial at any time in your account settings.",
+    trialSubtitle: "You won't be charged today. Add a card to activate your trial.",
     priceTrialMonthly: "After {days} days: {total} a month (VAT included), first charge on {date} · cancel any time before then.",
     priceTrialAnnual:
       "After {days} days: {total} a year ({perMonth} a month, VAT included), first charge on {date} · cancel any time before then.",

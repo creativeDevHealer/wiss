@@ -5,7 +5,6 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { OnboardingRouteLoading } from "@/components/skeletons/routes";
 import { Check, ChevronDown, Mail, WhatsApp } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
-import { TrialOfferTerms } from "@/components/onboarding/TrialOfferTerms";
 import { isTrialDisclosure, type TrialDisclosure } from "@/lib/trial-disclosure";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
@@ -14,6 +13,7 @@ import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { checkoutTarget, openCheckout, showPaidNotice } from "@/lib/checkout";
+import { formatDate } from "@/lib/format";
 import { toE164 } from "@/lib/phone";
 import { WA_NUMBER } from "@/components/modals/shared";
 import { formatAgorot, planPrice, usePlans } from "@/lib/usePlans";
@@ -325,7 +325,14 @@ function TrialArt({ quote }: { quote?: TrialDisclosure | null }) {
   // subscription continues at Pro's price without naming one.
   const annualMonthly = quote?.per_month_agorot ?? (pro ? planPrice(pro, "annual") : null);
   const price = formatAgorot(annualMonthly, t.locale);
-  return <HowItWorksCard price={price} />;
+  const renewalTerms = isTrialDisclosure(quote) && quote.interval === "annual"
+    ? t("onboarding.trial.how.endBodyWithCharge", {
+        price: price ?? "",
+        total: formatAgorot(quote.first_charge_agorot, t.locale) ?? "",
+        date: formatDate(quote.first_charge_at, t.locale),
+      })
+    : undefined;
+  return <HowItWorksCard price={price} renewalTerms={renewalTerms} />;
 }
 
 function OnboardingFlow({
@@ -915,7 +922,6 @@ function OnboardingFlow({
               ))}
             </ul>
             <div className="space-y-2">
-              <TrialOfferTerms quote={trialQuote ?? null} />
               <Button block className="min-h-11" disabled={finishing !== null || trialQuote === undefined} onClick={startTrial}>
                 {finishing === "trial" ? t("onboarding.trial.finishing") : t("onboarding.trial.start")}
               </Button>
