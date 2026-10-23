@@ -4,6 +4,7 @@ import Image from "next/image";
 import type { ReactNode } from "react";
 import { ArrowLeft } from "@/components/icons";
 import { useT } from "@/lib/i18n/client";
+import styles from "./OnboardingChrome.module.css";
 
 /**
  * Eight steps, matching the current flow: name, defaults, role, connect,
@@ -55,7 +56,7 @@ export function OnboardingLayout({
   const t = useT();
   return (
     <main id="main" className="flex min-h-dvh flex-col lg:flex-row">
-      <div className="flex flex-1 items-center justify-center bg-[var(--page)] px-6 py-12">
+      <div className="flex flex-1 items-start justify-center bg-[var(--page)] px-6 py-5 lg:items-center lg:py-12">
         <div className="w-full max-w-[24.5rem]">
           <ProgressRail step={step} total={total} />
 
@@ -89,7 +90,7 @@ export function OnboardingLayout({
         aria-hidden={artDecorative ? true : undefined}
         className={
           artDecorative
-            ? "bg-clouds relative hidden flex-1 items-center justify-center overflow-hidden lg:flex"
+            ? `${styles.compactArt} bg-clouds relative flex items-center justify-center overflow-hidden`
             : "bg-clouds relative flex w-full flex-none items-center justify-center py-8 lg:w-auto lg:flex-1 lg:overflow-hidden lg:py-0"
         }
       >
@@ -107,6 +108,7 @@ export function ArtImage({ src, priority }: { src: string; priority?: boolean })
       width={900}
       height={700}
       priority={priority}
+      sizes="(max-width: 1023px) 240px, 43vw"
       className="w-[86%] max-w-[46rem] object-contain drop-shadow-[0_24px_48px_rgba(15,23,42,0.16)]"
     />
   );
