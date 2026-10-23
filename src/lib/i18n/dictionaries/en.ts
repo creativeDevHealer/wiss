@@ -358,7 +358,7 @@ export const en: Mirror<typeof he> = {
         tryTitle: "Days 1–7: try everything",
         tryBody: "Use the Whisperer in real meetings, record audio up to two hours, bring in your team.",
         endTitle: "Day 7: the trial ends",
-        endBody: "Didn't cancel? The subscription continues at {price} per year, billed annually. Cancel in one click at any time.",
+        endBody: "Didn't cancel? The subscription continues at {price} per month on an annual plan, billed yearly upfront. Cancel in one click at any time.",
         endBodyNoPrice: "Didn't cancel? The subscription continues on the annual Pro plan. The full amount is shown before payment. Cancel in one click at any time.",
       },
     },
