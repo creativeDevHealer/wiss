@@ -338,8 +338,9 @@ export const en: Mirror<typeof he> = {
     },
     trial: {
       title: "Start a 7-day Pro trial",
-      sub: "Be present in the conversation. We handle the transcript, summary and action items.",
+      sub: "Be present in the conversation. We handle the recording, transcript, summary and action items.",
       features: {
+        recording: "Meeting recordings to listen back to",
         assistant: "The AI Whisperer during the meeting",
         transcript: "Hebrew transcripts with speaker identification",
         summary: "Smart summaries, decisions and action items",
@@ -347,14 +348,14 @@ export const en: Mirror<typeof he> = {
       },
       start: "Start the free trial",
       basic: "Continue with the basic plan",
-      basicNote: "5 free meetings with transcription and smart summaries.",
+      basicNote: "5 free meetings with recordings, transcription and smart summaries.",
       finishing: "Saving…",
       finishFailed: "We couldn't finish setting up. Please try again.",
       unverified: "Before we process meetings, your email address needs to be verified.",
       how: {
         title: "How does it work?",
         todayTitle: "Today: full access to Pro",
-        todayBody: "Transcription, smart summaries and an AI Whisperer during your meeting.",
+        todayBody: "Recordings, transcription, smart summaries and an AI Whisperer during your meeting.",
         tryTitle: "Days 1–7: try everything",
         tryBody: "Focus on the conversation and receive summaries, decisions and action items on WhatsApp and email.",
         endTitle: "Day 7: the trial ends",
@@ -769,7 +770,7 @@ export const en: Mirror<typeof he> = {
     heroLine1: "Your secret partner",
     heroLine2: "in every Zoom call.",
     heroSub:
-      "{brand} takes care of the transcript, the WhatsApp summary and real-time guidance, so you can simply be present in the conversation.",
+      "{brand} takes care of the recording, the transcript, the WhatsApp summary and real-time guidance, so you can simply be present in the conversation.",
     ctaPrimary: "Connect {brand} to your calendar, free",
     noCard: "No credit card needed.",
     privacyReassurance: "Protected recordings. You control sharing.",
@@ -828,6 +829,7 @@ export const en: Mirror<typeof he> = {
         one: "Accurate transcription in Hebrew and English.",
         two: "Action points summarised automatically.",
         three: "Sent straight to WhatsApp or email.",
+        recording: "Meeting recordings available to listen back to.",
         cta: "Start free",
       },
       chat: {
