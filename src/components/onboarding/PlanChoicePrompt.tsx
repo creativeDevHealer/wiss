@@ -19,7 +19,7 @@ import { useT } from "@/lib/i18n/client";
  * The benchmark ends onboarding on a card wall before the first transcript,
  * with the free path styled as the lesser option. Here the choice waits until
  * GET /onboarding/plan-choice says a summary is ready, and staying on the
- * trial ("התנסות", 5 meetings a month) and the Pro trial sit side by side in
+ * trial ("התנסות", 5 meetings in total, once ever) and the Pro trial sit side by side in
  * identical cards with identical buttons. Every name, price, meeting or hour
  * count and trial length is read from app.plans (usePlans, C6).
  *
