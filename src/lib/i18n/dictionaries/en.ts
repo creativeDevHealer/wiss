@@ -345,6 +345,7 @@ export const en: Mirror<typeof he> = {
         transcript: "Hebrew transcripts with speaker identification",
         summary: "Smart summaries, decisions and action items",
         delivery: "Summaries delivered to WhatsApp and email",
+        security: "Protected recordings. You control sharing.",
       },
       start: "Start the free trial",
       basic: "Continue with the basic plan",
