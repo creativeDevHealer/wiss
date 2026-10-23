@@ -1,4 +1,5 @@
 import "server-only";
+import { WHATSAPP_SUMMARY_STYLES, whatsappSummaryStyle } from "@/lib/whatsapp-summary-style";
 import { NextResponse } from "next/server";
 import { withService, withServiceTx, withUser } from "../db";
 import { route, publicRoute, readJson, field, clientIp } from "../http";
@@ -307,8 +308,9 @@ async function buildSettings(principal: Principal) {
       deliver_email: boolean;
       deliver_whatsapp: boolean;
       phone_e164_enc: Buffer | null;
+      whatsapp_summary_style: string;
     }>(
-      "select recipients, deliver_email, deliver_whatsapp, phone_e164_enc from app.user_preferences where user_id = $1",
+      "select recipients, deliver_email, deliver_whatsapp, phone_e164_enc, whatsapp_summary_style from app.user_preferences where user_id = $1",
       [principal.userId],
     );
     const ws = await db.maybe<{ default_recipients: string; plan_code: string; features: Record<string, boolean> | null }>(
@@ -345,7 +347,8 @@ async function buildSettings(principal: Principal) {
         consented_at: consent?.consented_at ?? null,
       },
       plan: { code: ws?.plan_code ?? principal.planCode, delivery: !!ws?.features?.delivery },
-      capabilities: { email: emailConfigured(), whatsapp: whatsappConfigured() },
+      summary_style: whatsappSummaryStyle(prefs?.whatsapp_summary_style),
+      capabilities: { email: emailConfigured(), whatsapp: whatsappConfigured(), summary_styles: env.whatsappProvider === "meta" && !!env.whatsappTemplateStylePrefix },
       confirmation: { confirmed_at: confirmation?.confirmed_at ?? null },
     };
   });
@@ -361,6 +364,16 @@ export const GET_settings = route(async ({ principal }) => buildSettings(princip
  */
 export const PUT_settings = route(async ({ principal, request }) => {
   const body = await readJson(request);
+  if ("summary_style" in body) {
+    const style = field.enum(body, "summary_style", WHATSAPP_SUMMARY_STYLES);
+    await withUser(principal.userId, db => db.query(
+      `insert into app.user_preferences (user_id, whatsapp_summary_style) values ($1,$2)
+       on conflict (user_id) do update set whatsapp_summary_style=excluded.whatsapp_summary_style, updated_at=now()`,
+      [principal.userId, style],
+    ));
+    await audit({actorUserId:principal.userId,workspaceId:principal.workspaceId,action:"settings.changed",metadata:{surface:"whatsapp_summary_style",style}});
+    return buildSettings(principal);
+  }
   if (!("recipients" in body)) throw problem.validation("recipients is required.", { field: "recipients" });
   const recipients: RecipientMode | null =
     body.recipients === null ? null : field.enum(body, "recipients", RECIPIENT_MODES);

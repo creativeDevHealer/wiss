@@ -234,3 +234,22 @@ test("rich summary refuses missing or unsafe URL suffix and incorrect body arity
     assert.equal(mock.calls.length, 0);
   });
 });
+
+
+test("all seven style templates preserve parameters and the private meeting button", async () => {
+  for (const style of ["points", "personal", "brief"] as const) {
+    for (const n of (style === "brief" ? [1] : [1, 2, 3])) {
+      await withFetch([{ method: "POST", url: ENDPOINT, response: { json: fixture("meta", "message-sent") } }], async mock => {
+        const variables = ["תכנון", ...Array.from({ length: style === "brief" ? 0 : n }, (_, i) => `נקודה ${i+1}`)];
+        const suffix = "01M5DWAAYEX14Y2HSEKEN22A9K";
+        await whatsapp().sendTemplate({ ...MESSAGE, template: `meeting_summary_styled_${style}_${n}` as WhatsappTemplateMessage['template'], variables, urlButtonSuffix: suffix });
+        const body = jsonBody(mock.calls[0]) as {template:{name:string;components:unknown[]}};
+        assert.equal(body.template.name, `wiss_summary_v4_${style}_${n}`);
+        assert.deepEqual(body.template.components, [
+          {type:"body",parameters:variables.map(text=>({type:"text",text}))},
+          {type:"button",sub_type:"url",index:"0",parameters:[{type:"text",text:suffix}]},
+        ]);
+      });
+    }
+  }
+});

@@ -53,3 +53,50 @@ export function richWhatsappSummary(input: {
     idempotencyKey: input.idempotencyKey,
   };
 }
+
+/** Preserve every source point. Long points are split at word boundaries,
+ * never clipped. One approved template carries at most three short fields. */
+export function fullWhatsappPoints(points: string[]): string[] {
+  return points.flatMap(value => {
+    let rest = value.replace(/[\r\n\t]+/g, ' · ').replace(/\s+/g, ' ').trim();
+    const chunks: string[] = [];
+    while (rest.length > 230) {
+      const space = rest.lastIndexOf(' ', 230);
+      let cut = space > 120 ? space : 230;
+      if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
+      chunks.push(rest.slice(0, cut));
+      rest = rest.slice(cut).trimStart();
+    }
+    if (rest) chunks.push(rest);
+    return chunks;
+  });
+}
+
+export interface WhatsappSummaryPart {
+  template: WhatsappTemplateMessage['template'];
+  variables: string[];
+  urlButtonSuffix: string;
+}
+export interface WhatsappPartsState {
+  messages: WhatsappSummaryPart[];
+  sentIds: string[];
+}
+
+export function styledWhatsappSummary(input: {
+  title: string; keyPoints: string[]; sessionId: string;
+  style: import('../whatsapp-summary-style').WhatsappSummaryStyle;
+}): WhatsappSummaryPart[] {
+  const title = whatsappExcerpt(input.title || 'פגישה', 80);
+  if (input.style === 'brief') return [{template:'meeting_summary_styled_brief_1',variables:[title],urlButtonSuffix:input.sessionId}];
+  const points = fullWhatsappPoints(input.keyPoints);
+  if (!points.length) points.push('הסיכום המלא זמין בעמוד הפגישה.');
+  const total = Math.ceil(points.length / 3);
+  return Array.from({length:total},(_,i)=>{
+    const page=points.slice(i*3,i*3+3);
+    return {
+      template:`meeting_summary_styled_${input.style}_${page.length}` as WhatsappSummaryPart['template'],
+      variables:[total>1 ? `${title} (${i+1}/${total})` : title,...page],
+      urlButtonSuffix:input.sessionId,
+    };
+  });
+}
