@@ -79,12 +79,36 @@ const WISS_APPEARANCE = {
 };
 const FONTS = [{ family: "Talent FS", src: "url(https://app.wiss.co.il/fonts/TalentFS-400.woff2)", weight: "400", display: "swap" }];
 
+// Reachability of the hosts the custom-checkout controller talks to. An
+// extension or network filter that blocks one fails FAST with a TypeError,
+// while a clean profile returns an (opaque) response — this is what tells a
+// browser-profile block apart from a slow Stripe backend when loadActions
+// hangs. no-cors: we only need "was the request allowed to leave".
+async function connectivity() {
+  const hosts = [
+    "https://js.stripe.com/dahlia/stripe.js",
+    "https://api.stripe.com/healthcheck",
+    "https://merchant-ui-api.stripe.com/",
+    "https://r.stripe.com/b",
+  ];
+  for (const url of hosts) {
+    const start = t0();
+    try {
+      await fetch(url, { mode: "no-cors", cache: "no-store" });
+      line(true, "reach " + new URL(url).host, start);
+    } catch (e) {
+      line(false, "reach " + new URL(url).host, start, "blocked at the browser/network level (" + (e && e.name) + ")");
+    }
+  }
+}
+
 document.getElementById("run").onclick = async () => {
   logEl.textContent = "";
   document.getElementById("mount").textContent = "";
   const pk = document.getElementById("pk").value.trim();
   const cs = document.getElementById("cs").value.trim();
   if (!pk || !cs) { line(false, "input", t0(), "missing pk or client_secret"); return; }
+  await connectivity();
 
   let start = t0();
   try {
