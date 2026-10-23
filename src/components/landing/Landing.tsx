@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { LocaleSwitch } from "@/components/auth/LocaleSwitch";
+import { Shield } from "@/components/icons";
 import styles from "@/components/landing/Landing.module.css";
 import { LandingHero } from "@/components/landing/Hero";
 import { FeatureBlocks, Metrics, Steps } from "@/components/landing/Sections";
@@ -72,6 +73,12 @@ export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolea
         <Metrics />
         <Steps />
         <FeatureBlocks />
+        <p className={styles.privacyNote}>
+          <a href={`https://app.wiss.co.il/privacy?lang=${t.locale}#security`} className={styles.privacyLink} title={t("common.privacy")}>
+            <Shield size={15} aria-hidden="true" className="shrink-0" />
+            <span>{t("landing.privacyReassurance")}</span>
+          </a>
+        </p>
         <Testimonials />
         <Pricing />
         <Faq />
