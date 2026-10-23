@@ -51,11 +51,11 @@ const sources = (available) =>
   available
     ? {
         range: range("2026-10-23", "2026-10-23"), available: true,
-        visits: { events: 240, visitors: 220, unknown_visitors: 80 },
+        visits: { loads: 220, unknown_loads: 80 },
         visits_by_source: [
-          { key: "facebook", events: 90, visitors: 84 },
-          { key: "www.google.com", events: 60, visitors: 56 },
-          { key: null, events: 90, visitors: 80 },
+          { key: "facebook", loads: 84 },
+          { key: "www.google.com", loads: 56 },
+          { key: null, loads: 80 },
         ],
         funnel_by_source: [
           { key: "facebook", signups: 10, calendar: 6, meeting: 5, trial: 3, paid: 1 },
@@ -148,7 +148,9 @@ try {
     // Sources: entries by source, the explicit unknown bucket, per-source
     // conversion, unmeasured coverage, and checkout abandonment.
     await expect(page.getByText("מקורות והמרה")).toBeVisible();
-    await expect(page.getByText("כניסות לדפי הנחיתה")).toBeVisible();
+    await expect(page.getByText("טעינות דפי נחיתה")).toBeVisible();
+    await expect(page.getByText("אין זיהוי בין ביקורים", { exact: false }).first()).toBeVisible();
+    await expect(page.getByText("הוקלטה פגישה", { exact: false }).first()).toBeVisible();
     await expect(page.getByText("facebook").first()).toBeVisible();
     await expect(page.getByText("לא ידוע (ללא UTM וללא מפנה)").first()).toBeVisible();
     await expect(page.getByText("ועוד 4 חשבונות ללא מדידה", { exact: false })).toBeVisible();

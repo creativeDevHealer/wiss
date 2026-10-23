@@ -27,7 +27,7 @@ import { BUCKETS, signRead } from "../storage";
 import { LOCALE_COOKIE, isLocale } from "../../i18n/config";
 import { refreshCalendarJoinIntent } from "../calendarPreferences";
 import { GROWTH_ATTR_PARAM, parseEncodedAttribution } from "../../growth/attribution";
-import { recordGrowthEvent } from "../growth/events";
+import { recordSignupEvent } from "../growth/events";
 
 /** Authentication and first-run endpoints. §16, §20, FR-AUTH-*, FR-ONB-* */
 
@@ -133,19 +133,19 @@ async function clearRecoveryCookie() {
  * [growth] Snapshots the signup's source onto the account, once. The encoded
  * record arrives in the request itself — the register page sends it in the
  * body, and the OAuth / email-confirmation flows round-trip it as an `attr`
- * query parameter on the callback URL. No cookie is involved. A unique index
- * keeps the first row and silently drops every later attempt, so this may be
- * called on every sign-in. Best-effort: measurement never breaks auth.
+ * query parameter on the callback URL. No cookie is involved. Safe to call
+ * on every sign-in: the writer refuses accounts that are not newly created
+ * (a veteran's Google sign-in after launch records nothing) and a unique
+ * index drops repeats. Best-effort: measurement never breaks auth.
  */
 async function recordSignupTouch(
   principal: { userId: string; workspaceId: string },
   encoded: string | null | undefined,
 ): Promise<void> {
-  await recordGrowthEvent({
-    event: "signup",
-    attr: parseEncodedAttribution(encoded),
+  await recordSignupEvent({
     userId: principal.userId,
     workspaceId: principal.workspaceId,
+    attr: parseEncodedAttribution(encoded),
   });
 }
 

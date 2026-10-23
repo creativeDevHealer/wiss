@@ -58,6 +58,24 @@ const END = `((($2)::date) + 1)::timestamp at time zone '${ADMIN_TZ}'`;
 /** Webhook events are purged after this many days (workers/retention.ts). */
 const WEBHOOK_RETENTION_DAYS = 30;
 
+/**
+ * A session that was actually RECORDED: capture concluded with media, or the
+ * pipeline is at/past captured. The same shape as the capture-success SLI
+ * (api/metrics.ts). Scheduled, dispatching, waiting-room and failed sessions
+ * all fall outside it — "held a meeting" must not be satisfiable by a bot
+ * stuck in a waiting room. `{a}` is the sessions alias.
+ */
+const RECORDED = (a: string) =>
+  `(${a}.media_key is not null or ${a}.canonical_key is not null
+    or ${a}.status in ('captured','transcribing','transcribed','summarising','ready'))`;
+
+/**
+ * A real payment: the charge collected a positive amount. billing_charges
+ * also mirrors zero-amount invoices (a card-gated trial's first invoice is
+ * ₪0), and those must not make a workspace a "payer".
+ */
+const PAID = (a: string) => `${a}.amount_agorot > 0`;
+
 function webhookWindowComplete(range: AdminRange): boolean {
   // Complete when the whole range falls inside the retention window.
   return range.fromDay >= addDays(todayIn(ADMIN_TZ), -(WEBHOOK_RETENTION_DAYS - 1));
@@ -115,11 +133,12 @@ export const GET_adminOverview = adminRoute(async ({ principal, request }, range
            where c.refunded_at >= ${START} and c.refunded_at < ${END}) as refunds_agorot,
          (select count(*)::int from app.billing_charges c
            where c.refunded_at >= ${START} and c.refunded_at < ${END}) as refunds_count,
-         -- Conversion numerator: workspaces whose FIRST successful charge ever
-         -- falls in the range. A renewal keeps a payer; it does not create one.
+         -- Conversion numerator: workspaces whose FIRST positive charge ever
+         -- falls in the range. A renewal keeps a payer; it does not create
+         -- one — and a mirrored ₪0 invoice (a trial's first) never does.
          (select count(*)::int from (
             select c.workspace_id, min(c.paid_at) as first_paid
-              from app.billing_charges c group by c.workspace_id) f
+              from app.billing_charges c where ${PAID("c")} group by c.workspace_id) f
            where f.first_paid >= ${START} and f.first_paid < ${END}) as new_paying_workspaces,
          -- Billing failures: provider webhooks. The table is purged after
          -- ${WEBHOOK_RETENTION_DAYS} days, so a wider range is reported as partial, never as zero.
@@ -139,7 +158,8 @@ export const GET_adminOverview = adminRoute(async ({ principal, request }, range
          (select count(*)::int from app.subscriptions s where s.status = 'canceled') as snap_canceled,
          (select count(*)::int from app.subscriptions s
            where s.cancel_at_period_end and s.status in ('trialing','active','past_due')) as snap_cancel_at_period_end,
-         (select count(distinct c.workspace_id)::int from app.billing_charges c) as snap_paying_workspaces,
+         (select count(distinct c.workspace_id)::int from app.billing_charges c
+           where ${PAID("c")}) as snap_paying_workspaces,
          (select count(*)::int from app.billing_profiles b
            where b.auto_recharge_disabled_reason is not null) as snap_auto_recharge_off,
          (select count(*)::int from app.users u where u.deleted_at is null) as snap_users_total`,
@@ -259,7 +279,7 @@ export const GET_adminOnboarding = adminRoute(async (_ctx, range) => {
             where i.user_id = c.id and i.kind in ('google_calendar','microsoft')))::int as calendar_connected,
          count(*) filter (where exists (
            select 1 from app.sessions s
-            where s.owner_user_id = c.id and s.deleted_at is null))::int as first_meeting,
+            where s.owner_user_id = c.id and s.deleted_at is null and ${RECORDED("s")}))::int as first_meeting,
          count(*) filter (where exists (
            select 1 from app.memberships m
              join app.billing_profiles b on b.workspace_id = m.workspace_id
@@ -337,22 +357,24 @@ export const GET_adminSources = adminRoute(async (_ctx, range) => {
   try {
     // tenancy: exempt — platform-admin dashboard; acquisition aggregates across tenants, gated by requirePlatformAdmin.
     const data = await withService(async (db) => {
-      const visitTotals = await db.one<{ events: number; visitors: number; unknown_visitors: number }>(
-        `select count(*)::int as events,
-                count(distinct visitor_id)::int as visitors,
+      // visitor_id is random PER PAGE LOAD (no cookie), so the honest unit is
+      // the page load: distinct ids de-duplicate a load's double-fired
+      // beacons and nothing more. There is no person-level count to show.
+      const visitTotals = await db.one<{ loads: number; unknown_loads: number }>(
+        `select count(distinct visitor_id)::int as loads,
                 count(distinct visitor_id) filter (where source is null and referrer_host is null)::int
-                  as unknown_visitors
+                  as unknown_loads
            from app.growth_events
           where event = 'visit' and occurred_at >= ${START} and occurred_at < ${END}`,
         [range.fromDay, range.toDay],
       );
 
-      const visitsBySource = await db.query<{ key: string | null; events: number; visitors: number }>(
+      const visitsBySource = await db.query<{ key: string | null; loads: number }>(
         `select coalesce(source, referrer_host) as key,
-                count(*)::int as events, count(distinct visitor_id)::int as visitors
+                count(distinct visitor_id)::int as loads
            from app.growth_events
           where event = 'visit' and occurred_at >= ${START} and occurred_at < ${END}
-          group by 1 order by visitors desc, key nulls last limit 15`,
+          group by 1 order by loads desc, key nulls last limit 15`,
         [range.fromDay, range.toDay],
       );
 
@@ -378,13 +400,13 @@ export const GET_adminSources = adminRoute(async (_ctx, range) => {
                 count(*) filter (where exists (
                   select 1 from app.sessions se
                    where se.owner_user_id = s.user_id and se.deleted_at is null
-                     and not (se.status = 'failed' and se.failure_code = 'not_recorded')))::int as meeting,
+                     and ${RECORDED("se")}))::int as meeting,
                 count(*) filter (where exists (
                   select 1 from app.billing_profiles b
                    where b.workspace_id = s.workspace_id and b.trial_used_at is not null))::int as trial,
                 count(*) filter (where exists (
                   select 1 from app.billing_charges c
-                   where c.workspace_id = s.workspace_id))::int as paid
+                   where c.workspace_id = s.workspace_id and ${PAID("c")}))::int as paid
            from s group by s.key order by signups desc, s.key nulls last limit 15`,
         [range.fromDay, range.toDay],
       );

@@ -65,8 +65,8 @@ interface Onboarding {
 interface Sources {
   available: boolean;
   reason?: string;
-  visits?: { events: number; visitors: number; unknown_visitors: number };
-  visits_by_source?: { key: string | null; events: number; visitors: number }[];
+  visits?: { loads: number; unknown_loads: number };
+  visits_by_source?: { key: string | null; loads: number }[];
   funnel_by_source?: {
     key: string | null;
     signups: number;
@@ -539,9 +539,9 @@ function SourcesSection({ s }: { s: Section<Sources> }) {
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Card
-              label="כניסות לדפי הנחיתה"
-              value={fmtN(d.visits.visitors)}
-              sub={`ללא עוגייה — כל טעינת דף נספרת · ${fmtN(d.visits.unknown_visitors)} ממקור לא ידוע`}
+              label="טעינות דפי נחיתה"
+              value={fmtN(d.visits.loads)}
+              sub={`אין זיהוי בין ביקורים — אדם שחוזר נספר שוב · ${fmtN(d.visits.unknown_loads)} ממקור לא ידוע`}
             />
             <Card
               label="הרשמות עם מקור מתועד"
@@ -566,12 +566,11 @@ function SourcesSection({ s }: { s: Section<Sources> }) {
 
           {(d.visits_by_source?.length ?? 0) > 0 ? (
             <div className="surface mt-3 overflow-x-auto p-4">
-              <div className="mb-2 text-[0.8125rem] font-medium">כניסות לפי מקור</div>
+              <div className="mb-2 text-[0.8125rem] font-medium">טעינות לפי מקור</div>
               <table className="w-full text-[0.75rem]">
                 <thead>
                   <tr>
                     <th className={th}>מקור</th>
-                    <th className={th}>כניסות</th>
                     <th className={th}>טעינות</th>
                   </tr>
                 </thead>
@@ -581,8 +580,7 @@ function SourcesSection({ s }: { s: Section<Sources> }) {
                       <td className={td}>
                         {r.key ? <span className="bdi">{r.key}</span> : <span className="text-[var(--faint)]">{SOURCE_UNKNOWN}</span>}
                       </td>
-                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.visitors)}</td>
-                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.events)}</td>
+                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(r.loads)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -604,7 +602,7 @@ function SourcesSection({ s }: { s: Section<Sources> }) {
                     <th className={th}>מקור</th>
                     <th className={th}>נרשמו</th>
                     <th className={th}>חיברו יומן</th>
-                    <th className={th}>פגישה ראשונה</th>
+                    <th className={th}>הוקלטה פגישה</th>
                     <th className={th}>התחילו ניסיון</th>
                     <th className={th}>שילמו</th>
                   </tr>
@@ -693,9 +691,9 @@ function OnboardingSection({ s }: { s: Section<Onboarding> }) {
               sub={`${fmtN(d.milestones.calendar_connected)} מהקוהורט · Google או Microsoft`}
             />
             <Card
-              label="קיימו פגישה ראשונה"
+              label="הוקלטה פגישה ראשונה"
               value={base > 0 ? fmtPct(d.milestones.first_meeting / base) : "—"}
-              sub={`${fmtN(d.milestones.first_meeting)} מהקוהורט`}
+              sub={`${fmtN(d.milestones.first_meeting)} מהקוהורט · פגישה שנקלטה בפועל, לא מתוזמנת`}
             />
             <Card
               label="התחילו ניסיון עם כרטיס"
