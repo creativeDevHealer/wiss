@@ -346,7 +346,7 @@ export const en: Mirror<typeof he> = {
         hours: "Search every meeting in one place",
       },
       start: "Start the free trial",
-      basic: "Continue free — 5 meetings in total",
+      basic: "Continue with the basic plan",
       basicNote: "Free: 5 meetings in total, no Whisperer, audio up to an hour.",
       finishing: "Saving…",
       finishFailed: "We couldn't finish setting up. Please try again.",
