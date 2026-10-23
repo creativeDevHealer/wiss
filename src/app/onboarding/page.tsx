@@ -5,6 +5,8 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { OnboardingRouteLoading } from "@/components/skeletons/routes";
 import { Check, ChevronDown, Mail, WhatsApp } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
+import { TrialOfferTerms } from "@/components/onboarding/TrialOfferTerms";
+import { isTrialDisclosure, type TrialDisclosure } from "@/lib/trial-disclosure";
 import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
 import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
@@ -315,13 +317,13 @@ function TextButton({ onClick, children }: { onClick: () => void; children: Reac
 }
 
 /** The trial timeline, with Pro's price read from app.plans (C6) once it resolves. */
-function TrialArt() {
+function TrialArt({ quote }: { quote?: TrialDisclosure | null }) {
   const t = useT();
   const { byCode } = usePlans();
   const pro = byCode("pro");
   // No made-up figure while the plans load or if they fail: the card says the
   // subscription continues at Pro's price without naming one.
-  const annualMonthly = pro ? planPrice(pro, "annual") : null;
+  const annualMonthly = quote?.per_month_agorot ?? (pro ? planPrice(pro, "annual") : null);
   const price = formatAgorot(annualMonthly, t.locale);
   return <HowItWorksCard price={price} />;
 }
@@ -363,6 +365,16 @@ function OnboardingFlow({
   const [finishError, setFinishError] = useState<string | null>(null);
 
   const step = STEPS[index];
+  const [trialQuote, setTrialQuote] = useState<TrialDisclosure | null | undefined>(undefined);
+  useEffect(() => {
+    if (step !== "trial") return;
+    let active = true;
+    setTrialQuote(undefined);
+    api<TrialDisclosure>("/billing/checkout/quote?plan_code=pro&interval=annual")
+      .then((q) => { if (active) setTrialQuote(isTrialDisclosure(q) && q.interval === "annual" ? q : null); })
+      .catch(() => { if (active) setTrialQuote(null); });
+    return () => { active = false; };
+  }, [step]);
   const patch = (p: Partial<Answers>) => setA((prev) => ({ ...prev, ...p }));
 
   const persist = useCallback(async (stepIndex: number, answers: Answers) => {
@@ -517,12 +529,14 @@ function OnboardingFlow({
    * finishes the same way (`trialPaid`).
    */
   function startTrial() {
+    if (trialQuote === undefined) return;
     setFinishError(null);
     const target = checkoutTarget("/checkout?plan=pro");
     if (!target) return;
     openCheckout({
       kind: "plan",
       ...target,
+      trialDisclosure: trialQuote ?? undefined,
       returnTo: "/onboarding?trial=paid",
       onPaid: () => void finishPaidTrial(),
     });
@@ -567,7 +581,7 @@ function OnboardingFlow({
       step={index + 1}
       total={TOTAL_STEPS}
       onBack={back}
-      art={step === "trial" ? <TrialArt /> : <ArtImage src={ART[step]} priority={index === 0} />}
+      art={step === "trial" ? <TrialArt quote={trialQuote} /> : <ArtImage src={ART[step]} priority={index === 0} />}
       artDecorative={step !== "trial"}
     >
       {saveError ? (
@@ -901,7 +915,8 @@ function OnboardingFlow({
               ))}
             </ul>
             <div className="space-y-2">
-              <Button block className="min-h-11" disabled={finishing !== null} onClick={startTrial}>
+              <TrialOfferTerms quote={trialQuote ?? null} />
+              <Button block className="min-h-11" disabled={finishing !== null || trialQuote === undefined} onClick={startTrial}>
                 {finishing === "trial" ? t("onboarding.trial.finishing") : t("onboarding.trial.start")}
               </Button>
               {/* FR-ONB-013: the free path is a full button, not a de-emphasised link. */}
