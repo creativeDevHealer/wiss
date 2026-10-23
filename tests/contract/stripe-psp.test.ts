@@ -21,7 +21,7 @@ import "./env/stripe-psp";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { ELEMENTS_API_VERSION, psp, verifyStripeSignature } from "../../src/lib/server/adapters/psp";
+import { ELEMENTS_API_VERSION, SUBSCRIPTION_CHECKOUT_API_VERSION, psp, verifyStripeSignature } from "../../src/lib/server/adapters/psp";
 import { PspError } from "../../src/lib/server/stripe";
 import { fixture, formBody, rejection, withFetch } from "./harness";
 
@@ -68,7 +68,7 @@ test("createSubscriptionCheckout posts a card-gated trial checkout, form-encoded
     assert.equal(call.method, "POST");
     assert.equal(call.url, `${API}/checkout/sessions`);
     assert.equal(call.headers.authorization, "Bearer test-key");
-    assert.equal(call.headers["stripe-version"], "2024-06-20");
+    assert.equal(call.headers["stripe-version"], SUBSCRIPTION_CHECKOUT_API_VERSION);
     assert.equal(call.headers["content-type"], "application/x-www-form-urlencoded");
     assert.equal(call.headers["idempotency-key"], CHECKOUT_INPUT.idempotencyKey);
     assert.ok(call.signal, "the request is bounded by an abort signal");
@@ -80,6 +80,9 @@ test("createSubscriptionCheckout posts a card-gated trial checkout, form-encoded
       cancel_url: CHECKOUT_INPUT.cancelUrl,
       client_reference_id: WS,
       payment_method_collection: "always",
+      "payment_method_types[0]": "card",
+      "payment_method_options[card][restrictions][funding_types_blocked][0]": "debit",
+      "subscription_data[billing_mode][type]": "classic",
       "metadata[workspace_id]": WS,
       "metadata[plan_code]": "pro",
       "subscription_data[metadata][workspace_id]": WS,
@@ -146,9 +149,12 @@ test("a checkout paid on this site is an Elements session at its own Stripe-Vers
     });
     // "elements" exists only from dahlia, the release @stripe/stripe-js 9
     // loads; this request alone leaves the pinned version.
-    assert.equal(mock.calls[0].headers["stripe-version"], "2026-03-25.dahlia");
+    assert.equal(mock.calls[0].headers["stripe-version"], SUBSCRIPTION_CHECKOUT_API_VERSION);
+    assert.equal(SUBSCRIPTION_CHECKOUT_API_VERSION, "2026-08-26.dahlia");
     assert.equal(ELEMENTS_API_VERSION, "2026-03-25.dahlia");
     const form = formBody(mock.calls[0]);
+    assert.equal(form.get("payment_method_options[card][restrictions][funding_types_blocked][0]"), "debit");
+    assert.equal(form.get("payment_method_types[0]"), "card");
     assert.equal(form.get("ui_mode"), "elements");
     assert.equal(form.get("return_url"), RETURN);
     assert.equal(form.get("wallet_options[link][display]"), "never");
@@ -178,6 +184,7 @@ test("a checkout paid on this site is an Elements session at its own Stripe-Vers
     });
     assert.equal(mock.calls[1].headers["stripe-version"], "2026-03-25.dahlia");
     const topup = formBody(mock.calls[1]);
+    assert.equal(topup.get("payment_method_options[card][restrictions][funding_types_blocked][0]"), null, "top-ups keep their existing card policy");
     assert.equal(topup.get("ui_mode"), "elements");
     assert.equal(topup.get("mode"), "payment");
     assert.equal(topup.get("success_url"), null);
