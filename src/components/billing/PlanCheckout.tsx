@@ -673,9 +673,8 @@ function NewSubscription({
                 cadence: t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly"),
               })}
             </p>
-    
-      ) : null}
-      </div>
+          ) : null}
+        </div>
       ) : null}
       {session ? (
         <PaymentForm
