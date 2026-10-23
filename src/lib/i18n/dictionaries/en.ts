@@ -775,6 +775,7 @@ export const en: Mirror<typeof he> = {
       label: "How it looks in a meeting: {brand} listens, summarises and suggests what to say",
       assistant: "The {brand} assistant",
       question: "What should I answer?",
+      shortAnswer: "Focus on the time saved: less writing after each meeting, more time for customers.",
       answer:
         "He is stuck on price because he cannot see the time he would save. Remind him the system saves his team at least 5 hours of summary writing a week. That pays the subscription back in the first month.",
       placeholder: "Ask anything about this conversation…",
