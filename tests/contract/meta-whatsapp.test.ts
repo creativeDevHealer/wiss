@@ -234,3 +234,24 @@ test("rich summary refuses missing or unsafe URL suffix and incorrect body arity
     assert.equal(mock.calls.length, 0);
   });
 });
+
+test("compact summary uses matching approved arity and preserves the meeting button", async () => {
+  for (let n = 0; n <= 3; n++) {
+    await withFetch([{method:"POST",url:ENDPOINT,response:{json:fixture("meta","message-sent")}}], async mock => {
+      await whatsapp().sendTemplate({...MESSAGE,template:"meeting_summary_compact",variables:Array(n+2).fill("בדיקה"),urlButtonSuffix:"01M5DWAAYEX14Y2HSEKEN22A9K"});
+      const body = jsonBody<{template:{name:string;components:{parameters:{type:string;text:string}[]}[]}}>(mock.calls[0]);
+      assert.equal(body.template.name, `wiss_meeting_summary_v3_${n}`);
+      assert.equal(body.template.components[0].parameters.length,n+2);
+      assert.equal(body.template.components[1].parameters[0].text,"01M5DWAAYEX14Y2HSEKEN22A9K");
+    });
+  }
+});
+test("compact rejects malformed destination and invalid arity without sending", async () => {
+  await withFetch([], async mock => {
+    for (const variables of [[],["one"],Array(6).fill("point")]) {
+      await assert.rejects(whatsapp().sendTemplate({...MESSAGE,template:"meeting_summary_compact",variables,urlButtonSuffix:"01M5DWAAYEX14Y2HSEKEN22A9K"}),DeliveryError);
+    }
+    await assert.rejects(whatsapp().sendTemplate({...MESSAGE,template:"meeting_summary_compact",variables:["title","0"],urlButtonSuffix:"../settings"}),DeliveryError);
+    assert.equal(mock.calls.length,0);
+  });
+});

@@ -15,7 +15,7 @@ import { translate, type Vars } from "@/lib/i18n/translate";
 import { sectionLabel } from "../exportDocx";
 import { templateSections } from "../prompts";
 import { localizeWhatsappSummary } from "../whatsapp-summary";
-import { richWhatsappSummary, legacyWhatsappHighlights, whatsappExcerpt } from "../whatsapp-summary-message";
+import { compactWhatsappSummary, richWhatsappSummary, legacyWhatsappHighlights, whatsappExcerpt } from "../whatsapp-summary-message";
 import type { Handler, HandlerMap, Payload } from "./types";
 
 /**
@@ -431,7 +431,8 @@ const deliverWhatsapp: Handler = async (payload) => {
 
   const summaryLocale: Locale = "he";
   const meetingLocale: Locale = content.session.language === "en" ? "en" : "he";
-  const rich = env.whatsappProvider === "meta" && !!env.whatsappTemplateRichSummary;
+  const compact = env.whatsappProvider === "meta" && !!env.whatsappTemplateCompactSummary;
+  const rich = !compact && env.whatsappProvider === "meta" && !!env.whatsappTemplateRichSummary;
   try {
     const summary = await localizeWhatsappSummary(
       {
@@ -442,8 +443,11 @@ const deliverWhatsapp: Handler = async (payload) => {
       meetingLocale,
       summaryLocale,
     );
-    // Keep the legacy path until the separate rich template is approved and enabled.
-    const sent = await whatsapp().sendTemplate(rich ? richWhatsappSummary({
+    // Activate compact only after all four template variants are approved; retain existing fallbacks.
+    const sent = await whatsapp().sendTemplate(compact ? compactWhatsappSummary({
+      to: phone, title: summary.title, keyPoints: summary.keyPoints,
+      actionCount: content.actionCount, sessionId: delivery.session_id, idempotencyKey: deliveryId,
+    }) : rich ? richWhatsappSummary({
       to: phone, recipientName: delivery.owner_name, title: summary.title,
       participants: content.participants, keyPoints: summary.keyPoints, overview: summary.overview ?? "",
       actionCount: content.actionCount, sessionId: delivery.session_id, idempotencyKey: deliveryId,

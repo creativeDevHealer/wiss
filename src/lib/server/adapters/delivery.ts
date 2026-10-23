@@ -552,7 +552,7 @@ export function verifySvixSignature(input: {
 // Proactive summaries always use templates. Command replies below are limited
 // to the customer-initiated service window.
 // ---------------------------------------------------------------------------
-export type WhatsappTemplate = "meeting_summary" | "meeting_summary_rich";
+export type WhatsappTemplate = "meeting_summary" | "meeting_summary_rich" | "meeting_summary_compact";
 
 export interface WhatsappTemplateMessage {
   /** E.164. Never logged. [FR-DLV-024] */
@@ -623,7 +623,12 @@ function metaAdapter(): WhatsappAdapter {
   return {
     name: "meta",
     async sendTemplate(input) {
+      const compact = input.template === "meeting_summary_compact";
       const rich = input.template === "meeting_summary_rich";
+      if (compact && (!env.whatsappTemplateCompactSummary || input.variables.length < 2 || input.variables.length > 5 ||
+        !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(input.urlButtonSuffix ?? ""))) {
+        throw new DeliveryError("not_configured", "Compact summary template or meeting button is not configured correctly.", false);
+      }
       if (rich && (!env.whatsappTemplateRichSummary || input.variables.length !== 8 ||
         !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(input.urlButtonSuffix ?? ""))) {
         throw new DeliveryError("not_configured", "Rich summary template or meeting button is not configured correctly.", false);
@@ -644,14 +649,14 @@ function metaAdapter(): WhatsappAdapter {
           to: input.to.replace(/^\+/, ""),
           type: "template",
           template: {
-            name: rich ? env.whatsappTemplateRichSummary : env.whatsappTemplateSummary,
+            name: compact ? `${env.whatsappTemplateCompactSummary}_${input.variables.length - 2}` : rich ? env.whatsappTemplateRichSummary : env.whatsappTemplateSummary,
             language: { code: input.language ?? env.whatsappTemplateLanguage },
             components: [
               {
                 type: "body",
                 parameters: input.variables.map((text) => ({ type: "text", text: templateParam(text) })),
               },
-              ...(rich ? [{
+              ...((rich || compact) ? [{
                 type: "button", sub_type: "url", index: "0",
                 parameters: [{ type: "text", text: input.urlButtonSuffix! }],
               }] : []),
@@ -688,7 +693,7 @@ function twilioAdapter(): WhatsappAdapter {
   return {
     name: "twilio",
     async sendTemplate(input) {
-      if (input.template === "meeting_summary_rich") {
+      if (input.template === "meeting_summary_rich" || input.template === "meeting_summary_compact") {
         throw new DeliveryError("not_configured", "Rich summary requires the approved Meta template.", false);
       }
       const variables = Object.fromEntries(input.variables.map((v, i) => [String(i + 1), templateParam(v)]));

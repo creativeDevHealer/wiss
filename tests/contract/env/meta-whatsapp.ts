@@ -13,5 +13,6 @@ setEnv({
   WHATSAPP_API_VERSION: undefined,
   WHATSAPP_TEMPLATE_SUMMARY: "meeting_summary",
   WHATSAPP_TEMPLATE_LANG: "he",
+  WHATSAPP_TEMPLATE_COMPACT_SUMMARY: "wiss_meeting_summary_v3",
   WHATSAPP_TEMPLATE_RICH_SUMMARY: "wiss_meeting_summary_v2",
 });
