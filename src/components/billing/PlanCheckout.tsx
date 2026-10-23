@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { closeCheckout, returnPathOf } from "@/lib/checkout";
+import { matchesTrialDisclosure, type TrialDisclosure } from "@/lib/trial-disclosure";
 import { planName } from "@/lib/plans";
 import { formatDate } from "@/lib/format";
 import { formatAgorot, type Cycle } from "@/lib/usePlans";
@@ -25,8 +26,9 @@ import { SavedCardCvc, type CvcHandle } from "./SavedCardCvc";
  *
  * Everything is one compact card (CheckoutFrame). A new subscription — the
  * onboarding trial's paywall above all — is a single column: the header says
- * what today costs ("לא תחויבו היום" for a trial), one line gives the price
- * and the date of the first charge before the card (§14, FR-BIL-016), the
+ * what today costs ("לא תחויבו היום" for a trial). If matching trial terms
+ * were displayed on the preceding offer page, the dialog does not repeat
+ * prices; otherwise it gives the price and first charge date before the card. The
  * payment form stacks the device's wallet over the card, then the consent
  * line and the one button, the cancellation terms one tap away, and four
  * things the customer can count on. A purchase paid today has the same shape
@@ -101,6 +103,7 @@ export function PlanCheckout({
   interval,
   variant,
   hint = "new",
+  trialDisclosure,
   returnUrl,
   onDone,
   onClose = closeCheckout,
@@ -110,6 +113,7 @@ export function PlanCheckout({
   variant: "page" | "dialog";
   /** Which title to show while the quote loads: a switch's, or a purchase's. */
   hint?: "new" | "change";
+  trialDisclosure?: TrialDisclosure;
   /** Where a payment method that leaves the page comes back to. */
   returnUrl: string;
   onDone: (done: PlanCheckoutDone) => void;
@@ -202,6 +206,7 @@ export function PlanCheckout({
     trial ? t("plat.checkout.trialTitle") : t("plat.checkout.planTitle", { plan: name }),
     <NewSubscription
       quote={quote}
+      termsAlreadyShown={variant === "dialog" && matchesTrialDisclosure(trialDisclosure, quote)}
       name={name}
       code={code}
       interval={interval}
@@ -554,6 +559,7 @@ function SwitchPlan({
  */
 function NewSubscription({
   quote: q,
+  termsAlreadyShown,
   name,
   code,
   interval,
@@ -561,6 +567,7 @@ function NewSubscription({
   onDone,
 }: {
   quote: Quote;
+  termsAlreadyShown: boolean;
   name: string;
   code: string;
   interval: Cycle;
@@ -651,22 +658,25 @@ function NewSubscription({
 
   return (
     <div>
-      <div className="mb-5 space-y-2 rounded-xl bg-[var(--sunken)] p-4 text-[0.875rem] leading-6">
-        <p className="font-bold text-[var(--ink)]">
-          <bdi>{name}</bdi> · {money(q.period_charge_agorot)} {t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly")}
-        </p>
-        <p className="text-[var(--ink-2)]">{t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}</p>
-        {trial ? (
-          <p className="text-[var(--muted)]">
-            {t("plat.checkout.trialLine", {
-              days: q.trial_days ?? 0,
-              amount: money(q.first_charge_agorot),
-              date: formatDate(q.first_charge_at, t.locale),
-              cadence: t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly"),
-            })}
+      {!termsAlreadyShown ? (
+        <div className="mb-5 space-y-2 rounded-xl bg-[var(--sunken)] p-4 text-[0.875rem] leading-6">
+          <p className="font-bold text-[var(--ink)]">
+            <bdi>{name}</bdi> · {money(q.period_charge_agorot)} {t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly")}
           </p>
-        ) : null}
+          <p className="text-[var(--ink-2)]">{t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}</p>
+          {trial ? (
+            <p className="text-[var(--muted)]">
+              {t("plat.checkout.trialLine", {
+                days: q.trial_days ?? 0,
+                amount: money(q.first_charge_agorot),
+                date: formatDate(q.first_charge_at, t.locale),
+                cadence: t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly"),
+              })}
+            </p>
+    
+      ) : null}
       </div>
+      ) : null}
       {session ? (
         <PaymentForm
           layout="accordion"
@@ -706,7 +716,7 @@ function NewSubscription({
         </summary>
         <div className="mt-2 space-y-1.5 text-start">
           <p>{t("plat.checkout.cancelTerms", { trialNote: trial ? t("plat.checkout.trialNote") : "" })}</p>
-          {q.net_agorot !== null && q.vat_agorot !== null ? (
+          {!termsAlreadyShown && q.net_agorot !== null && q.vat_agorot !== null ? (
             <p>
               {t.rich("plat.checkout.vatBreakdown", {
                 total: <bdi>{money(q.period_charge_agorot)}</bdi>,

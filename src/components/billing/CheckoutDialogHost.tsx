@@ -158,6 +158,7 @@ export function CheckoutDialogHost() {
           key={`${request.plan}:${request.interval}`}
           plan={request.plan}
           interval={request.interval}
+          trialDisclosure={request.trialDisclosure}
           hint={request.switching ? "change" : "new"}
           variant="dialog"
           returnUrl={request.returnTo ?? returnHere("plan")}

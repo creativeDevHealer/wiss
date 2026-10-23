@@ -347,6 +347,8 @@ export const en: Mirror<typeof he> = {
       },
       start: "Start the free trial",
       basic: "Continue with the basic plan",
+      monthlyOffer: "{price} per month on an annual plan",
+      renewalTerms: "No charge today. First charge on {date}: {total} per year, renewing automatically. Cancel before the trial ends to avoid the charge.",
       basicNote: "Free: 5 meetings in total, no Whisperer, audio up to an hour.",
       finishing: "Saving…",
       finishFailed: "We couldn't finish setting up. Please try again.",

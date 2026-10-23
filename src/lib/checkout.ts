@@ -3,6 +3,7 @@
 import { billingCycleFromQuery } from "@/lib/billing-cycle";
 
 import { useEffect, useSyncExternalStore } from "react";
+import type { TrialDisclosure } from "./trial-disclosure";
 import type { Cycle } from "./usePlans";
 
 /**
@@ -25,6 +26,8 @@ export type CheckoutRequest =
       interval: Cycle;
       /** The workspace already pays: the dialog opens on the compact switch, not the wide order. */
       switching?: boolean;
+      /** Exact terms rendered on the preceding offer page; rechecked against the fresh quote. */
+      trialDisclosure?: TrialDisclosure;
       /**
        * Where a payment method that leaves the page comes back to, when the
        * page that opened the dialog finishes the purchase itself (onboarding:
