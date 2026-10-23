@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { Shield } from "@/components/icons";
 import { useT } from "@/lib/i18n/client";
 import { CtaLink } from "./Shared";
 import styles from "./Landing.module.css";
@@ -32,6 +33,10 @@ export function LandingHero() {
         <div data-reveal-load data-motion-delay="0" className={styles.heroAction}>
           <CtaLink>{t("landing.ctaPrimary")}</CtaLink>
           <p className="mt-1 text-[0.875rem] text-black/60">{t("landing.noCard")}</p>
+          <a href={`https://app.wiss.co.il/privacy?lang=${t.dir === "rtl" ? "he" : "en"}#security`} className={styles.heroPrivacy} title={t("common.privacy")}>
+            <Shield size={15} aria-hidden="true" className="shrink-0" />
+            <span>{t("landing.privacyReassurance")}</span>
+          </a>
         </div>
       </div>
       <div dir="ltr" role="img" aria-label={t("landing.mock.label")} className={styles.heroDemo}>

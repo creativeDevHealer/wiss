@@ -221,3 +221,7 @@
   .heroWhatsapp { width: 176px; max-width: 50%; top: -46px; left: -24px; }
   .heroSpeakers { margin-top: -12px; }
 }
+
+.heroPrivacy { display: inline-flex; align-items: center; justify-content: center; gap: 6px; max-width: 100%; margin-top: 9px; color: #30325b; font-size: 12px; line-height: 18px; text-align: center; border-radius: 4px; }
+.heroPrivacy:hover { text-decoration: underline; text-underline-offset: 3px; }
+.heroPrivacy:focus-visible { outline: 2px solid #4d6df2; outline-offset: 4px; }
