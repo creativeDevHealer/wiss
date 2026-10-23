@@ -324,6 +324,124 @@ export const GET_adminOnboarding = adminRoute(async (_ctx, range) => {
 });
 
 // ---------------------------------------------------------------------------
+// GET /admin/sources — acquisition and conversion by first-touch source, from
+// app.growth_events (visits, signup touches, checkout opens) joined to the
+// ordinary tables for the later milestones. Until the growth migration runs
+// the table does not exist; the endpoint then says `available: false` and the
+// dashboard must show "not available" — never zeros.
+//
+// Grouping key: utm_source, else the external referrer host, else null — the
+// "unknown" bucket, reported as its own row.
+// ---------------------------------------------------------------------------
+export const GET_adminSources = adminRoute(async (_ctx, range) => {
+  try {
+    // tenancy: exempt — platform-admin dashboard; acquisition aggregates across tenants, gated by requirePlatformAdmin.
+    const data = await withService(async (db) => {
+      const visitTotals = await db.one<{ events: number; visitors: number; unknown_visitors: number }>(
+        `select count(*)::int as events,
+                count(distinct visitor_id)::int as visitors,
+                count(distinct visitor_id) filter (where source is null and referrer_host is null)::int
+                  as unknown_visitors
+           from app.growth_events
+          where event = 'visit' and occurred_at >= ${START} and occurred_at < ${END}`,
+        [range.fromDay, range.toDay],
+      );
+
+      const visitsBySource = await db.query<{ key: string | null; events: number; visitors: number }>(
+        `select coalesce(source, referrer_host) as key,
+                count(*)::int as events, count(distinct visitor_id)::int as visitors
+           from app.growth_events
+          where event = 'visit' and occurred_at >= ${START} and occurred_at < ${END}
+          group by 1 order by visitors desc, key nulls last limit 15`,
+        [range.fromDay, range.toDay],
+      );
+
+      // Cohort: accounts whose signup touch landed in the range. Milestones
+      // are "ever reached", from the tables that already record them.
+      const funnelBySource = await db.query<{
+        key: string | null;
+        signups: number;
+        calendar: number;
+        meeting: number;
+        trial: number;
+        paid: number;
+      }>(
+        `with s as (
+           select g.user_id, g.workspace_id, coalesce(g.source, g.referrer_host) as key
+             from app.growth_events g
+            where g.event = 'signup' and g.occurred_at >= ${START} and g.occurred_at < ${END}
+         )
+         select s.key, count(*)::int as signups,
+                count(*) filter (where exists (
+                  select 1 from app.integrations i
+                   where i.user_id = s.user_id and i.kind in ('google_calendar','microsoft')))::int as calendar,
+                count(*) filter (where exists (
+                  select 1 from app.sessions se
+                   where se.owner_user_id = s.user_id and se.deleted_at is null
+                     and not (se.status = 'failed' and se.failure_code = 'not_recorded')))::int as meeting,
+                count(*) filter (where exists (
+                  select 1 from app.billing_profiles b
+                   where b.workspace_id = s.workspace_id and b.trial_used_at is not null))::int as trial,
+                count(*) filter (where exists (
+                  select 1 from app.billing_charges c
+                   where c.workspace_id = s.workspace_id))::int as paid
+           from s group by s.key order by signups desc, s.key nulls last limit 15`,
+        [range.fromDay, range.toDay],
+      );
+
+      // Coverage: accounts created in the range with no signup touch at all —
+      // registered before the beacon shipped, or with cookies unavailable.
+      // Their source is not "unknown", it is unmeasured; say which.
+      const coverage = await db.one<{ users_created: number; touches: number }>(
+        `select
+           (select count(*)::int from app.users u
+             where u.created_at >= ${START} and u.created_at < ${END}) as users_created,
+           (select count(*)::int from app.growth_events g
+             where g.event = 'signup' and g.occurred_at >= ${START} and g.occurred_at < ${END}) as touches`,
+        [range.fromDay, range.toDay],
+      );
+
+      const checkout = await db.one<{ workspaces: number; trialed: number }>(
+        `with o as (
+           select distinct g.workspace_id from app.growth_events g
+            where g.event = 'checkout_opened'
+              and g.occurred_at >= ${START} and g.occurred_at < ${END}
+              and g.workspace_id is not null
+         )
+         select count(*)::int as workspaces,
+                count(*) filter (where exists (
+                  select 1 from app.billing_profiles b
+                   where b.workspace_id = o.workspace_id and b.trial_used_at is not null))::int as trialed
+           from o`,
+        [range.fromDay, range.toDay],
+      );
+
+      return { visitTotals, visitsBySource: visitsBySource.rows, funnelBySource: funnelBySource.rows, coverage, checkout };
+    });
+
+    return {
+      range,
+      available: true,
+      visits: data.visitTotals,
+      visits_by_source: data.visitsBySource,
+      funnel_by_source: data.funnelBySource,
+      coverage: {
+        users_created: data.coverage.users_created,
+        signup_touches: data.coverage.touches,
+        unmeasured: Math.max(0, data.coverage.users_created - data.coverage.touches),
+      },
+      checkout: data.checkout,
+    };
+  } catch (err) {
+    // relation does not exist — the growth migration has not been applied.
+    if ((err as { code?: string }).code === "42P01") {
+      return { range, available: false, reason: "not_migrated" };
+    }
+    throw err;
+  }
+});
+
+// ---------------------------------------------------------------------------
 // GET /admin/series — one row per Israeli day in the range, zeros filled, for
 // the charts. Days with no events still appear.
 // ---------------------------------------------------------------------------

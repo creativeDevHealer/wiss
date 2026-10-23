@@ -26,6 +26,8 @@ import { hmacHex, safeEqual } from "../crypto";
 import { BUCKETS, signRead } from "../storage";
 import { LOCALE_COOKIE, isLocale } from "../../i18n/config";
 import { refreshCalendarJoinIntent } from "../calendarPreferences";
+import { GROWTH_ATTR_PARAM, parseEncodedAttribution } from "../../growth/attribution";
+import { recordGrowthEvent } from "../growth/events";
 
 /** Authentication and first-run endpoints. §16, §20, FR-AUTH-*, FR-ONB-* */
 
@@ -127,12 +129,39 @@ async function clearRecoveryCookie() {
  * lands in the same place. A sign-up path that provisioned separately would be
  * a second implementation to keep in step.
  */
+/**
+ * [growth] Snapshots the signup's source onto the account, once. The encoded
+ * record arrives in the request itself — the register page sends it in the
+ * body, and the OAuth / email-confirmation flows round-trip it as an `attr`
+ * query parameter on the callback URL. No cookie is involved. A unique index
+ * keeps the first row and silently drops every later attempt, so this may be
+ * called on every sign-in. Best-effort: measurement never breaks auth.
+ */
+async function recordSignupTouch(
+  principal: { userId: string; workspaceId: string },
+  encoded: string | null | undefined,
+): Promise<void> {
+  await recordGrowthEvent({
+    event: "signup",
+    attr: parseEncodedAttribution(encoded),
+    userId: principal.userId,
+    workspaceId: principal.workspaceId,
+  });
+}
+
+/** Clamp before putting a visitor-supplied value back into a redirect URL. */
+function attrParam(value: string | null | undefined): string | null {
+  return value && value.length <= 2048 ? value : null;
+}
+
 export const POST_register = publicRoute(
   async ({ request }) => {
     const body = await readJson(request);
     const email = field.string(body, "email", { max: 320 }).trim().toLowerCase();
     const password = field.string(body, "password", { max: 200 });
     const displayName = field.optionalString(body, "display_name", { max: 120 });
+    // [growth] the register page's encoded source record, if it carried one.
+    const attr = attrParam(field.optionalString(body, GROWTH_ATTR_PARAM, { max: 2048 }));
 
     // Checked here, not left to Supabase: its default minimum is 6, and the
     // policy this product documents is 10. Length beats composition rules —
@@ -147,7 +176,11 @@ export const POST_register = publicRoute(
       password,
       options: {
         data: displayName ? { full_name: displayName } : undefined,
-        emailRedirectTo: `${env.appUrl}/api/v1/auth/callback?flow=signup&next=/onboarding`,
+        // [growth] the attr parameter rides the confirmation link so the
+        // callback — where the account is provisioned — can record its source.
+        emailRedirectTo:
+          `${env.appUrl}/api/v1/auth/callback?flow=signup&next=/onboarding` +
+          (attr ? `&${GROWTH_ATTR_PARAM}=${encodeURIComponent(attr)}` : ""),
       },
     });
     if (error) throw fromSupabase(error);
@@ -169,6 +202,7 @@ export const POST_register = publicRoute(
     // application's own verification link (FR-AUTH-002). Nothing is processed
     // until it is followed.
     const principal = await requirePrincipal(request);
+    await recordSignupTouch(principal, attr);
     await audit({ actorUserId: principal.userId, action: "auth.signed_in", ip: clientIp(request) });
     const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
     await syncAccountCookies(me.user, principal.authUserId);
@@ -945,11 +979,15 @@ export const GET_googleStart = publicRoute(async ({ url }) => {
     throw problem.notConfigured("Supabase Auth (NEXT_PUBLIC_SUPABASE_URL, publishable key)");
   }
   const next = safeNext(url.searchParams.get("next"));
+  // [growth] carried through the provider round-trip into the callback.
+  const attr = attrParam(url.searchParams.get(GROWTH_ATTR_PARAM));
   const supabase = await supabaseServer();
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: {
-      redirectTo: `${env.appUrl}/api/v1/auth/callback?next=${encodeURIComponent(next)}`,
+      redirectTo:
+        `${env.appUrl}/api/v1/auth/callback?next=${encodeURIComponent(next)}` +
+        (attr ? `&${GROWTH_ATTR_PARAM}=${encodeURIComponent(attr)}` : ""),
       skipBrowserRedirect: true,
       ...(url.searchParams.get("reauth") === "1" ? { queryParams: { prompt: "select_account" } } : {}),
     },
@@ -1026,6 +1064,7 @@ export const GET_callback = publicRoute(async ({ request, url }) => {
     return to(deleted ? "/login?error=account_deleted" : "/login?error=account_link_failed");
   }
   if (principal) {
+    await recordSignupTouch(principal, attrParam(url.searchParams.get(GROWTH_ATTR_PARAM)));
     await audit({
       actorUserId: principal.userId,
       action: "auth.signed_in",

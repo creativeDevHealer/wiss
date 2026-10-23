@@ -8,6 +8,7 @@ import { AuthAlert, AuthShell, GoogleButton, authSubmitClass } from "@/component
 import { Divider } from "@/components/ui/primitives";
 import { useStore, api, ApiError } from "@/lib/store";
 import { useT } from "@/lib/i18n/client";
+import { SourceCapture, currentEncodedAttribution } from "@/components/growth/SourceCapture";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -57,9 +58,13 @@ function RegisterForm() {
     setSubmitting(true);
     setError(null);
     try {
+      // [growth] the page's own UTM/referrer record rides along, so the
+      // account's source is stored with the signup. Nothing is persisted
+      // in the browser.
+      const attr = currentEncodedAttribution();
       const res = await api<{ confirmation_required?: boolean }>("/auth/register", {
         method: "POST",
-        json: { email: email.trim(), password },
+        json: { email: email.trim(), password, ...(attr ? { attr } : {}) },
       });
       // With email confirmation enabled — the Supabase default — sign-up
       // creates the account but no session. "Check your email" is the honest
@@ -96,6 +101,8 @@ function RegisterForm() {
 
   return (
     <AuthShell heading={t("auth.register.heading")} sub={t("auth.register.sub")}>
+      {/* [growth] an ad can land here directly, skipping the landing page. */}
+      <SourceCapture />
       <h2 className="mb-3 text-center text-[1.125rem] font-extrabold text-[#0f172a]">
         {sent ? t("auth.register.checkInbox") : t("auth.register.title")}
       </h2>
@@ -166,7 +173,11 @@ function RegisterForm() {
                 setError(t("auth.register.termsRequired"));
                 return;
               }
-              window.location.href = "/api/v1/auth/google?next=" + encodeURIComponent(next ?? "/onboarding");
+              const attr = currentEncodedAttribution();
+              window.location.href =
+                "/api/v1/auth/google?next=" +
+                encodeURIComponent(next ?? "/onboarding") +
+                (attr ? "&attr=" + encodeURIComponent(attr) : "");
             }}
           />
 
