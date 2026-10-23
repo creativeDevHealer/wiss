@@ -312,7 +312,7 @@ export const platformHe = {
   },
   paywall: {
     title: "בחרו את החבילה שלכם",
-    allInclude: "כל החבילות כוללות תמלול, סיכום, שאלות על פגישה וחיפוש.",
+    allInclude: "כל החבילות כוללות הקלטות, תמלול, סיכום, שאלות על פגישה וחיפוש.",
   },
   billing: {
     status: {
@@ -1289,7 +1289,7 @@ export const platformEn: Mirror<typeof platformHe> = {
   },
   paywall: {
     title: "Choose your plan",
-    allInclude: "Every plan includes transcription, summaries, meeting Q&A and search.",
+    allInclude: "Every plan includes recordings, transcription, summaries, meeting Q&A and search.",
   },
   billing: {
     status: {

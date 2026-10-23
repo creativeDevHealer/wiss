@@ -198,6 +198,7 @@ export function FeatureBlocks() {
           t("landing.blocks.summary.one"),
           t("landing.blocks.summary.two"),
           t("landing.blocks.summary.three"),
+          t("landing.blocks.summary.recording"),
         ]}
         cta={t("landing.blocks.summary.cta")}
         flip

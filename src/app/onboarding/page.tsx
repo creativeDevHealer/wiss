@@ -78,7 +78,7 @@ type RoleKey = (typeof ROLE_KEYS)[number];
 
 const SOURCE_KEYS = ["search", "friend", "social", "linkedin", "article", "ad", "other"] as const;
 
-const TRIAL_FEATURES = ["transcript", "summary", "delivery", "assistant"] as const;
+const TRIAL_FEATURES = ["recording", "transcript", "summary", "delivery", "assistant"] as const;
 
 type Recipients = "owner_only" | "owner_and_organiser" | "all_participants";
 
