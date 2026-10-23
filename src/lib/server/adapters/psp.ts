@@ -420,6 +420,8 @@ function withMetadata(prefix: string, metadata: Record<string, string>): Record<
  * Moving it means moving @stripe/stripe-js to the matching major with it.
  */
 export const ELEMENTS_API_VERSION = "2026-03-25.dahlia";
+/** Funding restrictions apply only to new subscription Checkout Sessions, including hosted fallback. */
+export const SUBSCRIPTION_CHECKOUT_API_VERSION = "2026-08-26.dahlia";
 
 /** Stripe's fields for where the card form lives: its hosted page, or this site's own. */
 function pageFields(input: CheckoutPage & { successUrl: string; cancelUrl: string }): Record<string, string> {
@@ -475,6 +477,9 @@ function stripeProvider(): PaymentProvider {
         client_reference_id: input.clientReferenceId,
         // Card required even for a trial: a card-gated trial is what FR-BIL-016 describes.
         payment_method_collection: "always",
+        // Stripe enforces this for card entry and cards selected through wallets.
+        "payment_method_types[0]": "card",
+        "payment_method_options[card][restrictions][funding_types_blocked][0]": "debit",
         ...withMetadata("metadata", input.metadata),
         // Copied onto the subscription, so its later events say which workspace
         // they belong to.
@@ -486,15 +491,15 @@ function stripeProvider(): PaymentProvider {
         form["subscription_data[trial_settings][end_behavior][missing_payment_method]"] = "cancel";
       }
       // From 2025-09-30 a new subscription defaults to flexible billing mode,
-      // which prorates and invoices differently. Subscriptions made on this
-      // site's form keep the classic behaviour every other subscription here
-      // has, so a plan change bills them alike.
-      if (input.embedded) form["subscription_data[billing_mode][type]"] = "classic";
+      // which prorates and invoices differently. Both hosted and in-app
+      // subscription checkouts preserve classic billing so later plan
+      // changes behave like existing subscriptions.
+      form["subscription_data[billing_mode][type]"] = "classic";
       Object.assign(form, submitText(input));
       const session = await stripe<{ id: string; url: string | null; client_secret?: string | null }>("checkout/sessions", {
         form,
         idempotencyKey: input.idempotencyKey,
-        ...(input.embedded ? { apiVersion: ELEMENTS_API_VERSION } : {}),
+        apiVersion: SUBSCRIPTION_CHECKOUT_API_VERSION,
       });
       return { id: session.id, url: session.url ?? null, clientSecret: session.client_secret ?? null };
     },

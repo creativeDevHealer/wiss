@@ -676,6 +676,7 @@ function NewSubscription({
           ) : null}
         </div>
       ) : null}
+      <p className="mb-3 text-center text-[0.78rem] leading-5 text-[var(--muted)]">{t("plat.checkout.debitUnsupported")}</p>
       {session ? (
         <PaymentForm
           layout="accordion"
