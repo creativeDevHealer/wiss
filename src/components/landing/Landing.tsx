@@ -48,7 +48,7 @@ export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolea
       {/* The header floats over the hero's sky rather than sitting above it, so
           it carries the hero's pinned light colours (see LandingHero) instead
           of the theme's. */}
-      <header data-reveal-load data-motion-y="-150" data-motion-delay="1000" data-scrolled={scrolled} className={`${styles.header} fixed inset-x-0 top-0 z-20 mx-auto flex max-w-[1280px] items-center justify-between gap-2 px-4 py-4 sm:gap-3 sm:px-7`}>
+      <header data-reveal-load data-motion-y="-24" data-motion-delay="0" data-scrolled={scrolled} className={`${styles.header} fixed inset-x-0 top-0 z-20 mx-auto flex max-w-[1280px] items-center justify-between gap-2 px-4 py-4 sm:gap-3 sm:px-7`}>
         <Link href="/" className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[#30325b]">
           <BrandLockup size={62} variant="light" priority className={styles.logo} />
         </Link>

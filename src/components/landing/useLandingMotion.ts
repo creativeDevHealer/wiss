@@ -46,7 +46,7 @@ export function useLandingMotion(root: RefObject<HTMLDivElement | null>) {
       // No retained fill: text and focus remain visible even after cancellation.
       element.dataset.revealState = "visible";
       const animation = element.animate(entranceFrames(element), {
-        duration: 1500,
+        duration: element.hasAttribute("data-reveal-load") ? 650 : 1500,
         delay: Number(element.dataset.motionDelay ?? 100),
         fill: "backwards",
         easing: "linear",

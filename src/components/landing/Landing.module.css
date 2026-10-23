@@ -218,6 +218,6 @@
   .heroAssistantCompact[dir="ltr"] .heroAssistantQuestion { border-radius: 16px 16px 16px 4px; }
   .heroAssistantAnswer { width: 100%; margin: 0; padding: 12px 14px; border-radius: 15px; background: #f5f5f8; color: #55566c; text-align: start; font-size: 14px; line-height: 22px; text-wrap: pretty; }
   .heroDemo { margin-top: 48px; }
-  .heroWhatsapp { width: 116px; max-width: 33%; top: -34px; left: -14px; }
+  .heroWhatsapp { width: 176px; max-width: 50%; top: -46px; left: -24px; }
   .heroSpeakers { margin-top: -12px; }
 }
