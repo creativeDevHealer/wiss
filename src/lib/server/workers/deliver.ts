@@ -1,6 +1,6 @@
 import "server-only";
-import { withService, withWorkspace } from "../db";
-import { QUEUES } from "../jobs";
+import { withService, withServiceTx, withWorkspace } from "../db";
+import { QUEUES, enqueue } from "../jobs";
 import { email, whatsapp, renderSummaryEmail, renderNoticeEmail, DeliveryError } from "../adapters/delivery";
 import { settleDelivery, suppressAddress, unsubscribeLinks } from "../notify";
 import { sendShareInvite } from "./shareInvite";
@@ -15,7 +15,9 @@ import { translate, type Vars } from "@/lib/i18n/translate";
 import { sectionLabel } from "../exportDocx";
 import { templateSections } from "../prompts";
 import { localizeWhatsappSummary } from "../whatsapp-summary";
-import { richWhatsappSummary, legacyWhatsappHighlights, whatsappExcerpt } from "../whatsapp-summary-message";
+import { richWhatsappSummary, legacyWhatsappHighlights, whatsappExcerpt, fullWhatsappPoints, styledWhatsappSummary, type WhatsappPartsState } from "../whatsapp-summary-message";
+import { sendWhatsappPart } from "../whatsapp-parts";
+import { whatsappSummaryStyle } from "@/lib/whatsapp-summary-style";
 import type { Handler, HandlerMap, Payload } from "./types";
 
 /**
@@ -339,8 +341,9 @@ const deliverWhatsapp: Handler = async (payload) => {
       owner_name: string;
       paused: boolean;
       stale: boolean;
+      whatsapp_parts: WhatsappPartsState | null;
     }>(
-      `select d.recipient, d.recipient_enc, d.session_id, d.workspace_id, d.status::text as status,
+      `select d.whatsapp_parts, d.recipient, d.recipient_enc, d.session_id, d.workspace_id, d.status::text as status,
               s.owner_user_id, u.display_name as owner_name,
               w.deliveries_paused_at is not null as paused,
               d.created_at < now() - interval '48 hours' as stale
@@ -433,6 +436,54 @@ const deliverWhatsapp: Handler = async (payload) => {
   const meetingLocale: Locale = content.session.language === "en" ? "en" : "he";
   const rich = env.whatsappProvider === "meta" && !!env.whatsappTemplateRichSummary;
   try {
+    if (env.whatsappProvider === "meta" && env.whatsappTemplateStylePrefix) {
+      let state = delivery.whatsapp_parts;
+      if (!state) {
+        // Tenant predicate: preferences belong to this meeting's owner.
+        const prefs = await withService(db => db.maybe<{ whatsapp_summary_style: string }>(
+          "select whatsapp_summary_style from app.user_preferences where user_id = $1", [delivery.owner_user_id],
+        ));
+        const style = whatsappSummaryStyle(prefs?.whatsapp_summary_style);
+        const points = style === "brief" ? [] : fullWhatsappPoints(blockTexts(content.summary?.key_points));
+        let title = content.session.title || mail(summaryLocale, "whatsappFallbackTitle");
+        const translated: string[] = [];
+        // The translation schema accepts three fields per call. No source points are dropped.
+        for (let i = 0; i < Math.max(points.length, 1); i += 3) {
+          const part = await localizeWhatsappSummary({ title, keyPoints: points.slice(i, i + 3) }, meetingLocale, summaryLocale);
+          if (i === 0) title = part.title;
+          translated.push(...part.keyPoints);
+        }
+        const snapshot: WhatsappPartsState = {
+          messages: styledWhatsappSummary({ title, keyPoints: translated, sessionId: delivery.session_id, style }), sentIds: [],
+        };
+        // Freeze content before the first send, so later edits cannot change the remaining parts.
+        // Tenant predicate: delivery primary key and owning workspace.
+        state = await withService(db => db.one<{ whatsapp_parts: WhatsappPartsState }>(
+          `update app.deliveries set whatsapp_parts = coalesce(whatsapp_parts, $3::jsonb)
+            where id = $1 and workspace_id = $2 returning whatsapp_parts`,
+          [deliveryId, delivery.workspace_id, JSON.stringify(snapshot)],
+        )).then(row => row.whatsapp_parts);
+      }
+      if (!state) throw new Error("WhatsApp snapshot was not persisted");
+      const result = await sendWhatsappPart({
+        state, expectedIndex: Number(payload.part_index ?? 0),
+        send: async (part, index) => (await whatsapp().sendTemplate({
+          ...part, to: phone, language: summaryLocale, idempotencyKey: `${deliveryId}:${index}`,
+        })).messageId,
+        // Each continuation rechecks consent, erasure, deletion and pause.
+        // Meta has no idempotency key; ambiguous transport failures can still duplicate a part.
+        checkpoint: (next, nextIndex) => withServiceTx(async db => {
+          // Tenant predicate: delivery primary key and owning workspace.
+          await db.query("update app.deliveries set whatsapp_parts = $3::jsonb where id = $1 and workspace_id = $2",
+            [deliveryId, delivery.workspace_id, JSON.stringify(next)]);
+          if (nextIndex !== null) await enqueue(db, QUEUES.deliverWhatsapp,
+            { delivery_id: deliveryId, part_index: nextIndex },
+            { key: `${deliveryId}:part:${nextIndex}`, delaySeconds: 6 });
+        }),
+        complete: async providerMessageId => { await settleDelivery(deliveryId, "sent", { providerMessageId }); },
+      });
+      return { delivery_id: deliveryId, ...result };
+    }
     const summary = await localizeWhatsappSummary(
       {
         title: content.session.title || mail(summaryLocale, "whatsappFallbackTitle"),

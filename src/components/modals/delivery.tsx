@@ -15,6 +15,7 @@ import { Footer, WA_NUMBER } from "./shared";
 
 /** GET /delivery/settings */
 export interface DeliverySettings {
+  summary_style?: import("@/lib/whatsapp-summary-style").WhatsappSummaryStyle;
   recipients: {
     user_default: RecipientMode | null;
     workspace_default: RecipientMode;
@@ -24,7 +25,7 @@ export interface DeliverySettings {
   };
   channels: { email: boolean; whatsapp: boolean; phone_masked: string | null; consented_at: string | null };
   plan: { code: string; delivery: boolean };
-  capabilities: { email: boolean; whatsapp: boolean };
+  capabilities: { email: boolean; whatsapp: boolean; summary_styles?: boolean };
   confirmation: { confirmed_at: string | null };
 }
 

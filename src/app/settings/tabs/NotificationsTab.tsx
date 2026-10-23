@@ -1,5 +1,6 @@
 "use client";
 
+import { WHATSAPP_SUMMARY_STYLES, SUMMARY_STYLE_COPY, whatsappSummaryStyle, type WhatsappSummaryStyle } from "@/lib/whatsapp-summary-style";
 import { useCallback, useEffect, useState } from "react";
 import { Bell, ChevronDown, Mail, Send, Shield, Trash2 } from "@/components/icons";
 import { WhatsAppMark } from "@/components/icons/brands";
@@ -290,6 +291,13 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
       set("meetingSettings", { ...meetingSettings, recipients: next.recipients.effective });
     });
 
+  const styleCopy = SUMMARY_STYLE_COPY[t.locale];
+  const selectedStyle = whatsappSummaryStyle(s?.summary_style);
+  const setSummaryStyle = (style: WhatsappSummaryStyle) => run(t("common.saved"), async () => {
+    const next = await api<DeliverySettings>("/delivery/settings", {method:"PUT",json:{summary_style:style}});
+    settings.setData(next);
+  });
+
   const setWorkspaceDefault = (value: RecipientMode) =>
     run(t("cap.notificationsTab.workspaceDefaultUpdated"), async () => {
       await api("/workspace", { method: "PATCH", json: { default_recipients: value } });
@@ -394,6 +402,25 @@ function DeliverySection({ settings }: { settings: ReturnType<typeof useDelivery
                 />
               </div>
             ) : null}
+          </div>
+
+          <div className="border-b border-[var(--line)] py-4">
+            <label htmlFor="whatsapp-summary-style" className="text-[0.875rem] font-bold">{styleCopy.title}</label>
+            <p className="mt-1 text-[0.75rem] text-[var(--muted)]">{styleCopy.description}</p>
+            <select id="whatsapp-summary-style" value={selectedStyle} disabled={status?.tone === "busy"}
+              onChange={e => void setSummaryStyle(e.target.value as WhatsappSummaryStyle)}
+              className="field field-outline mt-3 w-full sm:w-64">
+              {WHATSAPP_SUMMARY_STYLES.map(style => <option key={style} value={style}>{styleCopy[style]}</option>)}
+            </select>
+            <p className="mt-2 text-[0.75rem] text-[var(--muted)]">{styleCopy[`${selectedStyle}Desc`]}</p>
+            <div className="mt-3 max-w-md rounded-2xl border border-[var(--line)] bg-[var(--sunken)] p-4 text-[0.8125rem] leading-6" aria-live="polite">
+              <strong>{styleCopy[`${selectedStyle}Intro`]}</strong>
+              <p>{styleCopy.exampleTitle}</p>
+              {selectedStyle !== "brief" ? <ul className="my-2 list-inside list-disc"><li>{styleCopy.examplePoint}</li><li>{styleCopy.examplePoint2}</li></ul> : null}
+              <p className="mt-2">{styleCopy.footer}</p>
+              <div className="mt-3 border-t border-[var(--line)] pt-2 text-center font-bold text-[var(--color-brand-500)]">{styleCopy.button}</div>
+            </div>
+            {!s.capabilities.summary_styles ? <p className="mt-2 text-[0.75rem] text-[var(--muted)]">{styleCopy.pending}</p> : null}
           </div>
 
           <SettingsRow
