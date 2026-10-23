@@ -1,13 +1,8 @@
 import "server-only";
 import { withService, withServiceTx, lockWorkspace, type Db } from "../db";
 import { enqueue, idempotencyKey, QUEUES } from "../jobs";
-import { cancelSession, otherActiveRiders } from "../sessions";
-import {
-  findExistingSession,
-  incrementalMoveRemoves,
-  mayCancelSharedSession,
-  sessionConcludedFreesEvent,
-} from "../calendar-rules";
+import { cancelSessionIfUnshared } from "../sessions";
+import { findExistingSession, incrementalMoveRemoves, sessionConcludedFreesEvent } from "../calendar-rules";
 import { hold as holdQuota } from "../quota";
 import { getAccessToken } from "../api/integrations";
 import { firstMeetingLink, meetingKey, meetingKeyOfUrl, parseMeetingUrl, type MeetingTarget } from "../meetingLinks";
@@ -415,19 +410,26 @@ async function removeEvent(db: Db, integration: IntegrationRow, externalId: stri
 }
 
 /** Cancels sessions a sync made pointless, after its transaction committed. */
-async function applyCancellations(integration: IntegrationRow, pending: PendingCancel[]): Promise<number> {
+export async function applyCancellations(integration: IntegrationRow, pending: PendingCancel[]): Promise<number> {
   let cancelled = 0;
   for (const p of pending) {
     // Workspace-wide dedupe means another member's event may ride the same
     // session. This member declining, deleting or moving THEIR copy must not
-    // recall a bot the others still need: their event is unbound below, the
-    // session stays.
-    const riders = await otherActiveRiders(p.sessionId, p.eventId).catch(() => 0);
-    if (!mayCancelSharedSession(riders)) {
+    // recall a bot the others still need. The riders check and the cancel
+    // run in ONE transaction under the dispatch scan's workspace lock
+    // (cancelSessionIfUnshared); an error cancels nothing and unbinds
+    // nothing — verification that cannot run keeps the bot (fail closed).
+    let outcome: Awaited<ReturnType<typeof cancelSessionIfUnshared>>;
+    try {
+      outcome = await cancelSessionIfUnshared(p.sessionId, p.eventId, { reason: p.reason });
+    } catch (err) {
+      console.warn(`[calendar_sync] cancel ${p.sessionId}:`, (err as Error).message);
+      continue;
+    }
+    if (outcome.blocked) {
       log.info("calendar cancel skipped: other events still ride the session", {
         session_id: p.sessionId,
         event_id: p.eventId,
-        riders,
       });
       await withService((db) =>
         // Tenant predicate: the integration owner's own event.
@@ -439,10 +441,7 @@ async function applyCancellations(integration: IntegrationRow, pending: PendingC
       );
       continue;
     }
-    const row = await cancelSession(p.sessionId, { reason: p.reason }).catch((err) => {
-      console.warn(`[calendar_sync] cancel ${p.sessionId}:`, (err as Error).message);
-      return null;
-    });
+    const row = outcome.row;
     let free = false;
     if (row) {
       cancelled++;
@@ -701,7 +700,7 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
       `update app.integrations
           set sync_cursor = case when $4::boolean then $3 else coalesce($3, sync_cursor) end,
               sync_window = case when $4::boolean then $5 else sync_window end,
-              last_sync_at = now(), last_error = null
+              last_sync_at = now(), last_error = null${await hasSyncAttemptColumn() ? ", last_sync_attempt_at = now()" : ""}
         where id = $1 and user_id = $2`,
       [integration.id, integration.user_id, nextCursor, fullListing && integration.kind === "google_calendar", windowKey],
     );
@@ -712,6 +711,25 @@ async function syncOne(integration: IntegrationRow): Promise<{ events: number; c
   return { events: events.length, cancelled };
 }
 
+/**
+ * Whether app.integrations.last_sync_attempt_at exists yet (its migration is
+ * applied separately from the deploy). Probed once per process; until it
+ * exists the sweep keeps the old ordering and failure handling.
+ */
+let syncAttemptColumn: Promise<boolean> | null = null;
+function hasSyncAttemptColumn(): Promise<boolean> {
+  syncAttemptColumn ??= withService((db) =>
+    // tenancy: exempt — schema introspection, no tenant rows involved.
+    db.maybe(
+      `select 1 as present from information_schema.columns
+        where table_schema = 'app' and table_name = 'integrations' and column_name = 'last_sync_attempt_at'`,
+    ),
+  )
+    .then((r) => !!r)
+    .catch(() => false);
+  return syncAttemptColumn;
+}
+
 const syncCalendars: Handler = async (payload) => {
   const onlyUser = typeof payload.user_id === "string" ? payload.user_id : null;
   const onlyKind =
@@ -719,6 +737,9 @@ const syncCalendars: Handler = async (payload) => {
       ? payload.kind
       : null;
 
+  // Rotation is by last ATTEMPT where the column exists (failures rotate
+  // too), by last success until its migration runs.
+  const attemptCol = await hasSyncAttemptColumn();
   const integrations = await withService((db) =>
     // tenancy: exempt — calendar sync sweep over active integrations; each row carries its own user and workspace.
     db.query<IntegrationRow>(
@@ -726,7 +747,7 @@ const syncCalendars: Handler = async (payload) => {
         where kind in ('google_calendar','zoom','microsoft') and status = 'active'
           and ($1::char(26) is null or user_id = $1)
           and ($2::text is null or kind::text = $2)
-        order by coalesce(last_sync_at, 'epoch') limit 25`,
+        order by ${attemptCol ? "coalesce(last_sync_attempt_at, last_sync_at, 'epoch')" : "coalesce(last_sync_at, 'epoch')"} limit 25`,
       [onlyUser, onlyKind],
     ),
   );
@@ -740,16 +761,20 @@ const syncCalendars: Handler = async (payload) => {
       cancelled += r.cancelled;
     } catch (err) {
       console.error("[calendar_sync]", integration.id, err instanceof Error ? err.message : err);
+      // The ATTEMPT rotates to the back of the sweep queue, so 25 permanently
+      // failing integrations cannot occupy every tick and starve the rest —
+      // while last_sync_at stays what the product shows: the last SUCCESSFUL
+      // sync. Until the attempt column's migration runs, only the error is
+      // recorded (the old behaviour).
+      const attemptCol = await hasSyncAttemptColumn();
       await withService((db) =>
         // Tenant predicate: the integration id from the sweep row.
-        // last_sync_at advances on FAILURE too: the batch is the 25 synced
-        // longest ago, so 25 permanently-failing integrations would otherwise
-        // occupy every tick and starve everyone behind them. The failure
-        // itself stays visible in last_error for the health worker.
-        db.query("update app.integrations set last_error = $2, last_sync_at = now() where id = $1", [
-          integration.id,
-          `sync: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`,
-        ]),
+        db.query(
+          attemptCol
+            ? "update app.integrations set last_error = $2, last_sync_attempt_at = now() where id = $1"
+            : "update app.integrations set last_error = $2 where id = $1",
+          [integration.id, `sync: ${(err instanceof Error ? err.message : String(err)).slice(0, 200)}`],
+        ),
       ).catch(() => {});
     }
   }

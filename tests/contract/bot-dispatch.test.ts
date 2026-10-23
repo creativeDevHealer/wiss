@@ -194,12 +194,16 @@ test("a calendar event takes over only a live session for the same occurrence, m
   assert.deepEqual(linked.linked, [EVENT, EARLIER, OWNER]);
   assert.equal(linked.inserted, false);
 
-  // The candidates are this owner's sessions whose bot can still record, scheduled within 15 minutes of the start.
+  // The candidates are the WORKSPACE's sessions whose bot can still record,
+  // scheduled within 15 minutes of the start — workspace-wide, not per owner,
+  // so two members invited to one meeting share one bot (one hold, one charge).
   const { sql, params } = linked.candidates!;
-  assert.deepEqual(params, [OWNER, WORKSPACE, startsAt, 900]);
+  assert.deepEqual(params, [WORKSPACE, startsAt, 900]);
+  assert.match(sql, /where s\.workspace_id = \$1 and s\.source = 'bot'/);
+  assert.ok(!/s\.owner_user_id = \$/.test(sql), "the dedupe must not be scoped to one member");
   assert.match(sql, /s\.status in \('scheduled','dispatching','joining','waiting_room','capturing'\)/);
   assert.match(sql, /s\.provider_completed_at is null and s\.leave_requested_at is null/);
-  assert.match(sql, /s\.scheduled_at between \$3::timestamptz - make_interval\(secs => \$4\)\s+and \$3::timestamptz \+ make_interval\(secs => \$4\)/);
+  assert.match(sql, /s\.scheduled_at between \$2::timestamptz - make_interval\(secs => \$3\)\s+and \$2::timestamptz \+ make_interval\(secs => \$3\)/);
   // ...unless its bot is already recording in the room: sent by link long
   // before the start, or still there from the meeting before on the same link.
   // A second bot would record alongside it and post the link again.
