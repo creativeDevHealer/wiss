@@ -40,11 +40,19 @@ export function LandingHero() {
             <img src="/landing/hero-whatsapp.svg" alt="" className={styles.heroWhatsappArt} />
           </div>
           {/* Original compositions rendered at 4×: foreignObject SVG scales incorrectly in iOS Safari. */}
-          <picture data-reveal-load data-motion-delay="1200" className={styles.heroAssistant}>
+          <picture data-reveal-load data-motion-delay="1200" className={`${styles.heroAssistant} ${styles.heroAssistantOriginal}`}>
             <source media="(max-width: 809px)" width={316} height={238.1875} srcSet="/landing/hero-assistant-mobile-4x.webp" />
             <source media="(max-width: 1199px)" width={429} height={290} srcSet="/landing/hero-assistant-tablet-4x.webp" />
             <img src="/landing/hero-assistant-desktop-4x.webp" alt="" width={582} height={316} className={styles.originalArtwork} />
           </picture>
+          <div dir={t.dir} data-reveal-load data-motion-delay="900" className={styles.heroAssistantCompact}>
+            <div className={styles.heroAssistantHeading}>
+              <img src="/brand/mark.webp" width={24} height={24} alt="" />
+              <span>{t("landing.mock.assistant")}</span>
+            </div>
+            <p className={styles.heroAssistantQuestion}>{t("landing.mock.question")}</p>
+            <p className={styles.heroAssistantAnswer}>{t("landing.mock.shortAnswer")}</p>
+          </div>
           <div data-reveal-load data-motion-delay="900" className={styles.heroSpeakers}>
             {["a", "b"].map((speaker) => (
               <div key={speaker} className={styles.heroSpeaker}>
