@@ -243,13 +243,13 @@ export const GET_adminOnboarding = adminRoute(async (_ctx, range) => {
   const data = await withService(async (db) => {
     const funnel = await db.one<OnboardingFunnelRow>(
       `with cohort as (
-         select u.id, u.email_verified_at, u.onboarding_done_at, u.plan_choice
-           from app.users u
+         select u.id, coalesce(u.email_verified_at, a.phone_confirmed_at) as identity_verified_at, u.onboarding_done_at, u.plan_choice
+           from app.users u left join auth.users a on a.id = u.auth_user_id
           where u.created_at >= ${START} and u.created_at < ${END}
        )
        select
          count(*)::int as signups,
-         count(*) filter (where c.email_verified_at is not null)::int as verified,
+         count(*) filter (where c.identity_verified_at is not null)::int as verified,
          count(*) filter (where c.onboarding_done_at is not null)::int as onboarded,
          count(*) filter (where c.plan_choice is not null)::int as chose_plan,
          count(*) filter (where c.plan_choice = 'trial')::int as chose_trial,
@@ -386,12 +386,13 @@ export const GET_adminUsers = adminRoute(async ({ url }) => {
   // tenancy: exempt — platform-admin dashboard; account directory across tenants, gated by requirePlatformAdmin.
   const { rows } = await withService((db) =>
     db.query<AdminUserRow>(
-      `select u.id, u.email::text as email, u.display_name, u.created_at, u.onboarding_done_at, u.deleted_at,
+      `select u.id, case when u.email::text like '%@phone.wiss.invalid' then coalesce(a.phone, '') else u.email::text end as email, u.display_name, u.created_at, u.onboarding_done_at, u.deleted_at,
               w.id as workspace_id, w.name as workspace_name, w.plan_code,
               s.status as sub_status, s.cancel_at_period_end, s.current_period_end, s.trial_end,
               (select count(*)::int from app.sessions se
                 where se.owner_user_id = u.id and se.deleted_at is null) as sessions_total
          from app.users u
+         left join auth.users a on a.id = u.auth_user_id
          left join lateral (
            select w.id, w.name, w.plan_code
              from app.memberships m join app.workspaces w on w.id = m.workspace_id
@@ -400,7 +401,7 @@ export const GET_adminUsers = adminRoute(async ({ url }) => {
             order by m.accepted_at asc limit 1
          ) w on true
          left join app.subscriptions s on s.workspace_id = w.id
-        where ($1::text is null or u.email::text ilike $1 or u.display_name ilike $1)
+        where ($1::text is null or u.email::text ilike $1 or u.display_name ilike $1 or a.phone ilike $1)
           and ($2::text is null or u.id < $2)
         order by u.id desc
         limit $3`,
@@ -486,10 +487,11 @@ export const GET_adminMeetings = adminRoute(async (_ctx, range) => {
       owner_email: string | null;
     }>(
       `select s.id, s.created_at, s.platform::text as platform, s.source::text as source, s.failure_code,
-              w.name as workspace_name, u.email::text as owner_email
+              w.name as workspace_name, case when u.email::text like '%@phone.wiss.invalid' then a.phone else u.email::text end as owner_email
          from app.sessions s
          left join app.workspaces w on w.id = s.workspace_id
          left join app.users u on u.id = s.owner_user_id
+         left join auth.users a on a.id = u.auth_user_id
         where s.status = 'failed'
           and s.status_changed_at >= ${START} and s.status_changed_at < ${END}
         order by s.status_changed_at desc

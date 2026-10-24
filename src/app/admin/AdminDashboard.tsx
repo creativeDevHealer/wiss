@@ -504,7 +504,7 @@ function OnboardingSection({ s }: { s: Section<Onboarding> }) {
   const steps = d
     ? [
         { label: "נרשמו", count: d.funnel.signups },
-        { label: "אימתו אימייל", count: d.funnel.verified },
+        { label: "אימתו מייל או טלפון", count: d.funnel.verified },
         { label: "השלימו אונבורדינג", count: d.funnel.onboarded },
         { label: "בחרו מסלול", count: d.funnel.chose_plan },
       ]
@@ -993,7 +993,7 @@ function UsersSection() {
   return (
     <SectionShell
       title="משתמשים"
-      note="חיפוש בכל החשבונות לפי אימייל או שם · חדשים תחילה"
+      note="חיפוש בכל החשבונות לפי מייל, טלפון או שם · חדשים תחילה"
       error={null}
       loading={loading}
     >
@@ -1009,7 +1009,7 @@ function UsersSection() {
           dir="ltr"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="אימייל או שם…"
+          placeholder="מייל, טלפון או שם…"
           className="field-outline w-full max-w-xs rounded-md px-3 py-1.5 text-[0.8125rem]"
         />
         <button
