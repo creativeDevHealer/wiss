@@ -11,6 +11,7 @@ import {
   writeConsent,
 } from "@/lib/consent";
 import { useT } from "@/lib/i18n/client";
+import { marketingSnapshot, parseMarketingConsent, subscribeMarketing, writeMarketingConsent } from "@/lib/marketing";
 import { api } from "@/lib/store";
 
 /**
@@ -30,6 +31,7 @@ import { api } from "@/lib/store";
 export function ConsentBanner() {
   const t = useT();
   const raw = useSyncExternalStore(subscribeConsent, consentSnapshot, () => SERVER);
+  const marketing = useSyncExternalStore(subscribeMarketing, marketingSnapshot, () => null);
   const [open, setOpen] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
@@ -77,6 +79,13 @@ export function ConsentBanner() {
               {t("plat.consent.details")}
             </Link>
           </p>
+          <div className="mt-3 border-t border-[var(--line)] pt-3">
+            <p>{t.locale === "he" ? "מדידת פרסום ב־Meta (ביקורים, הרשמות וניסיונות בלבד)" : "Meta ad measurement (visits, registrations and trials only)"}</p>
+            <div className="mt-2 flex gap-2">
+              <Button variant="secondary" aria-pressed={parseMarketingConsent(marketing) === false} onClick={() => writeMarketingConsent(false)}>{t.locale === "he" ? "ללא מדידה" : "No measurement"}</Button>
+              <Button variant="secondary" aria-pressed={parseMarketingConsent(marketing) === true} onClick={() => writeMarketingConsent(true)}>{t.locale === "he" ? "אישור מדידה" : "Allow measurement"}</Button>
+            </div>
+          </div>
           {current ? (
             <p className="mt-1 text-[0.8125rem] text-[var(--muted)]" aria-live="polite">
               {t("plat.consent.current", {

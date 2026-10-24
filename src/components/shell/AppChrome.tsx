@@ -9,6 +9,7 @@ import { openConsentSettings } from "@/lib/consent";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { AppShell } from "./AppShell";
+import { MarketingConsent } from "@/components/marketing/MarketingConsent";
 import { ConsentBanner } from "./ConsentBanner";
 import { AppChromeContext, chromeFor } from "./chromeRoutes";
 
@@ -47,7 +48,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           {footer}
         </>
       )}
-      {mode === "print" ? null : <ConsentBanner />}
+      {mode === "print" ? null : <><ConsentBanner /><MarketingConsent /></>}
     </AppChromeContext.Provider>
   );
 }

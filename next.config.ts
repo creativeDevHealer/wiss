@@ -40,7 +40,7 @@ const csp = [
   `script-src 'self' 'unsafe-inline' ${STRIPE_SCRIPT} https://checkout.stripe.com${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   // Google profile pictures arrive as avatar URLs after Google sign-in.
-  `img-src 'self' data: blob: ${supabase} https://*.googleusercontent.com https://*.stripe.com`,
+  `img-src 'self' https://www.facebook.com/tr data: blob: ${supabase} https://*.googleusercontent.com https://*.stripe.com`,
   "font-src 'self' data:",
   `media-src 'self' blob: ${supabase}`,
   `connect-src 'self' ${supabase} ${supabaseWs} https://api.stripe.com https://checkout.stripe.com${dev ? " ws: wss:" : ""}`,
