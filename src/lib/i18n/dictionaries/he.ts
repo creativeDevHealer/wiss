@@ -272,7 +272,7 @@ export const he = {
         engineering: "הנדסה",
         marketing: "שיווק",
         hr: "משאבי אנוש",
-        success: "הצלחת לקוח",
+        success: "שירות לקוחות",
         finance: "כספים",
         management: "ניהול",
         student: "סטודנט",
