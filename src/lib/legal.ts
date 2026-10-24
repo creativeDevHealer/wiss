@@ -284,7 +284,7 @@ export interface StorageMechanism {
   purpose: string;
   lifetime: string;
   /** Necessary: never gated. Preference: written only after consent (lib/consent.ts). */
-  category: "necessary" | "preference";
+  category: "necessary" | "preference" | "marketing";
 }
 
 /**
@@ -303,8 +303,7 @@ export function supabaseAuthCookie(supabaseUrl: string | null | undefined): stri
 
 /**
  * Every cookie and browser-storage key the product sets (NFR-044): name, type,
- * purpose, lifetime. Nothing here is for advertising or measurement, and there
- * is no third-party storage. The preference keys (type "preference" below) are
+ * purpose, lifetime. Advertising measurement has separate opt-in consent. The preference keys (type "preference" below) are
  * written only after the visitor agrees (lib/consent.ts canStore); everything
  * else is necessary for the service to work.
  * tests/unit/legal.test.ts fails if a localStorage key used in src is missing.
@@ -335,6 +334,34 @@ export function storageInventory(supabaseUrl?: string | null, locale: Locale = "
       purpose: tr("storage.consentPurpose"),
       lifetime: tr("storage.consentLifetime"),
       category: "necessary",
+    },
+    {
+      name: "wiss_marketing",
+      kind: cookie,
+      purpose: locale === "he" ? "זכירת הבחירה לגבי מדידת פרסום ב־Meta, בנפרד מהעדפות תצוגה" : "Remembers the separate Meta ad measurement choice",
+      lifetime: locale === "he" ? "180 ימים" : "180 days",
+      category: "necessary",
+    },
+    {
+      name: "_fbp, _fbc",
+      kind: cookie,
+      purpose: locale === "he" ? "שיוך הרשמות וניסיונות למודעות Meta, רק באישור מדידה. ללא תוכן פגישות או פרטי קשר" : "Attributes registrations and trials to Meta ads with measurement consent. No meeting content or contact details",
+      lifetime: locale === "he" ? "90 ימים" : "90 days",
+      category: "marketing",
+    },
+    {
+      name: "wiss_registration",
+      kind: cookie,
+      purpose: locale === "he" ? "סימון הרשמה חדשה שאושרה בשרת. אינו מעניק הרשאה ואינו נשלח ל-Meta" : "Server-confirmed new registration marker. Grants no access and is not sent to Meta",
+      lifetime: locale === "he" ? "יום אחד" : "1 day",
+      category: "necessary",
+    },
+    {
+      name: "wiss.marketing.sent",
+      kind: "localStorage",
+      purpose: locale === "he" ? "מניעת ספירה חוזרת של הרשמות וניסיונות, רק באישור מדידה. המזהים נשארים בדפדפן" : "Deduplicates registration and trial events with measurement permission. Identifiers stay in the browser",
+      lifetime: untilWithdrawn,
+      category: "marketing",
     },
     {
       name: "wiss_locale",
@@ -399,6 +426,8 @@ export function storageInventory(supabaseUrl?: string | null, locale: Locale = "
 
 /** The inventory's names, for tests and for code that must check a key is disclosed. */
 export const STORAGE_KEYS = [
+  "wiss_marketing",
+  "wiss.marketing.sent",
   "wiss_consent",
   "wiss_locale",
   "wiss-recordings",

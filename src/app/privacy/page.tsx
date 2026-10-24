@@ -174,7 +174,7 @@ export default async function PrivacyPage() {
                 <td className={cell}>{s.purpose}</td>
                 <td className={cell}>{s.lifetime}</td>
                 <td className={cell}>
-                  {s.category === "necessary" ? t("plat.privacy.necessary") : t("plat.privacy.preference")}
+                  {s.category === "necessary" ? t("plat.privacy.necessary") : s.category === "marketing" ? (locale === "he" ? "מדידת פרסום, רק בהסכמה נפרדת" : "Ad measurement, separate consent required") : t("plat.privacy.preference")}
                 </td>
               </tr>
             ))}

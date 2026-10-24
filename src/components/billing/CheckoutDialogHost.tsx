@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { marketingAllowed, trackMarketing, isConfirmedTrial } from "@/lib/marketing";
 import { Close, TickCircle } from "@/components/icons";
 import { Spinner } from "@/components/ui/Spinner";
 import {
@@ -45,18 +46,21 @@ type Paid = { for: CheckoutRequest | null; frame: string; title: string; body: s
  * re-reads still cover a top-up, which only its webhook applies.
  */
 function useSettle() {
-  const { refresh } = useStore();
-  return useCallback(() => {
+  const { refresh, user } = useStore();
+  return useCallback((kind: CheckoutRequest["kind"]) => {
     const run = () => {
       void refresh();
       refreshQuotaStatus();
       announceBillingChanged();
+      if (kind === "plan" && marketingAllowed()) void api<{ subscription: { status: string; trial_end: string | null } | null }>("/billing/subscription").then(({ subscription }) => {
+        if (isConfirmedTrial(subscription)) trackMarketing("StartTrial", "/onboarding", `${user.id}:${subscription!.trial_end}`);
+      }).catch(() => {});
     };
     void api("/billing/sync", { method: "POST" })
       .catch(() => {})
       .then(run);
     for (const ms of [3000, 8000, 20000, 45000, 75000]) window.setTimeout(run, ms);
-  }, [refresh]);
+  }, [refresh, user.id]);
 }
 
 /** This page, marked as the place a redirected payment returns to. */
@@ -94,7 +98,7 @@ export function CheckoutDialogHost() {
       title: t("plat.checkout.paidTitle"),
       body: t(kind === "plan" ? "plat.billing.flashCheckout" : "plat.billing.flashTopup"),
     });
-    settle();
+    settle(kind);
     // Once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -109,7 +113,7 @@ export function CheckoutDialogHost() {
           title: t("plat.checkout.paidTitle"),
           body: t(kind === "plan" ? "plat.billing.flashCheckout" : "plat.billing.flashTopup"),
         });
-        settle();
+        settle(kind);
       }),
     [t, settle],
   );
@@ -134,7 +138,7 @@ export function CheckoutDialogHost() {
   }, [notice]);
 
   function succeed(frame: string, title: string, body: string) {
-    settle();
+    settle(request?.kind ?? "topup");
     // The opener finishes the purchase itself (onboarding moves on to the
     // dashboard): the dialog closes, and the notice carries the news.
     if (request?.kind === "plan" && request.onPaid) {

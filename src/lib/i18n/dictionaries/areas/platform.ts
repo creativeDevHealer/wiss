@@ -553,7 +553,7 @@ export const platformHe = {
   consent: {
     title: "מה נשמר בדפדפן שלכם",
     body:
-      "פרטי התחברות והקלטות שטרם הועלו נשמרים לצורך הפעלת השירות. באישורכם נשמור גם העדפות תצוגה. אין עוגיות פרסום או מדידה.",
+      "פרטי התחברות והקלטות שטרם הועלו נשמרים לצורך הפעלת השירות. באישורכם נשמור גם העדפות תצוגה. מדידת פרסום של Meta מופעלת רק באישור נפרד.",
     details: "הפירוט המלא",
     current: "הבחירה הנוכחית: {choice}.",
     currentPreferences: "אחסון העדפות מאושר",
@@ -804,7 +804,7 @@ export const platformHe = {
     transfers:
       "ספקי המשנה מעבדים את המידע מחוץ לישראל, במיקומים שבטבלה. כל העברה כזו מחייבת הסכם עיבוד נתונים עם הספק ומנגנון העברה מתאים; פירוט המנגנון לכל ספק ייקבע בנוסח הסופי.",
     storageIntro:
-      "אין באתר עוגיות פרסום או מדידה, ואין אחסון של צד שלישי. כל מה שנשמר בדפדפן מפורט כאן — שם, סוג, מטרה ומשך חיים. אחסון ההעדפות נכתב רק אחרי שהסכמתם לו, ואפשר לבטל את ההסכמה בכל עת מהקישור ״הגדרות אחסון בדפדפן״ שבתחתית כל עמוד — ההעדפות השמורות נמחקות מיד.",
+      "באישור נפרד, Meta מקבלת אירועי ביקור בעמודים ציבוריים, השלמת הרשמה והתחלת ניסיון. כתובת ה־IP ופרטי הדפדפן נלווים לבקשה, ו־Meta עשויה להשתמש בעוגיות שלה. לא נשלחים תוכן פגישות, תמלולים, הקלטות, פרטי טפסים או קישורים פרטיים. כל מה שנשמר בדפדפן מפורט כאן — שם, סוג, מטרה ומשך חיים. אחסון ההעדפות נכתב רק אחרי שהסכמתם לו, ואפשר לבטל את ההסכמה בכל עת מהקישור ״הגדרות אחסון בדפדפן״ שבתחתית כל עמוד — ההעדפות השמורות נמחקות מיד.",
     colName: "שם",
     colKind: "סוג",
     colPurpose: "מטרה",
@@ -1535,7 +1535,7 @@ export const platformEn: Mirror<typeof platformHe> = {
   consent: {
     title: "What's stored in your browser",
     body:
-      "Sign-in details and recordings awaiting upload are stored to run the service. With your permission, we'll also save display preferences. No advertising or analytics cookies.",
+      "Sign-in details and recordings awaiting upload are stored to run the service. With your permission, we'll also save display preferences. Meta advertising measurement requires separate permission.",
     details: "Full details",
     current: "Current choice: {choice}.",
     currentPreferences: "preference storage allowed",
@@ -1793,7 +1793,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     transfers:
       "The sub-processors process information outside Israel, in the locations shown in the table. Each such transfer requires a data processing agreement with the provider and an appropriate transfer mechanism; the mechanism for each provider will be set out in the final version.",
     storageIntro:
-      "The site has no advertising or analytics cookies, and no third-party storage. Everything kept in your browser is listed here — name, type, purpose and lifetime. Preference storage is written only after you agree to it, and you can withdraw consent at any time from the “Browser storage settings” link at the bottom of every page — saved preferences are deleted immediately.",
+      "With separate permission, Meta receives public page visits, completed registrations and trial starts. Requests include your IP address and browser information, and Meta may use its own cookies. Meeting content, transcripts, recordings, form details and private links are never sent. Everything kept in your browser is listed here — name, type, purpose and lifetime. Preference storage is written only after you agree to it, and you can withdraw consent at any time from the “Browser storage settings” link at the bottom of every page — saved preferences are deleted immediately.",
     colName: "Name",
     colKind: "Type",
     colPurpose: "Purpose",

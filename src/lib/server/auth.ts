@@ -1,5 +1,7 @@
 import "server-only";
 import { cache } from "react";
+import { cookies } from "next/headers";
+import { registrationMarker } from "./marketingRegistration";
 import type { User } from "@supabase/supabase-js";
 import { withService, withServiceTx, type Db } from "./db";
 import { problem, ProblemError } from "./problem";
@@ -560,13 +562,20 @@ async function appUserIdFor(authUser: User): Promise<string> {
     });
     if (proven) {
       await linkPendingShares(db, created.userId, email);
-      return { userId: created.userId, autojoin: await applyDomainAutojoin(db, created.userId, email) };
+      return { userId: created.userId, autojoin: await applyDomainAutojoin(db, created.userId, email), newlyCreated: true };
     }
     // Not proven: the application's own link, in the same transaction as the
     // account, so an account never exists without a way to verify it.
     await issueVerification(db, created.userId);
-    return { userId: created.userId, autojoin: null };
+    return { userId: created.userId, autojoin: null, newlyCreated: true };
   });
+
+  if ("newlyCreated" in result && result.newlyCreated) {
+    try {
+      const jar = await cookies();
+      jar.set("wiss_registration", registrationMarker(result.userId), { path: "/", secure: env.isProduction, httpOnly: true, sameSite: "lax", maxAge: 86400 });
+    } catch { /* Server component reads cannot set cookies; auth routes normally provision first. */ }
+  }
 
   if (retiredOrphan) {
     await audit({
