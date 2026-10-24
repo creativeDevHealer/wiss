@@ -97,9 +97,9 @@ export async function findLiveBotSession(
   ownerUserId: string,
   target: MeetingTarget,
   workspaceId?: string,
-): Promise<{ id: string; status: string } | null> {
-  const recent = await db.query<{ id: string; status: string; join_url: string | null }>(
-    `select id, status, join_url from app.sessions
+): Promise<{ id: string; status: string; assistant_enabled: boolean } | null> {
+  const recent = await db.query<{ id: string; status: string; join_url: string | null; assistant_enabled: boolean }>(
+    `select id, status, join_url, assistant_enabled from app.sessions
       where owner_user_id = $1 and source = 'bot'
         and ($2::char(26) is null or workspace_id = $2)
         and deleted_at is null
@@ -111,7 +111,7 @@ export async function findLiveBotSession(
   );
   const key = meetingKey(target);
   const live = recent.rows.find((row) => meetingKeyOfUrl(row.join_url) === key);
-  return live ? { id: live.id, status: live.status } : null;
+  return live ? { id: live.id, status: live.status, assistant_enabled: live.assistant_enabled } : null;
 }
 
 // ---------------------------------------------------------------------------

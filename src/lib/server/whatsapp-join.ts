@@ -79,9 +79,9 @@ export async function processWhatsappJoinCommand(db: Db, eventId: string, phone:
     // aborting the outer transaction that saves the response to this command.
     await db.query("savepoint whatsapp_dispatch");
     try {
-      session = await db.one<{ id: string; status: string }>(`insert into app.sessions
+      session = await db.one<{ id: string; status: string; assistant_enabled: boolean }>(`insert into app.sessions
         (workspace_id,owner_user_id,title,source,platform,join_url,language,status,scheduled_at,assistant_enabled)
-        values ($1,$2,$3,'bot',$4,$5,$6,'scheduled',now(),$7) returning id,status`,
+        values ($1,$2,$3,'bot',$4,$5,$6,'scheduled',now(),$7) returning id,status,assistant_enabled`,
         [binding.workspace_id,binding.user_id,"פגישה מ־WhatsApp",command.target.platform,
           command.target.meetingUrl,account.language,!!account.features?.assistant]);
       await hold(db,binding.workspace_id,session.id,account.max_session_seconds,true);
@@ -94,7 +94,10 @@ export async function processWhatsappJoinCommand(db: Db, eventId: string, phone:
       throw err;
     }
   }
-  return { session_id: session.id, reply: `${existing ? "Wiss כבר בדרך או נמצא בפגישה." : "Wiss בדרך לפגישה."} ייתכן שהמארח יצטרך לאשר כניסה.\nלפתיחת הפגישה והעוזר בחשבון שלכם:\n${env.appUrl}/live/${session.id}/float` };
+  const assistant = !!account.features?.assistant && !!session.assistant_enabled;
+  const destination = assistant ? `/live/${session.id}/float` : `/meetings/${session.id}`;
+  const label = assistant ? "לפתיחת העוזר בזמן אמת בחשבון שלכם" : "לפתיחת עמוד הפגישה בחשבון שלכם";
+  return { session_id: session.id, reply: `${existing ? "Wiss כבר בדרך או נמצא בפגישה." : "Wiss בדרך לפגישה."} ייתכן שהמארח יצטרך לאשר כניסה.\n${label}:\n${env.appUrl}${destination}` };
 }
 
 /** Job retries re-use the recorded session. Reply claim is committed BEFORE
