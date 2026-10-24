@@ -88,7 +88,11 @@ export function GuestSignup({
           : code === "rate_limited"
             ? t("errors.rate_limited")
             : code === "validation_failed" && err instanceof ApiError && err.meta.field === "password"
-              ? t("auth.register.passwordTooShort")
+              ? t(err.meta.code === "password_compromised"
+                  ? "auth.register.passwordCompromised"
+                  : err.meta.code === "password_too_short"
+                    ? "auth.register.passwordTooShort"
+                    : "auth.register.passwordWeak")
               : code === "network"
                 ? t("errors.network")
                 : t("auth.register.failed"),

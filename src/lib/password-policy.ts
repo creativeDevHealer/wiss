@@ -11,3 +11,10 @@ export const MIN_PASSWORD_LENGTH = 6;
 export function passwordLongEnough(password: string): boolean {
   return password.length >= MIN_PASSWORD_LENGTH;
 }
+
+/** Preserve the provider's reason instead of labelling every refusal too short. */
+export function passwordFailureCode(error: { code?: string; reasons?: readonly string[] }): string {
+  if (error.reasons?.includes("pwned")) return "password_compromised";
+  if (error.reasons?.includes("min_length")) return "password_too_short";
+  return "password_weak";
+}

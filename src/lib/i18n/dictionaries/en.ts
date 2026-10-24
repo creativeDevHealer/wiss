@@ -109,6 +109,8 @@ export const en: Mirror<typeof he> = {
       hideOther: "Hide",
       passwordPlaceholder: "Password (at least 6 characters)",
       passwordTooShort: "Your password needs at least 6 characters.",
+      passwordCompromised: "This password appeared in a data breach. Please choose another password.",
+      passwordWeak: "This password was not accepted. Please choose a stronger, unique password.",
       submit: "Create account",
       submitting: "Creating…",
       haveAccount: "Have an account?",

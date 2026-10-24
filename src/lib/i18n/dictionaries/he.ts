@@ -104,6 +104,8 @@ export const he = {
       hideOther: "הסתר",
       passwordPlaceholder: "סיסמה (לפחות 6 תווים)",
       passwordTooShort: "הסיסמה צריכה להכיל 6 תווים לפחות.",
+      passwordCompromised: "הסיסמה הזו הופיעה בדליפת מידע. בחרו סיסמה אחרת.",
+      passwordWeak: "הסיסמה לא התקבלה. בחרו סיסמה חזקה וייחודית יותר.",
       submit: "יצירת חשבון",
       submitting: "יוצרים…",
       haveAccount: "יש לך חשבון?",
