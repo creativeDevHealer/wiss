@@ -441,7 +441,7 @@ export async function markEmailVerified(userId: string, via: string): Promise<bo
  *     conflict and returns 409.
  *  5. Genuinely new — provisioned in full. A proven address collects its
  *     pending shares and invitations and applies domain auto-join; an unproven
- *     one is sent the application's verification link.
+ *     one starts its own workspace without collecting mailbox-based access.
  *
  * The advisory lock serialises concurrent first requests for one account, which
  * two parallel page loads after a sign-in will otherwise both attempt.
@@ -566,9 +566,8 @@ async function appUserIdFor(authUser: User): Promise<string> {
       await linkPendingShares(db, created.userId, email);
       return { userId: created.userId, autojoin: await applyDomainAutojoin(db, created.userId, email), newlyCreated: true };
     }
-    // Not proven: the application's own link, in the same transaction as the
-    // account, so an account never exists without a way to verify it.
-    if (!phoneVerified) await issueVerification(db, created.userId);
+    // Mailbox proof is optional for ordinary usage. Do not send a second
+    // verification email; invitation/share acceptance still requires proof.
     return { userId: created.userId, autojoin: null, newlyCreated: true };
   });
 
@@ -819,41 +818,6 @@ export function requireAdmin(principal: Principal): void {
   if (principal.role !== "admin") {
     throw problem.forbidden("This action requires the admin role.");
   }
-}
-
-/**
- * Capture requires a verified identity: a proven mailbox or Auth-confirmed phone.
- * Phone proof never grants mailbox invitations, domain membership or email delivery.
- *
- * Called by every capture path (dispatch, upload, record) before a session is
- * created. Throws `email_unverified` (403) with the resend endpoint in meta.
- *
- * The stored flag is the fast path. When it is unset, Supabase may hold proof
- * the application has not recorded yet — a confirmation link followed on
- * another device, a Google identity linked later — so the live account is
- * consulted once before refusing.
- */
-export async function requireVerifiedIdentity(principal: Principal): Promise<void> {
-  const row = await withService((db) =>
-    // Tenant predicate: the caller's own user id.
-    db.maybe<{ verified: boolean }>(
-      "select email_verified_at is not null as verified from app.users where id = $1",
-      [principal.userId],
-    ),
-  );
-  if (row?.verified) return;
-
-  const user = await liveUser();
-  if (user && user.id === principal.authUserId && phoneProven(user)) return;
-  if (user && (!principal.authUserId || user.id === principal.authUserId) && mailboxProven(user)) {
-    await markEmailVerified(principal.userId, "supabase");
-    return;
-  }
-  throw new ProblemError(
-    "email_unverified",
-    "Verify your email address before a meeting can be processed.",
-    { email: principal.email, resend_url: "/api/v1/auth/verify/resend" },
-  );
 }
 
 /**

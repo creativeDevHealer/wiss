@@ -6,7 +6,7 @@ import { env } from "./env";
 export function registrationMarker(userId: string): string {
   return hmacHex(env.authSecret, `marketing-registration:${userId}`);
 }
-export function confirmedRegistrationEvent(userId: string, verified: boolean, marker?: string): string | null {
-  if (!verified || !marker || !safeEqual(marker, registrationMarker(userId))) return null;
+export function confirmedRegistrationEvent(userId: string, marker?: string): string | null {
+  if (!marker || !safeEqual(marker, registrationMarker(userId))) return null;
   return `registration-${marker}`;
 }

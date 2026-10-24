@@ -168,14 +168,13 @@ export const POST_register = publicRoute(
       };
     }
 
-    // Confirmation off: signed in at once, and provisioning has sent the
-    // application's own verification link (FR-AUTH-002). Nothing is processed
-    // until it is followed.
+    // Confirmation off: sign in and start onboarding immediately. Mailbox
+    // ownership remains a separate requirement for mailbox-based access.
     const principal = await requirePrincipal(request);
     await audit({ actorUserId: principal.userId, action: "auth.signed_in", ip: clientIp(request) });
     const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
     await syncAccountCookies(me.user, principal.authUserId);
-    return { ...me, confirmation_required: false, verification_sent: me.user?.email_verified !== true };
+    return { ...me, confirmation_required: false, verification_sent: false };
   },
   { status: 201, rateLimit: { limit: 5, windowSeconds: 600 } },
 );
@@ -604,7 +603,7 @@ export const GET_me = route(async ({ principal }) => {
   const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
   await syncAccountCookies(me.user, principal.authUserId);
   const marker = (await cookies()).get("wiss_registration")?.value;
-  return { ...me, registration_event: confirmedRegistrationEvent(principal.userId, me.user?.identity_verified === true, marker) };
+  return { ...me, registration_event: confirmedRegistrationEvent(principal.userId, marker) };
 });
 
 // ---------------------------------------------------------------------------

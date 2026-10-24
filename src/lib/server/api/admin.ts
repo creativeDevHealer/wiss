@@ -25,16 +25,23 @@ import { resolveAdminRange, RangeError_, addDays, todayIn, ADMIN_TZ, type AdminR
  * existing account APIs, where consent and audit already live.
  */
 
-export function requirePlatformAdmin(principal: Principal): void {
+export async function requirePlatformAdmin(principal: Principal): Promise<void> {
   if (!adminEmailAllowed(principal.email, parseAdminEmails(env.adminEmails))) {
     throw problem.forbidden("This area requires platform-admin access.");
   }
+  // Password signup no longer proves mailbox ownership. A typed allowlisted
+  // address must never grant cross-tenant access to a newly created account.
+  const owner = await withService((db) => db.maybe<{ verified: boolean }>(
+    "select email_verified_at is not null as verified from app.users where id = $1 and email = $2 and deleted_at is null",
+    [principal.userId, principal.email],
+  ));
+  if (!owner?.verified) throw problem.forbidden("Platform-admin access requires proof of the allowlisted address.");
 }
 
 /** route() + the allowlist gate + the shared date range. */
 function adminRoute(handler: (ctx: Ctx, range: AdminRange) => Promise<unknown>) {
   return route(async (ctx) => {
-    requirePlatformAdmin(ctx.principal);
+    await requirePlatformAdmin(ctx.principal);
     let range: AdminRange;
     try {
       range = resolveAdminRange({

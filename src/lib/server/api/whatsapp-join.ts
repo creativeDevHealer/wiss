@@ -1,6 +1,6 @@
 import "server-only";
 import { route } from "../http";
-import { requireWriter, requireVerifiedIdentity } from "../auth";
+import { requireWriter } from "../auth";
 import { withService, withServiceTx } from "../db";
 import { newToken, decryptSecret } from "../crypto";
 import { maskPhone } from "@/lib/phone";
@@ -21,7 +21,6 @@ export const GET_whatsappJoin = route(async ({principal}) => {
 });
 export const POST_whatsappJoin = route(async ({principal}) => {
   requireWriter(principal);
-  await requireVerifiedIdentity(principal);
   if (env.whatsappProvider !== "meta" || !env.whatsappAppSecret || !env.whatsappToken || !env.whatsappPhoneId) throw problem.notConfigured("WhatsApp meeting commands");
   const {token,hash} = newToken();
   // Tenant predicate: only the authenticated principal.userId owns these records.

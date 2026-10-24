@@ -3,7 +3,7 @@ import { readLivePreview, rememberBrowserSegments } from "../live-preview";
 import { withUser, withServiceTx, lockWorkspace, type Db } from "../db";
 import { route, readJson, field, clientIp } from "../http";
 import { problem, ProblemError } from "../problem";
-import { requireWriter, requireVerifiedIdentity } from "../auth";
+import { requireWriter } from "../auth";
 import { audit } from "../audit";
 import { drainSoon, enqueue, idempotencyKey, QUEUES } from "../jobs";
 import { hold as holdQuota, readPlan, readQuota, requireFeature, requireSeconds } from "../quota";
@@ -24,7 +24,7 @@ import { readWritable } from "./sessions";
  * session here and converge on the one state machine in sessions.ts.
  *
  * Every path, before a session exists:
- *   - a verified email address (C3),
+ *   - an authenticated writer with an active workspace membership,
  *   - the account's accepted recording responsibility (FR-CAP-041),
  *   - the account's default transcription language unless the request names
  *     one (FR-ASR-001/002),
@@ -142,7 +142,6 @@ export const POST_dispatch = route(
     if (!env.useStubProviders && env.botProvider === "browser" && parsed.target.platform !== "meet") {
       throw problem.validation("This recorder currently supports Google Meet only.", { field: "join_url", code: "platform_unsupported" });
     }
-    await requireVerifiedIdentity(principal);
 
     const title = field.optionalString(body, "title", { max: 300 }) ?? "";
     const override = readAssistantOverride(body);
@@ -297,7 +296,6 @@ export const POST_upload = route(
       default: field.int(body, "duration_hint", { min: 0, max: 7 * 86_400, default: 0 }),
     });
 
-    await requireVerifiedIdentity(principal);
 
     const result = await withUser(principal.userId, async (db) => {
       await requireRecordingConsent(db, principal.userId);
@@ -387,7 +385,6 @@ export const POST_record = route(
     requireWriter(principal);
     const body = await readJson(request);
     const override = readAssistantOverride(body);
-    await requireVerifiedIdentity(principal);
 
     const result = await withUser(principal.userId, async (db) => {
       await requireRecordingConsent(db, principal.userId);

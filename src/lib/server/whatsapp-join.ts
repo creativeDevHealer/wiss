@@ -57,9 +57,9 @@ export async function processWhatsappJoinCommand(db: Db, eventId: string, phone:
   await lockWorkspace(db, binding.workspace_id);
   const account = await db.maybe<{
     max_session_seconds: number; features: Record<string, boolean>; language: "he" | "en";
-    verified: boolean; consent: string | null; accepted: Date | null;
+    consent: string | null; accepted: Date | null;
   }>(`select p.max_session_seconds,p.features,coalesce(pr.language,'he') as language,
-      u.email_verified_at is not null as verified, u.recording_consent_version as consent,
+      u.recording_consent_version as consent,
       u.recording_consent_accepted_at as accepted
     from app.users u join app.memberships m on m.user_id = u.id
       and m.workspace_id = $2 and m.accepted_at is not null and m.revoked_at is null and m.role <> 'viewer'
@@ -67,7 +67,7 @@ export async function processWhatsappJoinCommand(db: Db, eventId: string, phone:
     join app.plans p on p.code = w.plan_code
     left join app.user_preferences pr on pr.user_id = u.id
     where u.id = $1 and u.deleted_at is null`, [binding.user_id,binding.workspace_id]);
-  if (!account || !account.verified) return { reply: "יש להתחבר לחשבון Wiss פעיל עם כתובת מייל מאומתת כדי לצרף בוט." };
+  if (!account) return { reply: "יש להתחבר לחשבון Wiss פעיל כדי לצרף בוט." };
   if (!account.accepted || account.consent !== RECORDING_CONSENT_VERSION) return { reply: `יש לאשר את תנאי ההקלטה במערכת לפני צירוף הבוט:\n${env.appUrl}` };
   if (!capabilities().bots || (!env.useStubProviders && env.botProvider === "browser" && command.target.platform !== "meet")) {
     return { reply: "הצטרפות לפגישה הזו אינה זמינה כרגע. נסו שוב דרך Wiss." };
