@@ -375,7 +375,9 @@ export const env = {
    * [admin] The platform-admin dashboard (/admin): a comma-separated allowlist
    * of account emails. Empty means the dashboard is closed to everyone.
    */
-  adminEmails: read("ADMIN_EMAILS"),
+  // Add an explicitly authorized operator without replacing an unreadable
+  // production Secret containing the existing administrator list.
+  adminEmails: [read("ADMIN_EMAILS"), read("ADMIN_EMAILS_ADDITIONAL")].filter(Boolean).join(","),
   quotaTimezone: read("QUOTA_TIMEZONE") ?? "Asia/Jerusalem",
   sessionSweepIntervalSeconds: int("SESSION_SWEEP_INTERVAL_S", 60),
   purgeGraceHours: int("PURGE_GRACE_HOURS", 24),
