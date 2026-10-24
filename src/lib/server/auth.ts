@@ -143,8 +143,8 @@ async function provisionRows(
   // switched an English sign-up to Hebrew at the first onboarding step.
   const locale = await getLocale();
   const user = await db.one<{ id: string }>(
-    `insert into app.users (email, display_name, ui_locale, auth_user_id, email_verified_at)
-     values ($1, $2, $5, $3, case when $4 then now() else null end)
+    `insert into app.users (email, display_name, ui_locale, auth_user_id, email_verified_at, theme)
+     values ($1, $2, $5, $3, case when $4 then now() else null end, 'light')
      returning id`,
     [input.email, input.displayName, input.authUserId, input.verified, locale],
   );

@@ -72,7 +72,7 @@ export const RAIL_WIDTH_MAX = 400;
 
 export const defaultState: AppState = {
   hydrated: false,
-  theme: "system",
+  theme: "light",
   user: {
     // Empty, never a sample person. This is what renders before /me resolves and
     // whenever it fails, so any name here is shown to a real user as their own.
