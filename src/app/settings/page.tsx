@@ -108,6 +108,10 @@ function SettingsInner() {
             {tab === "security" && <SecurityTab />}
           </>
         )}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-sm">
+          <span>{t.locale === "he" ? "צריכים עזרה? אנחנו כאן." : "Need help? We're here."}</span>
+          <a href="mailto:office@dply.co" className="rounded font-semibold text-[var(--accent-brand-strong)] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"><bdi>office@dply.co</bdi></a>
+        </div>
       </main>
     </>
   );
