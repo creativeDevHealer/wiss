@@ -6,6 +6,7 @@ import { NavigationProgress } from "@/components/NavigationProgress";
 import { AppChrome } from "@/components/shell/AppChrome";
 import { StoreProvider } from "@/lib/store";
 import { brand } from "@/lib/brand";
+import { THEME_BOOT_SCRIPT } from "@/lib/entry-theme";
 import { I18nProvider } from "@/lib/i18n/client";
 import { dirFor } from "@/lib/i18n/config";
 import { getT } from "@/lib/i18n/server";
@@ -65,7 +66,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {/* Apply the stored theme before first paint so the page never flashes. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var t=localStorage.getItem('wiss.theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);else if(t==='system')document.documentElement.removeAttribute('data-theme');}catch(e){}`,
+            __html: THEME_BOOT_SCRIPT,
           }}
         />
       </head>

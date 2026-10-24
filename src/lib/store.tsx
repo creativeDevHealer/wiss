@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,6 +28,8 @@ import {
 } from "./app-state";
 import type { AppUser, AssistantProfile, IntegrationKind } from "./types";
 import { canStore } from "./consent";
+import { usePathname } from "next/navigation";
+import { isLightEntry } from "./entry-theme";
 import { toE164 } from "./phone";
 
 export {
@@ -359,6 +362,7 @@ export async function searchSessions(
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname() ?? "/";
   const [state, setState] = useState<AppState>(defaultState);
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
@@ -477,7 +481,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [state.navWidth, state.railWidth]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Reapply on client navigation and before paint, even after /me loads a
+    // saved dark/system preference. Do not overwrite the account preference.
+    if (isLightEntry(pathname)) {
+      document.documentElement.setAttribute("data-theme", "light");
+      return;
+    }
     // Keep the pre-paint preference until the account has loaded.
     if (!state.hydrated) return;
     const root = document.documentElement;
@@ -491,7 +501,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch {
       /* private mode; the theme still applies once the account loads */
     }
-  }, [state.theme, state.hydrated]);
+  }, [state.theme, state.hydrated, pathname]);
 
   /**
    * Optimistic write. Applies `patch` immediately, calls the server, and
