@@ -165,8 +165,11 @@ export function botJoinMessage(input: {
   language: "he" | "en";
   appUrl: string;
   assistantEnabled: boolean;
+  ownerName?: string | null;
 }): string | null {
   try {
+    const name = input.ownerName?.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    const owner = name || (input.language === "en" ? "the meeting owner" : "בעל הפגישה");
     const path = input.assistantEnabled
       ? `/live/${encodeURIComponent(input.sessionId)}/float`
       : `/meetings/${encodeURIComponent(input.sessionId)}`;
@@ -175,11 +178,11 @@ export function botJoinMessage(input: {
     if (url.protocol === "https:" && !url.username && !url.password) {
       // Keep the link last and on the same line: Teams can strip line breaks.
       if (!input.assistantEnabled) return input.language === "en"
-        ? `Open the meeting in your account: ${url.href}`
-        : `פתיחת עמוד הפגישה בחשבון שלכם: ${url.href}`;
+        ? `Meeting page for ${owner} (account owner only): ${url.href}`
+        : `עמוד הפגישה של ${owner} (גישה אישית בלבד): ${url.href}`;
       return input.language === "en"
-        ? `Open the live assistant: ${url.href}`
-        : `פתיחת העוזר בזמן אמת: ${url.href}`;
+        ? `Live assistant for ${owner} (account owner only): ${url.href}`
+        : `העוזר בזמן אמת של ${owner} (גישה אישית בלבד): ${url.href}`;
     }
   } catch { /* A bad APP_URL must not interrupt the recording. */ }
   return null;
@@ -189,8 +192,8 @@ async function joinMessageForSession(session: SessionRow): Promise<string | null
   // Use the owner's interface language, Hebrew by default, not the transcript language.
   const pref = await withService((db) =>
     // Tenant predicate: only the session owner's preferences.
-    db.maybe<{ ui_locale: string | null; features: Record<string, boolean> | null }>(
-      `select u.ui_locale, p.features from app.users u
+    db.maybe<{ ui_locale: string | null; features: Record<string, boolean> | null; display_name: string | null }>(
+      `select u.ui_locale, p.features, u.display_name from app.users u
        join app.workspaces w on w.id = $2 and w.deleted_at is null
        join app.plans p on p.code = w.plan_code
        where u.id = $1 and u.deleted_at is null`,
@@ -199,6 +202,7 @@ async function joinMessageForSession(session: SessionRow): Promise<string | null
   );
   return botJoinMessage({
     sessionId: session.id,
+    ownerName: pref?.display_name,
     language: pref?.ui_locale === "en" ? "en" : "he",
     appUrl: env.appUrl,
     assistantEnabled: !!session.assistant_enabled && !!pref?.features?.assistant,
@@ -225,7 +229,7 @@ const announceJoin: Handler = async (payload) => {
   const text = await joinMessageForSession(session);
   if (!text) return { skipped: "no_public_link" };
   // Match the session's link even if the provider reformats the surrounding notice.
-  const destination = text.match(/https:\/\/\S+/)?.[0] ?? text;
+  const destination = text.match(/https:\/\/\S+$/)?.[0] ?? text;
   const observed = await adapter.hasChatMessage?.(session.external_bot_id, destination);
   const fields = { session_id: session.id, provider: adapter.name };
   if (observed === true) {
