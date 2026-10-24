@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesBatch, LIVE_NOTES_SCHEMA } from "../../src/lib/server/realtime/live-notes";
+import { notesBatch, notesEvidence, LIVE_NOTES_SCHEMA } from "../../src/lib/server/realtime/live-notes";
 import { validateJsonSchema } from "../../src/lib/server/adapters/llm";
 
 test("live notes catch up oldest first without dropping unprocessed discussion", () => {
@@ -33,4 +33,18 @@ test("empty sections and unconfirmed owners are valid; malformed notes are rejec
   assert.doesNotThrow(() => validateJsonSchema(notes, LIVE_NOTES_SCHEMA.schema));
   assert.throws(() => validateJsonSchema({ ...notes, decisions: "approved" }, LIVE_NOTES_SCHEMA.schema));
   assert.throws(() => validateJsonSchema({ ...notes, action_items: [{ text: "Send it" }] }, LIVE_NOTES_SCHEMA.schema));
+});
+
+test("new requests retain original decision evidence even if the previous draft omitted it", () => {
+  const decision = { id: "decision", start_ms: 0, end_ms: 1000, speaker: "Unverified", text: "Launch only after the calendar test passes." };
+  const request = { id: "request", start_ms: 2000, end_ms: 3000, speaker: "Unverified", text: "Can you promise Sunday? No date is approved." };
+  const initial = notesBatch([decision], {});
+  const update = notesBatch([request, decision], initial.hashes);
+  assert.deepEqual(update.segments.map(s => s.id), ["request"]);
+  const evidence = notesEvidence([request, decision]);
+  assert.deepEqual(evidence?.map(s => s.text), [decision.text, request.text]);
+  assert.equal(evidence?.some(s => "speaker" in s), false);
+  assert.equal(notesEvidence([decision, request], 20), null, "long meetings keep the bounded incremental flow");
+  const corrected = { ...decision, text: "The launch condition was explicitly revoked." };
+  assert.equal(notesEvidence([request, corrected])?.[0].text, corrected.text);
 });
