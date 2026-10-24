@@ -95,7 +95,7 @@ export const he = {
       heading: "מתמלל, מסכם ויודע לענות",
       sub: "{brand} מצטרף לפגישות ב-Zoom ו-Meet, מתמלל בעברית ולוחש לכם מה כדאי להגיד בזמן אמת.",
       title: "יצירת חשבון",
-      termsBefore: "בשימוש ב-{brand} אני מסכים/ה ",
+      termsBefore: "בהרשמה אני מסכים/ה ",
       termsLink: "לתנאי השימוש",
       termsBetween: " ו",
       privacyLink: "למדיניות הפרטיות",
