@@ -219,7 +219,7 @@ function mapMe(payload: MePayload, prior: AppState): Partial<AppState> {
   }
 
   return {
-    theme: payload.user.theme ?? "system",
+    theme: payload.user.theme ?? "light",
     user: {
       ...prior.user,
       id: payload.user.id,
@@ -478,6 +478,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state.navWidth, state.railWidth]);
 
   useEffect(() => {
+    // Keep the pre-paint preference until the account has loaded.
+    if (!state.hydrated) return;
     const root = document.documentElement;
     if (state.theme === "system") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", state.theme);
@@ -489,7 +491,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch {
       /* private mode; the theme still applies once the account loads */
     }
-  }, [state.theme]);
+  }, [state.theme, state.hydrated]);
 
   /**
    * Optimistic write. Applies `patch` immediately, calls the server, and
