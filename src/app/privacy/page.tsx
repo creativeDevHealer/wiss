@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ConsentBanner } from "@/components/shell/ConsentBanner";
 import { DocPage, Outstanding } from "@/components/shell/DocPage";
 import { richText } from "@/components/ui/rich";
 import { brand } from "@/lib/brand";
@@ -79,6 +80,7 @@ export default async function PrivacyPage() {
 
   return (
     <DocPage title={t("plat.privacy.title")} subtitle={t("plat.privacy.subtitle")} toc={toc}>
+      <ConsentBanner />
       <h2 id="controller">{heading("controller")}</h2>
       <p>
         {r("plat.privacy.controller", {
