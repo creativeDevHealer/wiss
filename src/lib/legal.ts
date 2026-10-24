@@ -421,6 +421,16 @@ export function storageInventory(supabaseUrl?: string | null, locale: Locale = "
       lifetime: tr("storage.sessionLifetime"),
       category: "preference",
     },
+    {
+      // Necessary: it is what carries a visitor's onboarding answers to the
+      // account they create at the end (lib/onboarding-draft.ts). Never a
+      // phone number, never a plan choice; expires after a day regardless.
+      name: "wiss.onboarding.draft",
+      kind: "sessionStorage",
+      purpose: tr("storage.onboardingDraftPurpose"),
+      lifetime: tr("storage.sessionLifetime"),
+      category: "necessary",
+    },
   ];
 }
 
@@ -441,6 +451,8 @@ export const STORAGE_KEYS = [
   "wiss.record.display-explained",
   "wiss.quotaBanner.dismissed",
   "wiss.planChoice.later",
+  "wiss_registration",
+  "wiss.onboarding.draft",
 ] as const;
 
 /** Kept for existing imports: the inventory without a configured project. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { passwordLongEnough } from "@/lib/password-policy";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { CircleX, Download, Monitor, ShieldTick } from "@/components/icons";
 import { MfaEnrollment, RecoveryCodes } from "@/components/auth/MfaEnrollment";
@@ -223,7 +224,7 @@ function PasswordSetting({ hasPassword, mfaEnabled }: { hasPassword: boolean; mf
               <PillButton
                 variant="primary"
                 type="submit"
-                disabled={busy || !current || next.length < 10 || (mfaEnabled && code.length !== 6)}
+                disabled={busy || !current || !passwordLongEnough(next) || (mfaEnabled && code.length !== 6)}
               >
                 {busy ? t("security.password.saving") : t("security.password.submit")}
               </PillButton>

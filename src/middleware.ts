@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { isLocale, LOCALE_COOKIE } from "@/lib/i18n/config";
+import { GUEST_OK_ROUTES, registerEntryRedirect } from "@/lib/entry-routing";
 
 /**
  * Route guard and session refresh. §5, §18
@@ -40,7 +41,9 @@ const APP = ["/dashboard", "/meetings", "/tasks", "/checkout", "/record", "/uplo
  * stays public. Confirming a delivery from an email link needs a sign-in but
  * not a finished onboarding, so it is protected without being "the app".
  */
-const PROTECTED = [...APP, "/onboarding", "/deliveries/confirm", "/admin"];
+// /onboarding is NOT here: a visitor answers its questions before signing up
+// (entry-routing.ts). Signed in, it still gets the MFA gate below.
+const PROTECTED = [...APP, "/deliveries/confirm", "/admin"];
 
 /** Signed-in visitors have no business on these. */
 const AUTH_ONLY = ["/login", "/register", "/reset"];
@@ -127,7 +130,7 @@ async function guard(request: NextRequest) {
     // §20: an account with a second factor is signed in only once it has used
     // it. Local, like getClaims. The API holds the same line on every call
     // (requirePrincipal); this is the page half.
-    if (signedIn && (isProtected || pathname === "/")) {
+    if (signedIn && (isProtected || pathname === "/" || under(pathname, [...GUEST_OK_ROUTES]))) {
       const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
       mfaPending = aal?.nextLevel === "aal2" && aal.currentLevel !== "aal2";
     }
@@ -144,7 +147,7 @@ async function guard(request: NextRequest) {
     return redirect;
   };
 
-  if ((isProtected || pathname === "/") && signedIn && mfaPending) {
+  if ((isProtected || pathname === "/" || under(pathname, [...GUEST_OK_ROUTES])) && signedIn && mfaPending) {
     return redirectTo("/mfa", { next: pathname === "/" ? "/dashboard" : `${pathname}${search}` });
   }
 
@@ -169,6 +172,19 @@ async function guard(request: NextRequest) {
   }
 
   if (AUTH_ONLY.includes(pathname) && signedIn) return redirectTo("/dashboard");
+
+  // Onboarding before sign-up (entry-routing.ts): a plain "Sign up" starts
+  // with the questions; the account is created at their end.
+  const entry = registerEntryRedirect(pathname, request.nextUrl.searchParams, signedIn);
+  if (entry) {
+    const target = request.nextUrl.clone();
+    const [path, query = ""] = entry.split("?");
+    target.pathname = path;
+    target.search = query ? `?${query}` : "";
+    const redirect = NextResponse.redirect(target);
+    for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+    return redirect;
+  }
 
   return response;
 }
