@@ -173,7 +173,7 @@ export function consentSnapshot(): string | null {
   return rawCookie();
 }
 
-/** Reopens the choice. Wired to the footer on every page. */
+/** Opens inline privacy settings without covering the current page with a banner. */
 export function openConsentSettings(): void {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(CONSENT_OPEN_EVENT));
+  if (typeof window !== "undefined") window.location.assign("/privacy#storage-settings");
 }
