@@ -19,6 +19,10 @@ const base = path.join(root, "src", "app", "api", "v1");
 const ROUTES = {
   // --- auth ---------------------------------------------------------------
   "auth/register":        ["api/auth", { POST: "POST_register" }],
+  "auth/phone/link/send": ["api/auth", { POST: "POST_phoneLinkSend" }],
+  "auth/phone/link/verify": ["api/auth", { POST: "POST_phoneLinkVerify" }],
+  "auth/phone/send": ["api/auth", { POST: "POST_phoneSend" }],
+  "auth/phone/verify": ["api/auth", { POST: "POST_phoneVerify" }],
   "auth/login":           ["api/auth", { POST: "POST_login" }],
   "auth/logout":          ["api/auth", { POST: "POST_logout" }],
   "auth/reset":           ["api/auth", { POST: "POST_resetRequest" }],

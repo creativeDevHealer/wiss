@@ -101,6 +101,7 @@ interface MeLite {
     email: string;
     display_name: string;
     email_verified?: boolean;
+    identity_verified?: boolean;
     company_description?: string | null;
     onboarding_state?: { step?: number; answers?: Partial<Answers> } | null;
   };
@@ -356,7 +357,7 @@ function OnboardingFlow({
   const [moved, setMoved] = useState(false);
   const [a, setA] = useState<Answers>(() => initialAnswers(me));
   const [saveError, setSaveError] = useState(false);
-  const [verified, setVerified] = useState(me.user.email_verified !== false);
+  const [verified, setVerified] = useState(me.user.identity_verified ?? me.user.email_verified !== false);
 
   const [phone, setPhone] = useState("");
   const [consent, setConsent] = useState(false);

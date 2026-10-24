@@ -1,4 +1,5 @@
 import "server-only";
+import { deliverableAccountEmail } from "../../phoneAuth";
 import { env } from "../env";
 import { hmacHex, safeEqual } from "../crypto";
 import { problem } from "../problem";
@@ -484,7 +485,7 @@ function stripeProvider(): PaymentProvider {
         // Copied onto the subscription, so its later events say which workspace
         // they belong to.
         ...withMetadata("subscription_data[metadata]", input.metadata),
-        ...(input.customerId ? { customer: input.customerId } : { customer_email: input.customerEmail }),
+        ...(input.customerId ? { customer: input.customerId } : (deliverableAccountEmail(input.customerEmail) ? { customer_email: input.customerEmail } : {})),
       };
       if (input.trialEnd) {
         form["subscription_data[trial_end]"] = String(input.trialEnd);
@@ -519,7 +520,7 @@ function stripeProvider(): PaymentProvider {
         ...withMetadata("payment_intent_data[metadata]", input.metadata),
         ...(input.customerId
           ? { customer: input.customerId }
-          : { customer_email: input.customerEmail, customer_creation: "always" }),
+          : { ...(deliverableAccountEmail(input.customerEmail) ? { customer_email: input.customerEmail } : {}), customer_creation: "always" }),
       };
       if (input.saveCard) form["payment_intent_data[setup_future_usage]"] = "off_session";
       Object.assign(form, submitText(input));
@@ -583,7 +584,7 @@ function stripeProvider(): PaymentProvider {
 
     async createCustomer(input) {
       const customer = await stripe<Obj>("customers", {
-        form: { email: input.email, ...withMetadata("metadata", input.metadata) },
+        form: { ...(deliverableAccountEmail(input.email) ? { email: input.email } : {}), ...withMetadata("metadata", input.metadata) },
         idempotencyKey: input.idempotencyKey,
       });
       return str(customer.id) ?? "";

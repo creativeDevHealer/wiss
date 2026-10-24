@@ -1,4 +1,5 @@
 import "server-only";
+import { phoneAccountEmail, phoneProven, isPhoneAccountEmail } from "../phoneAuth";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { registrationMarker } from "./marketingRegistration";
@@ -163,7 +164,7 @@ async function provisionRows(
      values ($1, $2, 'admin', now(), $3)`,
     [workspace.id, user.id, input.email],
   );
-  await db.query("insert into app.user_preferences (user_id) values ($1)", [user.id]);
+  await db.query("insert into app.user_preferences (user_id, deliver_email) values ($1, $2)", [user.id, !isPhoneAccountEmail(input.email)]);
   await db.query("insert into app.assistant_profiles (user_id) values ($1)", [user.id]);
   // No opening ledger grant: the period grant is computed lazily on the first
   // quota read or hold (billing's 0037, app.ensure_period_grant), so writing
@@ -446,7 +447,8 @@ export async function markEmailVerified(userId: string, via: string): Promise<bo
  * two parallel page loads after a sign-in will otherwise both attempt.
  */
 async function appUserIdFor(authUser: User): Promise<string> {
-  const email = (authUser.email ?? "").trim().toLowerCase();
+  const phoneVerified = phoneProven(authUser);
+  const email = (authUser.email ?? "").trim().toLowerCase() || (phoneVerified ? phoneAccountEmail(authUser.id) : "");
   const proven = mailboxProven(authUser);
 
   const linked = await withService((db) =>
@@ -556,7 +558,7 @@ async function appUserIdFor(authUser: User): Promise<string> {
 
     const created = await provisionRows(db, {
       email,
-      displayName: providerName ?? email.split("@")[0],
+      displayName: providerName ?? (phoneVerified ? "משתמש Wiss" : email.split("@")[0]),
       authUserId: authUser.id,
       verified: proven,
     });
@@ -566,7 +568,7 @@ async function appUserIdFor(authUser: User): Promise<string> {
     }
     // Not proven: the application's own link, in the same transaction as the
     // account, so an account never exists without a way to verify it.
-    await issueVerification(db, created.userId);
+    if (!phoneVerified) await issueVerification(db, created.userId);
     return { userId: created.userId, autojoin: null, newlyCreated: true };
   });
 
@@ -820,7 +822,8 @@ export function requireAdmin(principal: Principal): void {
 }
 
 /**
- * C3 — FR-AUTH-002: no session is processed for an unproven address.
+ * Capture requires a verified identity: a proven mailbox or Auth-confirmed phone.
+ * Phone proof never grants mailbox invitations, domain membership or email delivery.
  *
  * Called by every capture path (dispatch, upload, record) before a session is
  * created. Throws `email_unverified` (403) with the resend endpoint in meta.
@@ -830,7 +833,7 @@ export function requireAdmin(principal: Principal): void {
  * another device, a Google identity linked later — so the live account is
  * consulted once before refusing.
  */
-export async function requireVerifiedEmail(principal: Principal): Promise<void> {
+export async function requireVerifiedIdentity(principal: Principal): Promise<void> {
   const row = await withService((db) =>
     // Tenant predicate: the caller's own user id.
     db.maybe<{ verified: boolean }>(
@@ -841,6 +844,7 @@ export async function requireVerifiedEmail(principal: Principal): Promise<void> 
   if (row?.verified) return;
 
   const user = await liveUser();
+  if (user && user.id === principal.authUserId && phoneProven(user)) return;
   if (user && (!principal.authUserId || user.id === principal.authUserId) && mailboxProven(user)) {
     await markEmailVerified(principal.userId, "supabase");
     return;

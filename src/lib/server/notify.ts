@@ -1,4 +1,5 @@
 import "server-only";
+import { isPhoneAccountEmail } from "../phoneAuth";
 import { createHash, createHmac } from "node:crypto";
 import { withService, withServiceTx, withUser, type Db } from "./db";
 import { enqueue, QUEUES } from "./jobs";
@@ -253,7 +254,7 @@ export async function resolveRecipients(db: Db, sessionId: string): Promise<Reso
   const recipients: ResolvedRecipient[] = [];
   for (const c of candidates) {
     const email = c.email?.trim().toLowerCase();
-    if (!email || !EMAIL_RE.test(email) || seen.has(email)) continue;
+    if (!email || isPhoneAccountEmail(email) || !EMAIL_RE.test(email) || seen.has(email)) continue;
     seen.add(email);
     recipients.push({ email, role: c.role, blocked: blocked.get(email) ?? null });
   }

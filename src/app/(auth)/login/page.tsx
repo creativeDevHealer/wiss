@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PhoneAuth } from "@/components/auth/PhoneAuth";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Eye, EyeOff } from "@/components/icons";
@@ -142,7 +143,9 @@ function LoginForm() {
         }}
       />
 
-      <div className="my-4">
+      <PhoneAuth mode="login" next={next} />
+
+          <div className="my-4">
         <Divider label={t("common.or")} />
       </div>
 
