@@ -24,7 +24,6 @@ function RegisterForm() {
   const next = safeNext(params.get("next"));
 
   const [expanded, setExpanded] = useState(false);
-  const [accepted, setAccepted] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -36,7 +35,7 @@ function RegisterForm() {
   const [autojoin, setAutojoin] = useState<{ workspace_name: string; domain: string } | null>(null);
 
   const passwordOk = password.length >= 10;
-  const canSubmit = accepted && EMAIL.test(email.trim()) && passwordOk;
+  const canSubmit = EMAIL.test(email.trim()) && passwordOk;
 
   async function checkAutojoin(address: string) {
     if (!EMAIL.test(address)) {
@@ -136,17 +135,7 @@ function RegisterForm() {
         <>
           {error ? <AuthAlert>{error}</AuthAlert> : null}
 
-          <label className="mb-3 flex cursor-pointer items-start justify-start gap-2 text-[0.75rem] leading-5 text-[var(--ink-2)]">
-            <input
-              type="checkbox"
-              checked={accepted}
-              onChange={(e) => {
-                setAccepted(e.target.checked);
-                if (e.target.checked) setError(null);
-              }}
-              className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand-600)]"
-            />
-            <span className="text-start">
+          <p className="mb-4 text-center text-[0.75rem] leading-5 text-[var(--ink-2)]">
               {t("auth.register.termsBefore")}
               <Link href="/terms" className="text-[var(--accent-brand)] hover:underline">
                 {t("auth.register.termsLink")}
@@ -155,23 +144,17 @@ function RegisterForm() {
               <Link href="/privacy" className="text-[var(--accent-brand)] hover:underline">
                 {t("auth.register.privacyLink")}
               </Link>
-            </span>
-          </label>
+          </p>
 
-          {/* Google is a full-page redirect into Supabase's OAuth flow. The
-              terms apply to it too, so it waits for the same checkbox. */}
+          {/* Continuing with any registration method accepts the linked terms above. */}
           <GoogleButton
             label={t("auth.google")}
             onClick={() => {
-              if (!accepted) {
-                setError(t("auth.register.termsRequired"));
-                return;
-              }
               window.location.href = "/api/v1/auth/google?next=" + encodeURIComponent(next ?? "/onboarding");
             }}
           />
 
-          <PhoneAuth mode="signup" next={next ?? "/onboarding"} acceptedTerms={accepted} />
+          <PhoneAuth mode="signup" next={next ?? "/onboarding"} acceptedTerms={true} />
 
           <div className="my-4">
             <Divider label={t("common.or")} />
@@ -193,10 +176,6 @@ function RegisterForm() {
               className="mt-3 space-y-3 animate-fade-up"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!accepted) {
-                  setError(t("auth.register.termsRequired"));
-                  return;
-                }
                 void submitRegister();
               }}
             >

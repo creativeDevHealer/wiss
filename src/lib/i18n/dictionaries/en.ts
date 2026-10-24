@@ -100,7 +100,7 @@ export const en: Mirror<typeof he> = {
       heading: "Transcribes, summarises and knows what to say",
       sub: "{brand} joins your Zoom and Meet calls, transcribes in Hebrew and whispers what to say in real time.",
       title: "Create an account",
-      termsBefore: "By using {brand} I agree to ",
+      termsBefore: "By signing up, I agree to ",
       termsLink: "the Terms of Use",
       termsBetween: " and ",
       privacyLink: "the Privacy Policy",
