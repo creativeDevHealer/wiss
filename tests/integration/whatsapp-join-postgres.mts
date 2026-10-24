@@ -33,7 +33,7 @@ try {
  const actors=[];
  for(let i=0;i<2;i++) {
   const user=await db.one<{id:string}>(`insert into app.users(email,display_name,email_verified_at,recording_consent_accepted_at,recording_consent_version)
-    values($1,'Wiss rollback test',now(),now(),$2) returning id`,[`wiss-rollback-${Date.now()}-${i}@example.invalid`,RECORDING_CONSENT_VERSION]);
+    values($1,'Wiss rollback test',null,now(),$2) returning id`,[`wiss-rollback-${Date.now()}-${i}@example.invalid`,RECORDING_CONSENT_VERSION]);
   const ws=await db.one<{id:string}>("insert into app.workspaces(name,owner_user_id,plan_code) values('Rollback only',$1,'trial') returning id",[user.id]);
   await db.query("insert into app.memberships(user_id,workspace_id,role,accepted_at) values($1,$2,'admin',now())",[user.id,ws.id]);
   actors.push({u:user.id,w:ws.id});

@@ -31,31 +31,6 @@ import { askErrorKey, askMeetings, type AskResult } from "@/lib/ask";
 import { useDictation } from "@/lib/useDictation";
 import { InvitationsBanner } from "@/components/team/InvitationsBanner";
 import { PlanChoicePrompt } from "@/components/onboarding/PlanChoicePrompt";
-import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
-
-/**
- * FR-AUTH-002: nothing is processed for an unverified address
- * (requireVerifiedEmail), so the dashboard — where every capture starts — says
- * so before the user tries, with the way to fix it.
- */
-function UnverifiedEmailNotice() {
-  const [email, setEmail] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    api<{ user: { email: string; email_verified?: boolean; identity_verified?: boolean } }>("/me")
-      .then((me) => !cancelled && setEmail(me.user.identity_verified === false && me.user.email ? me.user.email : null))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  if (!email) return null;
-  return (
-    <div className="px-5 pt-5">
-      <VerifyEmailBanner email={email} onVerified={() => setEmail(null)} />
-    </div>
-  );
-}
 
 /** Two useful starting points; free text covers every other question. */
 const SUGGESTIONS: TKey[] = ["mtg.dashboard.suggestion1", "mtg.dashboard.suggestion2"];
@@ -201,7 +176,6 @@ function DashboardBody() {
   return (
     <div className="pb-16">
       <InvitationsBanner />
-      <UnverifiedEmailNotice />
       {/* C10, FR-ONB-012/013: Free or the trial, with equal weight, once the
           first summary exists. It decides for itself whether to show. */}
       <PlanChoicePrompt />

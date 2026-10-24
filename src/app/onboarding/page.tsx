@@ -6,7 +6,6 @@ import { OnboardingRouteLoading } from "@/components/skeletons/routes";
 import { Check, ChevronDown, Mail, WhatsApp } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { isTrialDisclosure, type TrialDisclosure } from "@/lib/trial-disclosure";
-import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
 import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
 import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
@@ -357,7 +356,6 @@ function OnboardingFlow({
   const [moved, setMoved] = useState(false);
   const [a, setA] = useState<Answers>(() => initialAnswers(me));
   const [saveError, setSaveError] = useState(false);
-  const [verified, setVerified] = useState(me.user.identity_verified ?? me.user.email_verified !== false);
 
   const [phone, setPhone] = useState("");
   const [consent, setConsent] = useState(false);
@@ -907,12 +905,6 @@ function OnboardingFlow({
             <BrandLockup size={58} />
           </div>
           <Heading focus={moved} title={t("onboarding.trial.title")} sub={t("onboarding.trial.sub")} />
-          {!verified ? (
-            <div className="space-y-2">
-              <p className="text-[0.8125rem] text-[var(--ink-2)]">{t("onboarding.trial.unverified")}</p>
-              <VerifyEmailBanner email={me.user.email} onVerified={() => setVerified(true)} />
-            </div>
-          ) : null}
           <div className="space-y-5 px-5">
             <ul className="space-y-2.5 text-start">
               {TRIAL_FEATURES.map((f) => (

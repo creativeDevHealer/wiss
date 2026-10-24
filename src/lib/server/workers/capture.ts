@@ -85,7 +85,7 @@ const dispatchBot: Handler = async (payload) => {
       join app.plans p on p.code = w.plan_code
       join app.memberships m on m.user_id = u.id and m.workspace_id = w.id
         and m.accepted_at is not null and m.revoked_at is null and m.role <> 'viewer'
-      where s.id = $1 and s.deleted_at is null and u.email_verified_at is not null
+      where s.id = $1 and s.deleted_at is null
         and u.recording_consent_accepted_at is not null and u.recording_consent_version = $2
         and (s.calendar_event_id is null or coalesce((p.features->>'auto_join')::boolean,false))`, [sessionId, RECORDING_CONSENT_VERSION]);
     if (!allowed) return 0;

@@ -6,7 +6,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe, Moon, Pencil, Sun, ThemeSystem, User } from "@/components/icons";
 import { Avatar } from "@/components/shell/NavSidebar";
 import { SettingsSkeleton } from "@/components/skeletons";
-import { VerifyEmailBanner } from "@/components/auth/VerifyEmailBanner";
 import { Button } from "@/components/ui/Button";
 import { Field, Input, Pill, Textarea } from "@/components/ui/primitives";
 import { useSaveState } from "@/components/ui/SaveStatus";
@@ -326,19 +325,11 @@ export function GeneralTab() {
           }
           control={
             <div className="flex items-center gap-2" title={t("general.email.immutableHint")}>
-              {!!profile.email && profile.email_verified === false ? <Pill tone="warn">{t("general.email.unverified")}</Pill> : null}
               <span className="text-[0.875rem] text-[var(--ink)]">
                 <bdi dir="ltr">{profile.email || profile.login_phone}</bdi>
               </span>
               {profile.email_verified !== false ? <span className="sr-only">{t("general.email.verified")}</span> : null}
             </div>
-          }
-          extra={
-            !!profile.email && profile.email_verified === false ? (
-              <div className="mt-3">
-                <VerifyEmailBanner email={profile.email} onVerified={load} />
-              </div>
-            ) : null
           }
         />
 
