@@ -19,7 +19,7 @@ test("typed admin address cannot grant platform access without mailbox proof", a
       return { rows: [{ verified }], rowCount: 1 };
     }, release() {},
   }) } as unknown as Pool;
-  env.adminEmails = "admin@example.test";
+  Object.defineProperty(env, "adminEmails", { value: "admin@example.test", configurable: true });
   const principal = { userId: "test-user", email: "admin@example.test" } as Principal;
   try {
     await assert.rejects(requirePlatformAdmin(principal), /proof/);
@@ -29,6 +29,6 @@ test("typed admin address cannot grant platform access without mailbox proof", a
     assert.equal(queries, 2);
   } finally {
     pools.service = previousPool;
-    env.adminEmails = previousAllowlist;
+    Object.defineProperty(env, "adminEmails", { value: previousAllowlist, configurable: true });
   }
 });
