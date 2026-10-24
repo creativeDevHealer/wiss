@@ -373,7 +373,7 @@ export const en: Mirror<typeof he> = {
         tryBody: "Focus on the conversation and receive summaries, decisions and action items on WhatsApp and email.",
         endTitle: "Day 7: the trial ends",
         endBody: "Didn't cancel? The subscription continues at {price} per month on an annual plan, billed yearly upfront. Cancel in one click at any time.",
-        endBodyWithCharge: "If you don’t cancel: {price} per month on an annual plan. {total} charged on {date}, then yearly. Cancel before the trial ends to avoid the charge.",
+        endBodyWithCharge: "If you don’t cancel: {price} per month on an annual plan. Cancel before the trial ends to avoid the charge.",
         endBodyNoPrice: "Didn't cancel? The subscription continues on the annual Pro plan. The full amount is shown before payment. Cancel in one click at any time.",
       },
     },
