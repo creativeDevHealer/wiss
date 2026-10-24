@@ -1,4 +1,5 @@
 "use client";
+import { assistantArtwork } from "./assistantArtwork";
 
 import Image from "next/image";
 import { useT } from "@/lib/i18n/client";
@@ -39,12 +40,10 @@ export function LandingHero() {
           <div data-reveal-load data-motion-delay="160" className={styles.heroWhatsapp}>
             <img src="/landing/hero-whatsapp.svg" alt="" className={styles.heroWhatsappArt} />
           </div>
-          {/* Original compositions rendered at 4×: foreignObject SVG scales incorrectly in iOS Safari. */}
-          <picture data-reveal-load data-motion-delay="180" className={`${styles.heroAssistant} ${styles.heroAssistantOriginal}`}>
-            <source media="(max-width: 809px)" width={316} height={238.1875} srcSet="/landing/hero-assistant-mobile-4x.webp" />
-            <source media="(max-width: 1199px)" width={429} height={290} srcSet="/landing/hero-assistant-tablet-4x.webp" />
-            <img src="/landing/hero-assistant-desktop-4x.webp" alt="" width={582} height={316} className={styles.originalArtwork} />
-          </picture>
+          <div data-reveal-load data-motion-delay="180" className={`${styles.heroAssistant} ${styles.heroAssistantOriginal}`}>
+            <div className={styles.assistantDesktop} dangerouslySetInnerHTML={{__html:assistantArtwork.desktop}} />
+            <div className={styles.assistantTablet} dangerouslySetInnerHTML={{__html:assistantArtwork.tablet}} />
+          </div>
           <div dir={t.dir} data-reveal-load data-motion-delay="160" className={styles.heroAssistantCompact}>
             <div className={styles.heroAssistantHeading}>
               <img src="/brand/mark.webp" width={24} height={24} alt="" />
