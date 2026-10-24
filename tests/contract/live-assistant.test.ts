@@ -99,7 +99,7 @@ const notFound = (err: unknown) => err instanceof ProblemError && err.status ===
 const refused = (err: unknown) =>
   notFound(err) || (err instanceof ProblemError && err.status === 403 && err.meta?.code === "not_owner");
 const message = (overrides: Partial<Parameters<typeof botJoinMessage>[0]> = {}) => botJoinMessage({
-  sessionId: SESSION, language: "en", assistantEnabled: true,
+  sessionId: SESSION, language: "en", assistantEnabled: true, ownerName: "Adir Cohen",
   appUrl: "https://wiss.example.com", ...overrides,
 });
 
@@ -349,8 +349,8 @@ test("the assistant name is personal and consistent in Hebrew and English accoun
 
 test("admission posts only the assistant invitation and a destination without a bearer token", () => {
   const text = message()!;
-  assert.equal(text, `Open the live assistant: ${INVITE}`);
-  assert.equal(message({ language: "he" }), `פתיחת העוזר בזמן אמת: ${INVITE}`);
+  assert.equal(text, `Live assistant for Adir Cohen (account owner only): ${INVITE}`);
+  assert.equal(message({ language: "he" }), `העוזר בזמן אמת של Adir Cohen (גישה אישית בלבד): ${INVITE}`);
   const url = new URL(text.match(/https:\/\/\S+/)![0]);
   assert.equal(url.search, "");
   assert.equal(url.hash, "");
@@ -369,9 +369,9 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
         ...row, status: "dispatching", owner_display_name: "Adir Cohen", features: { ...row.features, video },
       }];
-      if (sql.includes("select u.ui_locale, p.features from app.users")) {
+      if (sql.includes("select u.ui_locale, p.features, u.display_name from app.users")) {
         assert.deepEqual(params, [OWNER, row.workspace_id]);
-        return [{ ui_locale: "en", features: { assistant: true } }];
+        return [{ ui_locale: "en", display_name: "Adir Cohen", features: { assistant: true } }];
       }
       if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
       throw new Error(`Unexpected query: ${sql}`);
@@ -382,7 +382,7 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
         await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
         const body = jsonBody(mock.calls[0]);
         assert.equal(body.bot_name, "העוזר של Adir Cohen");
-        assert.equal(body.bot_message, `Open the live assistant: ${INVITE}`);
+        assert.equal(body.bot_message, `Live assistant for Adir Cohen (account owner only): ${INVITE}`);
         assert.equal(body.video_required, video);
         assert.equal(mock.calls.length, 1);
       });
@@ -393,12 +393,12 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
 test("the meeting chat message is in the owner's interface language, Hebrew by default", async () => {
   const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "test", attempts: 1, max_attempts: 3 };
   // The session's transcript language is English (row.language); the owner reads Hebrew.
-  for (const [locale, expected] of [["he", "פתיחת העוזר בזמן אמת"], [null, "פתיחת העוזר בזמן אמת"], ["en", "Open the live assistant"]] as const) {
+  for (const [locale, expected] of [["he", "העוזר בזמן אמת של Adir Cohen"], [null, "העוזר בזמן אמת של Adir Cohen"], ["en", "Live assistant for Adir Cohen"]] as const) {
     await withDatabase((sql, params) => {
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-      if (sql.includes("select u.ui_locale, p.features from app.users")) {
+      if (sql.includes("select u.ui_locale, p.features, u.display_name from app.users")) {
         assert.deepEqual(params, [OWNER, row.workspace_id]);
-        return [{ announce: null, ui_locale: locale, features: { assistant: true } }];
+        return [{ announce: null, ui_locale: locale, display_name: "Adir Cohen", features: { assistant: true } }];
       }
       if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
       throw new Error(`Unexpected query: ${sql}`);
@@ -420,7 +420,7 @@ test("a rejected live configuration still transitions to joining with the live f
   let joined = false;
   await withDatabase((sql, params) => {
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-    if (sql.includes("select u.ui_locale, p.features from app.users")) return [{ announce: true, ui_locale: "en", features: { assistant: true } }];
+    if (sql.includes("select u.ui_locale, p.features, u.display_name from app.users")) return [{ announce: true, ui_locale: "en", display_name: "Adir Cohen", features: { assistant: true } }];
     if (sql.startsWith("update app.sessions")) {
       assert.deepEqual(params, [SESSION, ["dispatching"], "joining", row.external_bot_id, false]);
       assert.match(sql, /live_transcript_enabled = \$5/);
@@ -440,7 +440,7 @@ test("a rejected live configuration still transitions to joining with the live f
       assert.equal(mock.calls.length, 2);
       const fallback = jsonBody(mock.calls[1]);
       assert.ok(String(fallback.bot_message).includes(INVITE));
-      assert.equal(fallback.bot_message, `Open the live assistant: ${INVITE}`);
+      assert.equal(fallback.bot_message, `Live assistant for Adir Cohen (account owner only): ${INVITE}`);
       assert.equal(fallback.live_transcription_required, undefined);
       assert.equal(fallback.video_required, true);
     });
@@ -494,7 +494,7 @@ test("bots without a native message also wait for chat readiness after admission
       return [{}];
     }
     if (sql.includes("from app.users u")) return [];
-    if (sql.includes("select u.ui_locale, p.features from app.users")) return [{ announce: true, ui_locale: "en", features: { assistant: true } }];
+    if (sql.includes("select u.ui_locale, p.features, u.display_name from app.users")) return [{ announce: true, ui_locale: "en", display_name: "Adir Cohen", features: { assistant: true } }];
     throw new Error(`Unexpected query: ${sql}`);
   }, async () => {
     await withFetch([], async (mock) => {
@@ -547,7 +547,7 @@ function announcementRows(sql: string, params: readonly unknown[]) {
     assert.deepEqual(params, [SESSION, WORKSPACE]);
     return [{ ...row, status: "capturing" }];
   }
-  if (sql.includes("select u.ui_locale, p.features from app.users")) return [{ announce: true, ui_locale: "en", features: { assistant: true } }];
+  if (sql.includes("select u.ui_locale, p.features, u.display_name from app.users")) return [{ announce: true, ui_locale: "en", display_name: "Adir Cohen", features: { assistant: true } }];
   throw new Error(`Unexpected query: ${sql}`);
 }
 
@@ -929,7 +929,7 @@ test("dispatch sends a usable meeting page when the plan or session disables the
   for (const [entitled, enabled] of [[false, true], [true, false], [false, false]]) {
     await withDatabase((sql) => {
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching", assistant_enabled: enabled, features: { ...row.features, assistant: entitled } }];
-      if (sql.includes("select u.ui_locale, p.features")) return [{ ui_locale: "he", features: { assistant: entitled } }];
+      if (sql.includes("select u.ui_locale, p.features, u.display_name")) return [{ ui_locale: "he", display_name: "Adir Cohen", features: { assistant: entitled } }];
       if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
       throw new Error(`Unexpected query: ${sql}`);
     }, async () => {
@@ -939,7 +939,7 @@ test("dispatch sends a usable meeting page when the plan or session disables the
         const result = await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
         assert.ok(result);
         const text = String(jsonBody(mock.calls[0]).bot_message);
-        assert.match(text, /פתיחת עמוד הפגישה בחשבון שלכם/);
+        assert.match(text, /עמוד הפגישה של Adir Cohen/);
         assert.ok(text.endsWith(`/meetings/${SESSION}`));
         assert.ok(!text.includes("/live/"));
       });
@@ -971,4 +971,11 @@ test("WhatsApp replies respect both plan entitlement and a reused session's assi
     assert.ok(result.reply.endsWith(`${env.appUrl}${expectedPath}`), result.reply);
     assert.ok(result.reply.includes(entitled && enabled ? "העוזר בזמן אמת" : "עמוד הפגישה"));
   }
+});
+
+
+test("meeting invitations normalize the owner's name and keep access owner-only", () => {
+  assert.match(message({ language: "he", ownerName: "  אדיר\n  כהן " })!, /העוזר בזמן אמת של אדיר כהן \(גישה אישית בלבד\)/);
+  assert.match(message({ ownerName: null })!, /Live assistant for the meeting owner/);
+  assert.match(message({ language: "he", ownerName: " ", assistantEnabled: false })!, /עמוד הפגישה של בעל הפגישה/);
 });
