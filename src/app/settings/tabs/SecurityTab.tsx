@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { CircleX, Download, Monitor, ShieldTick } from "@/components/icons";
 import { MfaEnrollment, RecoveryCodes } from "@/components/auth/MfaEnrollment";
-import { ReauthDialog, type ReauthMode } from "@/components/auth/ReauthDialog";
+import { ReauthDialog, PhoneReauthButton, type ReauthMode } from "@/components/auth/ReauthDialog";
 import { SettingsSkeleton } from "@/components/skeletons";
 import { RetentionSetting } from "@/components/settings/RetentionSetting";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +11,7 @@ import { Input, Pill } from "@/components/ui/primitives";
 import { PillButton, SettingsCard, SettingsRow, StatusLine, pillClass } from "@/components/settings/ui";
 import { api, ApiError, useStore } from "@/lib/store";
 import { formatBytes } from "@/lib/format";
+import { normalizeIsraeliPhone } from "@/lib/phoneAuth";
 import { useT, type Translator } from "@/lib/i18n/client";
 
 /**
@@ -39,6 +40,7 @@ interface MfaState {
 
 interface DeletionInfo {
   email: string;
+  confirmation_kind?: "phone" | "email";
   has_password: boolean;
   providers: string[];
   recent_auth: boolean;
@@ -81,7 +83,7 @@ export function SecurityTab() {
     void loadDeletion();
   }, [loadMfa, loadDeletion]);
 
-  const reauthMode: ReauthMode = mfa?.enabled ? "code" : deletion?.has_password ? "password" : "google";
+  const reauthMode: ReauthMode = mfa?.enabled ? "code" : deletion?.has_password ? "password" : deletion?.providers.includes("phone") ? "phone" : "google";
 
   if (!mfa || (!deletion && !loadError)) return <SettingsSkeleton />;
 
@@ -718,7 +720,8 @@ function DeleteAccountFlow({ info }: { info: DeletionInfo }) {
   const blocked = info.owned_team_workspaces.filter((w) => !w.transferable);
   const transferring = info.owned_team_workspaces.filter((w) => w.transferable);
   const needsGoogle = !info.has_password && !info.recent_auth;
-  const confirmOk = confirm.trim().toLowerCase() === info.email.toLowerCase();
+  const phoneOnly = info.confirmation_kind === "phone";
+  const confirmOk = phoneOnly ? !!normalizeIsraeliPhone(confirm) && normalizeIsraeliPhone(confirm) === normalizeIsraeliPhone(info.email) : confirm.trim().toLowerCase() === info.email.toLowerCase();
 
   const ready =
     !busy &&
@@ -825,7 +828,7 @@ function DeleteAccountFlow({ info }: { info: DeletionInfo }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <label htmlFor="del-confirm" className="block text-[0.8125rem] font-medium text-[var(--ink-2)]">
-            {t("security.delete.confirmLabel")}
+            {phoneOnly ? (t.locale === "he" ? "הקלידו את מספר הטלפון לאישור" : "Type your phone number to confirm") : t("security.delete.confirmLabel")}
           </label>
           <Input
             id="del-confirm"
@@ -854,7 +857,7 @@ function DeleteAccountFlow({ info }: { info: DeletionInfo }) {
           </div>
         ) : (
           <div className="flex flex-col justify-end gap-1.5 text-[0.8125rem]">
-            {needsGoogle ? (
+            {needsGoogle && info.providers.includes("phone") ? <PhoneReauthButton returnTo="/settings?tab=security" /> : needsGoogle ? (
               <>
                 <p className="text-[var(--ink-2)]">{t("security.delete.googleNeeded")}</p>
                 <a
