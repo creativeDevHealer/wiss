@@ -1,4 +1,5 @@
 import "server-only";
+import { isPhoneAccountEmail, normalizeIsraeliPhone } from "../../phoneAuth";
 import { refreshCalendarJoinIntent } from "../calendarPreferences";
 import { withUser, withService, withServiceTx } from "../db";
 import { route, readJson, field, readPage, decodeCursor, paginate, clientIp } from "../http";
@@ -1112,7 +1113,8 @@ export const GET_deletion = route(async ({ principal }) => {
   const providers = [...new Set((user?.identities ?? []).map((i) => i.provider))];
   const plan = await deletionPlan(principal.userId);
   return {
-    email: principal.email,
+    email: isPhoneAccountEmail(principal.email) ? normalizeIsraeliPhone(user?.phone ?? "") ?? "" : principal.email,
+    confirmation_kind: isPhoneAccountEmail(principal.email) ? "phone" : "email",
     has_password: providers.includes("email"),
     providers,
     recent_auth: await recentAuthOk(principal),
@@ -1138,14 +1140,16 @@ export const GET_deletion = route(async ({ principal }) => {
 export const DELETE_account = route(async ({ principal, request }) => {
   const body = await readJson(request).catch(() => ({}) as Record<string, unknown>);
   const confirm = typeof body.confirm_email === "string" ? body.confirm_email.trim().toLowerCase() : "";
-  if (confirm !== principal.email.toLowerCase()) {
-    throw problem.validation("Type the account's email address to confirm.", {
+  const authUser = await liveAuthUser();
+  const phoneOnly = isPhoneAccountEmail(principal.email);
+  const expected = phoneOnly ? normalizeIsraeliPhone(authUser?.phone ?? "") : principal.email.toLowerCase();
+  if (!expected || (phoneOnly ? normalizeIsraeliPhone(confirm) : confirm) !== expected) {
+    throw problem.validation("Type the account's verified email or phone to confirm.", {
       field: "confirm_email",
       code: "confirmation_mismatch",
     });
   }
 
-  const authUser = await liveAuthUser();
   const hasPassword = !!authUser?.identities?.some((i) => i.provider === "email");
   if (hasPassword) {
     const password = field.optionalString(body, "password", { max: 200 });

@@ -349,6 +349,8 @@ export function PaymentForm({
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [total, setTotal] = useState<ReturnType<typeof sessionTotal> | null>(null);
+  const [needsEmail, setNeedsEmail] = useState(false);
+  const [receiptEmail, setReceiptEmail] = useState("");
   const actionsRef = useRef<StripeCheckoutLoadActionsSuccess | null>(null);
   const sdkRef = useRef<StripeCheckoutElementsSdk | null>(null);
   const payingRef = useRef(false);
@@ -375,6 +377,15 @@ export function PaymentForm({
   async function pay(expressEvent?: StripeExpressCheckoutElementConfirmEvent) {
     const actions = actionsRef.current;
     if (!actions || payingRef.current) return;
+    // Phone-only accounts have no email on their Stripe customer. Collect a
+    // receipt address here; it does not prove a mailbox or link Auth identities.
+    const existingEmail = actions.getSession().email;
+    const checkoutEmail = existingEmail || receiptEmail.trim() || expressEvent?.billingDetails?.email || "";
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(checkoutEmail)) {
+      expressEvent?.paymentFailed({ reason: "fail" });
+      setError(locale === "he" ? "הזינו כתובת מייל תקינה לקבלות." : "Enter a valid email address for receipts.");
+      return;
+    }
     payingRef.current = true;
     setPaying(true);
     setFrameBusy(true);
@@ -403,6 +414,7 @@ export function PaymentForm({
         // session's return_url, which the server set from this page's path.
         // No returnUrl here: Stripe refuses one when the session has its own.
         redirect: "if_required",
+        ...(!existingEmail ? { email: checkoutEmail } : {}),
         ...(expressEvent ? { expressCheckoutConfirmEvent: expressEvent } : {}),
       });
     } catch (err) {
@@ -448,6 +460,8 @@ export function PaymentForm({
     let teardown: (() => void) | null = null;
     let walletTimer: number | undefined;
     setState("loading");
+    setNeedsEmail(false);
+    setReceiptEmail("");
     const formTimer = window.setTimeout(() => {
       cancelled = true;
       setState("failed");
@@ -480,6 +494,7 @@ export function PaymentForm({
           if (cancelled) return;
           const read = sessionTotal(s);
           setTotal(read);
+          if (!s.email) setNeedsEmail(true);
           onSessionRef.current?.(s, read);
         };
         checkout.on("change", report);
@@ -573,6 +588,14 @@ export function PaymentForm({
   if (state === "failed") return failed;
 
   const amount = formatTotal(total, amountAgorot, locale);
+  const receiptField = needsEmail ? (
+    <label className="mb-3 block text-[0.8125rem] font-medium text-[var(--ink)]">
+      {locale === "he" ? "מייל לקבלות" : "Email for receipts"}
+      <input type="email" inputMode="email" autoComplete="email" dir="ltr" maxLength={320}
+        className="field mt-1.5 w-full rounded-xl" placeholder="you@example.com"
+        value={receiptEmail} onChange={(event) => setReceiptEmail(event.target.value)} disabled={paying} />
+    </label>
+  ) : null;
 
   if (layout === "accordion") {
     return (
@@ -586,6 +609,7 @@ export function PaymentForm({
           </PayButton>
         }
       >
+        {receiptField}
         {/* Stripe mounts here; hidden, not unmounted, until its frame is ready. */}
         <div ref={setCardHost} className={cardReady ? "" : "invisible"} />
       </InlineShell>
@@ -604,6 +628,7 @@ export function PaymentForm({
           collapsed, not hidden: the wallet row sizes its buttons from the
           container's width, which a hidden node reports as zero. */}
       <div className={settled ? "" : "pointer-events-none invisible h-0 overflow-hidden"}>
+        {receiptField}
         <div ref={setWalletHost} />
 
         {wallets === "available" && !cardOpen ? (

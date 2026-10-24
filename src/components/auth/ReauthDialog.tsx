@@ -8,7 +8,7 @@ import { GoogleG } from "@/components/icons/brands";
 import { api, ApiError } from "@/lib/store";
 import { useT } from "@/lib/i18n/client";
 
-export type ReauthMode = "password" | "code" | "google";
+export type ReauthMode = "password" | "code" | "google" | "phone";
 
 /**
  * Proving it is you again, before revoking a session or deleting the account.
@@ -17,6 +17,25 @@ export type ReauthMode = "password" | "code" | "google";
  * Google-only account by signing in with Google again, which returns to
  * `returnTo`.
  */
+export function PhoneReauthButton({ returnTo }: { returnTo: string }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function restart() {
+    setBusy(true); setFailed(false);
+    try {
+      await api("/auth/logout", { method: "POST" });
+      const safe = returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.startsWith("/\\") ? returnTo : "/settings?tab=security";
+      window.location.assign(`/login?next=${encodeURIComponent(safe)}`);
+    } catch { setFailed(true); setBusy(false); }
+  }
+  return <div className="space-y-2">
+    <p className="text-sm text-[var(--ink-2)]">{t.locale === "he" ? "לאישור הפעולה, התחברו שוב עם קוד בסמס וחזרו להגדרות." : "Sign in again with an SMS code, then return to Settings to confirm this action."}</p>
+    <Button variant="secondary" disabled={busy} onClick={() => void restart()}>{t.locale === "he" ? "התחברות מחדש בסמס" : "Sign in again with SMS"}</Button>
+    {failed && <p role="alert">{t("errors.network")}</p>}
+  </div>;
+}
+
 export function ReauthDialog({
   open,
   mode,
@@ -62,7 +81,7 @@ export function ReauthDialog({
 
   return (
     <Modal open={open} onClose={onClose} title={t("auth.reauth.title")} width="sm">
-      {mode === "google" ? (
+      {mode === "phone" ? <PhoneReauthButton returnTo={returnTo} /> : mode === "google" ? (
         <div className="space-y-4">
           <p className="text-[0.875rem] leading-6 text-[var(--ink-2)]">{t("auth.reauth.bodyGoogle")}</p>
           {/* A full navigation: the OAuth round trip ends back on returnTo. */}
