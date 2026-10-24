@@ -226,3 +226,8 @@
 .privacyLink { display: inline-flex; align-items: center; justify-content: center; gap: 6px; max-width: 100%; color: #5b6380; font-size: 12px; line-height: 18px; text-align: center; border-radius: 4px; }
 .privacyLink:hover { text-decoration: underline; text-underline-offset: 3px; }
 .privacyLink:focus-visible { outline: 2px solid #4d6df2; outline-offset: 4px; }
+
+/* Same desktop/tablet artwork dimensions; live text avoids the old sales example. */
+.assistantDesktop { width: 582px; height: 316px; }
+.assistantTablet { display: none; }
+@media (min-width: 810px) and (max-width: 1199px) { .assistantDesktop { display: none; } .assistantTablet { display: block; width: 429px; height: 290px; } }
