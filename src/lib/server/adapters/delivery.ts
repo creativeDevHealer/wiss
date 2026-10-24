@@ -1,4 +1,5 @@
 import "server-only";
+import { isPhoneAccountEmail } from "../../phoneAuth";
 import { createHmac } from "node:crypto";
 import { env } from "../env";
 import { safeEqual } from "../crypto";
@@ -431,6 +432,7 @@ function resendAdapter(): EmailAdapter {
   return {
     name: "resend",
     async send(input) {
+      if (isPhoneAccountEmail(input.to)) throw new DeliveryError("invalid_recipient", "No email is linked to this phone account.", false);
       if (!env.emailProviderKey) {
         throw new DeliveryError("not_configured", "Email (RESEND_API_KEY) is not configured.", false);
       }

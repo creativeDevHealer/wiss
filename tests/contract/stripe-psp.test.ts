@@ -761,3 +761,15 @@ test("normalizeEvent carries an invoice's billing_reason on payment failure, so 
   });
   assert.equal((failed("subscription_cycle") as { billingReason: string }).billingReason, "subscription_cycle");
 });
+
+test("phone-only users do not send an internal identity address to Stripe", async () => {
+  const email = "12345678-1234-1234-1234-123456789012@phone.wiss.invalid";
+  await withFetch([{ method: "POST", url: `${API}/customers`, response: { json: { id: CUS } } }], async (mock) => {
+    assert.equal(await psp().createCustomer({ email, metadata: { workspace_id: WS }, idempotencyKey: "phone-customer" }), CUS);
+    assert.equal(formBody(mock.calls[0]).has("email"), false);
+  });
+  await withFetch([{ method: "POST", url: `${API}/checkout/sessions`, response: { json: fixture("stripe", "checkout-session") } }], async (mock) => {
+    await psp().createSubscriptionCheckout({ ...CHECKOUT_INPUT, customerEmail: email });
+    assert.equal(formBody(mock.calls[0]).has("customer_email"), false);
+  });
+});

@@ -1,4 +1,5 @@
 import "server-only";
+import { normalizeIsraeliPhone, isPhoneAccountEmail, phoneProven } from "../../phoneAuth";
 import { cookies } from "next/headers";
 import { confirmedRegistrationEvent } from "../marketingRegistration";
 import { NextResponse } from "next/server";
@@ -13,6 +14,7 @@ import {
   mailboxProven,
   markEmailVerified,
   requirePrincipal,
+  requireRecentAuth,
   seatsUsedSql,
   sendVerificationEmail,
   sessionContext,
@@ -197,6 +199,63 @@ export const POST_login = publicRoute(
   },
   { rateLimit: { limit: 10, windowSeconds: 300 } },
 );
+
+function otpPhone(body: Record<string, unknown>): string {
+  const phone = normalizeIsraeliPhone(field.string(body, "phone", { max: 32 }));
+  if (!phone) throw problem.validation("Enter an Israeli mobile number.", { field: "phone" });
+  return phone;
+}
+export const POST_phoneSend = publicRoute(async ({ request }) => {
+  const body = await readJson(request);
+  const phone = otpPhone(body);
+  if (body.mode !== "login" && body.mode !== "signup") throw problem.validation("Invalid mode.");
+  if (body.mode === "signup" && body.accepted_terms !== true) throw new ProblemError("consent_required", "Accept the terms before signing up.");
+  const supabase = await supabaseServer();
+  const { error } = await supabase.auth.signInWithOtp({ phone, options: { shouldCreateUser: body.mode === "signup" } });
+  if (error) {
+    // Login must not disclose whether a number is registered.
+    if (body.mode === "login" && error.code === "otp_disabled") return { sent: true, retry_after: 60 };
+    throw fromSupabase(error);
+  }
+  return { sent: true, retry_after: 60 };
+}, { rateLimit: { limit: 5, windowSeconds: 600 }, idempotent: false });
+
+export const POST_phoneVerify = publicRoute(async ({ request }) => {
+  const body = await readJson(request);
+  const phone = otpPhone(body);
+  const token = field.string(body, "code", { max: 6 });
+  if (!/^\d{6}$/.test(token)) throw problem.validation("Enter the six-digit code.", { field: "code" });
+  const supabase = await supabaseServer();
+  const { data, error } = await supabase.auth.verifyOtp({ phone, token, type: "sms" });
+  if (error || !data.session || !data.user || !phoneProven(data.user)) throw problem.unauthenticated();
+  const principal = await requirePrincipal(request);
+  await audit({ actorUserId: principal.userId, action: "auth.signed_in", ip: clientIp(request), metadata: { provider: "phone" } });
+  const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
+  await syncAccountCookies(me.user, principal.authUserId);
+  return me;
+}, { rateLimit: { limit: 10, windowSeconds: 300 }, idempotent: false });
+
+export const POST_phoneLinkSend = route(async ({ principal, request }) => {
+  await requireRecentAuth(principal);
+  const phone = otpPhone(await readJson(request));
+  const supabase = await supabaseServer();
+  const { error } = await supabase.auth.updateUser({ phone });
+  if (error) throw fromSupabase(error);
+  return { sent: true, retry_after: 60 };
+}, { rateLimit: { limit: 5, windowSeconds: 600 }, idempotent: false });
+
+export const POST_phoneLinkVerify = route(async ({ principal, request }) => {
+  await requireRecentAuth(principal);
+  const body = await readJson(request);
+  const phone = otpPhone(body);
+  const token = field.string(body, "code", { max: 6 });
+  if (!/^\d{6}$/.test(token)) throw problem.validation("Enter the six-digit code.");
+  const supabase = await supabaseServer();
+  const { data, error } = await supabase.auth.verifyOtp({ phone, token, type: "phone_change" });
+  if (error || !data.user || data.user.id !== principal.authUserId || !phoneProven(data.user)) throw problem.unauthenticated();
+  await audit({ actorUserId: principal.userId, action: "auth.signed_in", ip: clientIp(request), metadata: { event: "phone_linked" } });
+  return { linked: true };
+}, { rateLimit: { limit: 10, windowSeconds: 300 }, idempotent: false });
 
 export const POST_logout = publicRoute(async ({ request, principal }) => {
   await endSession();
@@ -519,6 +578,14 @@ export async function readMe(db: Db, userId: string) {
     [userId],
   );
   if (!row.user) throw problem.notFound("user");
+  const phone = await withService((service) => service.maybe<{ phone: string; verified: boolean }>(
+    `select a.phone, a.phone_confirmed_at is not null as verified
+       from auth.users a join app.users u on u.auth_user_id = a.id
+      where u.id = $1 and u.deleted_at is null`, [userId]));
+  row.user.phone_verified = phone?.verified === true && !!phone.phone;
+  row.user.identity_verified = row.user.email_verified === true || row.user.phone_verified === true;
+  row.user.login_phone = phone?.verified ? phone.phone : null;
+  if (typeof row.user.email === "string" && isPhoneAccountEmail(row.user.email)) row.user.email = "";
 
   // NFR-032: the stored object key never leaves the server. The wire carries a
   // short-lived signed URL — under avatar_path too, the field the client store
@@ -537,7 +604,7 @@ export const GET_me = route(async ({ principal }) => {
   const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
   await syncAccountCookies(me.user, principal.authUserId);
   const marker = (await cookies()).get("wiss_registration")?.value;
-  return { ...me, registration_event: confirmedRegistrationEvent(principal.userId, me.user?.email_verified === true, marker) };
+  return { ...me, registration_event: confirmedRegistrationEvent(principal.userId, me.user?.identity_verified === true, marker) };
 });
 
 // ---------------------------------------------------------------------------

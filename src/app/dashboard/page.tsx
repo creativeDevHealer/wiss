@@ -42,8 +42,8 @@ function UnverifiedEmailNotice() {
   const [email, setEmail] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    api<{ user: { email: string; email_verified?: boolean } }>("/me")
-      .then((me) => !cancelled && setEmail(me.user.email_verified === false ? me.user.email : null))
+    api<{ user: { email: string; email_verified?: boolean; identity_verified?: boolean } }>("/me")
+      .then((me) => !cancelled && setEmail(me.user.identity_verified === false && me.user.email ? me.user.email : null))
       .catch(() => {});
     return () => {
       cancelled = true;

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PhoneAuth } from "@/components/auth/PhoneAuth";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Eye, EyeOff, UserPlus } from "@/components/icons";
@@ -169,6 +170,8 @@ function RegisterForm() {
               window.location.href = "/api/v1/auth/google?next=" + encodeURIComponent(next ?? "/onboarding");
             }}
           />
+
+          <PhoneAuth mode="signup" next={next ?? "/onboarding"} acceptedTerms={accepted} />
 
           <div className="my-4">
             <Divider label={t("common.or")} />

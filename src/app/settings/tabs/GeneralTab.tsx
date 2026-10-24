@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PhoneAuth } from "@/components/auth/PhoneAuth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe, Moon, Pencil, Sun, ThemeSystem, User } from "@/components/icons";
 import { Avatar } from "@/components/shell/NavSidebar";
@@ -31,6 +32,8 @@ import { LOCALES, LOCALE_NAME, type Locale } from "@/lib/i18n/config";
 interface Profile {
   email: string;
   email_verified?: boolean;
+  phone_verified?: boolean;
+  login_phone?: string | null;
   role_tag: string | null;
   company_name: string | null;
   company_description: string | null;
@@ -314,29 +317,34 @@ export function GeneralTab() {
 
         {/* FR-AUTH-006: the address is the identity key for OAuth links. */}
         <SettingsRow
-          title={t("general.email.title")}
+          title={profile.email ? t("general.email.title") : (t.locale === "he" ? "טלפון מאומת" : "Verified phone")}
           description={
             <>
-              {t("general.email.immutable")}
+              {profile.email ? t("general.email.immutable") : (t.locale === "he" ? "הכניסה לחשבון באמצעות קוד בסמס" : "Sign in using an SMS code")}
               <span className="sr-only">. {t("general.email.immutableHint")}</span>
             </>
           }
           control={
             <div className="flex items-center gap-2" title={t("general.email.immutableHint")}>
-              {profile.email_verified === false ? <Pill tone="warn">{t("general.email.unverified")}</Pill> : null}
+              {!!profile.email && profile.email_verified === false ? <Pill tone="warn">{t("general.email.unverified")}</Pill> : null}
               <span className="text-[0.875rem] text-[var(--ink)]">
-                <bdi>{profile.email}</bdi>
+                <bdi dir="ltr">{profile.email || profile.login_phone}</bdi>
               </span>
               {profile.email_verified !== false ? <span className="sr-only">{t("general.email.verified")}</span> : null}
             </div>
           }
           extra={
-            profile.email_verified === false ? (
+            !!profile.email && profile.email_verified === false ? (
               <div className="mt-3">
                 <VerifyEmailBanner email={profile.email} onVerified={load} />
               </div>
             ) : null
           }
+        />
+
+        <SettingsRow title={t.locale === "he" ? "כניסה בסמס" : "SMS sign-in"}
+          description={t.locale === "he" ? "קוד חד פעמי לטלפון, לאותו חשבון וללא סיסמה." : "A one-time code for this account, without a password."}
+          control={profile.phone_verified ? <bdi dir="ltr">{profile.login_phone}</bdi> : <PhoneAuth mode="link" onComplete={load} />}
         />
 
         {/* FR-SET-004: the plan's name is read from app.plans, not a local table. */}
