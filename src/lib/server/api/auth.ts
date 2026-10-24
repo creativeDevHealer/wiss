@@ -29,6 +29,8 @@ import { hmacHex, safeEqual } from "../crypto";
 import { BUCKETS, signRead } from "../storage";
 import { LOCALE_COOKIE, isLocale } from "../../i18n/config";
 import { refreshCalendarJoinIntent } from "../calendarPreferences";
+import { MIN_PASSWORD_LENGTH, passwordLongEnough } from "../../password-policy";
+import { ONBOARDING_TRIAL_STEP } from "../../onboarding-steps";
 
 /** Authentication and first-run endpoints. §16, §20, FR-AUTH-*, FR-ONB-* */
 
@@ -51,7 +53,6 @@ const RECOVERY_COOKIE = "wiss_recovery";
 const RECOVERY_TTL_SECONDS = 60 * 60;
 const YEAR = 365 * 24 * 3600;
 
-const MIN_PASSWORD = 10;
 
 // ---------------------------------------------------------------------------
 // Cookies this module owns
@@ -137,19 +138,27 @@ export const POST_register = publicRoute(
     const password = field.string(body, "password", { max: 200 });
     const displayName = field.optionalString(body, "display_name", { max: 120 });
 
-    // Checked here, not left to Supabase: its default minimum is 6, and the
-    // policy this product documents is 10. Length beats composition rules —
-    // current NIST guidance, and it produces stronger passwords in practice.
-    if (password.length < MIN_PASSWORD) {
-      throw problem.validation("password must be at least 10 characters.", { field: "password" });
+    // The same rule the identity provider enforces (password-policy.ts), so
+    // a refusal is ours, in our words, before the provider is asked.
+    if (!passwordLongEnough(password)) {
+      throw problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password" });
     }
+    // A visitor who answered the onboarding questions before signing up:
+    // the answers travel with the account (user metadata), so a confirmation
+    // link opened in another tab or on another device still lands on the
+    // paywall with them. Sanitised like every other answer; never a phone.
+    const carried = sanitiseAnswers(body.onboarding);
+    const metadata: Record<string, unknown> = {
+      ...(displayName ? { full_name: displayName } : {}),
+      ...(Object.keys(carried).length ? { [SIGNUP_ANSWERS_KEY]: carried } : {}),
+    };
 
     const supabase = await supabaseServer();
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        data: displayName ? { full_name: displayName } : undefined,
+        data: Object.keys(metadata).length ? metadata : undefined,
         emailRedirectTo: `${env.appUrl}/api/v1/auth/callback?flow=signup&next=/onboarding`,
       },
     });
@@ -171,6 +180,7 @@ export const POST_register = publicRoute(
     // Confirmation off: sign in and start onboarding immediately. Mailbox
     // ownership remains a separate requirement for mailbox-based access.
     const principal = await requirePrincipal(request);
+    if (Object.keys(carried).length) await seedOnboardingFromSignup(principal.userId, carried);
     await audit({ actorUserId: principal.userId, action: "auth.signed_in", ip: clientIp(request) });
     const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
     await syncAccountCookies(me.user, principal.authUserId);
@@ -449,8 +459,8 @@ export const POST_resetConfirm = publicRoute(
   async ({ request, principal }) => {
     const body = await readJson(request);
     const password = field.string(body, "password", { max: 200 });
-    if (password.length < MIN_PASSWORD) {
-      throw problem.validation("password must be at least 10 characters.", { field: "password" });
+    if (!passwordLongEnough(password)) {
+      throw problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password" });
     }
     if (!principal?.authUserId || !(await recoveryCookieValid(principal.authUserId))) {
       throw problem.validation("This reset link is invalid or has expired.", { code: "reset_link_invalid" });
@@ -508,7 +518,7 @@ function fromSupabase(error: { message: string; status?: number; code?: string }
     return problem.validation("Email or password is incorrect.", { field: "password", code: "invalid_credentials" });
   }
   if (code === "weak_password" || (/password/i.test(error.message) && error.status === 422)) {
-    return problem.validation("password must be at least 10 characters.", { field: "password" });
+    return problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password" });
   }
   if (code === "same_password") {
     return problem.validation("The new password must differ from the old one.", {
@@ -762,10 +772,14 @@ const ANSWER_LIMITS: Record<string, number | "bool"> = {
   company_description: 2000,
   attribution: 120,
   attribution_other: 120,
+  // A visitor's choices that need an account to act on: the calendar to
+  // connect and the flag saying the answers came from before sign-up.
+  connect_intent: 40,
+  from_guest: "bool",
 };
 
 /** Keeps only known keys, within limits. A phone number is never parked here. */
-function sanitiseAnswers(raw: unknown): Record<string, string | boolean> {
+export function sanitiseAnswers(raw: unknown): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   if (!raw || typeof raw !== "object") return out;
   for (const [key, limit] of Object.entries(ANSWER_LIMITS)) {
@@ -798,6 +812,63 @@ export const PUT_onboardingProgress = route(async ({ principal, request }) => {
   );
   return { ok: true, step };
 });
+
+/**
+ * An account a visitor's answers may be put on: still onboarding, and with no
+ * progress of its own. Signing in to an existing account from the sign-up
+ * step must never overwrite what that account already answered.
+ */
+const NO_ONBOARDING_PROGRESS = `onboarding_done_at is null
+  and (onboarding_state is null or onboarding_state = '{}'::jsonb or onboarding_state->>'step' is null)`;
+
+/**
+ * POST /onboarding/adopt {step, answers} — a visitor's draft, put on the
+ * account they just signed up (or in) to. Only an account with no onboarding
+ * progress takes it (NO_ONBOARDING_PROGRESS); `adopted: false` otherwise, and
+ * the account keeps its own answers. The client keeps its draft until this
+ * request has succeeded.
+ */
+export const POST_onboardingAdopt = route(async ({ principal, request }) => {
+  const body = await readJson(request);
+  const step = field.int(body, "step", { min: 1, max: 12 });
+  return { adopted: await adoptOnboardingAnswers(principal.userId, step, body.answers), step };
+});
+
+/**
+ * The one write that puts pre-sign-up answers on an account — for the
+ * draft adoption above and the email sign-up's carried answers below alike.
+ * Sanitised (never a phone), and only onto an account with no progress of
+ * its own. True when the account took them.
+ */
+export async function adoptOnboardingAnswers(userId: string, step: number, raw: unknown): Promise<boolean> {
+  const answers = sanitiseAnswers(raw);
+  if (!Object.keys(answers).length) return false;
+  const res = await withUser(userId, (db) =>
+    db.query(
+      `update app.users set onboarding_state = $2 where id = $1 and ${NO_ONBOARDING_PROGRESS}`,
+      [userId, JSON.stringify({ step, answers, saved_at: new Date().toISOString() })],
+    ),
+  );
+  return res.rowCount > 0;
+}
+
+/** Where POST_register parks a visitor's answers on the provider's user metadata. */
+export const SIGNUP_ANSWERS_KEY = "wiss_onboarding";
+
+/**
+ * Puts a visitor's pre-sign-up answers on the new account and moves it to
+ * the paywall step. Only an account with no onboarding progress of its own
+ * (NO_ONBOARDING_PROGRESS) — an existing account keeps what it has. Best-effort —
+ * a failure here costs the visitor their answers, never their sign-in.
+ */
+export async function seedOnboardingFromSignup(userId: string, raw: unknown): Promise<boolean> {
+  try {
+    return await adoptOnboardingAnswers(userId, ONBOARDING_TRIAL_STEP, raw);
+  } catch (err) {
+    console.warn("[auth] could not seed onboarding answers from sign-up:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
 
 /**
  * Onboarding completion. FR-ONB-001: recorded server-side, with every answer,
@@ -1094,6 +1165,15 @@ export const GET_callback = publicRoute(async ({ request, url }) => {
     return to(deleted ? "/login?error=account_deleted" : "/login?error=account_link_failed");
   }
   if (principal) {
+    // An email sign-up carries the visitor's onboarding answers on the user's
+    // metadata (POST_register). Applied once, here, where the account first
+    // exists — whichever tab or device opened the link — then removed from
+    // the provider so they do not linger there.
+    const carried = authUser?.user_metadata?.[SIGNUP_ANSWERS_KEY];
+    if (carried && typeof carried === "object" && !recovering) {
+      await seedOnboardingFromSignup(principal.userId, carried);
+      await supabase.auth.updateUser({ data: { [SIGNUP_ANSWERS_KEY]: null } }).catch(() => {});
+    }
     await audit({
       actorUserId: principal.userId,
       action: "auth.signed_in",

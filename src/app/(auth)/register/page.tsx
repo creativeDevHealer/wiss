@@ -9,6 +9,7 @@ import { AuthAlert, AuthShell, GoogleButton, authSubmitClass } from "@/component
 import { Divider } from "@/components/ui/primitives";
 import { useStore, api, ApiError } from "@/lib/store";
 import { useT } from "@/lib/i18n/client";
+import { passwordLongEnough } from "@/lib/password-policy";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -23,7 +24,6 @@ function RegisterForm() {
   const { refresh } = useStore();
   const next = safeNext(params.get("next"));
 
-  const [expanded, setExpanded] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -34,7 +34,7 @@ function RegisterForm() {
   // FR-TEA-004: joining a workspace by domain is disclosed before sign-up.
   const [autojoin, setAutojoin] = useState<{ workspace_name: string; domain: string } | null>(null);
 
-  const passwordOk = password.length >= 10;
+  const passwordOk = passwordLongEnough(password);
   const canSubmit = EMAIL.test(email.trim()) && passwordOk;
 
   async function checkAutojoin(address: string) {
@@ -160,20 +160,11 @@ function RegisterForm() {
             <Divider label={t("common.or")} />
           </div>
 
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            aria-expanded={expanded}
-            aria-controls="register-form"
-            className="mx-auto block rounded text-[0.875rem] font-bold text-[var(--accent-brand)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]"
-          >
-            {expanded ? t("auth.register.hideOther") : t("auth.register.otherWays")}
-          </button>
-
-          {expanded ? (
+          {/* Email and password are shown, not behind a "more ways" toggle. */}
+          {(
             <form
               id="register-form"
-              className="mt-3 space-y-3 animate-fade-up"
+              className="space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 void submitRegister();
@@ -236,7 +227,7 @@ function RegisterForm() {
                 {submitting ? t("auth.register.submitting") : t("auth.register.submit")}
               </button>
             </form>
-          ) : null}
+          )}
         </>
       )}
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { passwordLongEnough } from "@/lib/password-policy";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Eye, EyeOff } from "@/components/icons";
@@ -37,9 +38,9 @@ export default function ResetConfirmPage() {
     };
   }, []);
 
-  const tooShort = password.length > 0 && password.length < 10;
+  const tooShort = password.length > 0 && !passwordLongEnough(password);
   const mismatch = again.length > 0 && again !== password;
-  const ready = password.length >= 10 && again === password && !busy;
+  const ready = passwordLongEnough(password) && again === password && !busy;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

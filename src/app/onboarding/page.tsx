@@ -18,6 +18,15 @@ import { WA_NUMBER } from "@/components/modals/shared";
 import { formatAgorot, planPrice, usePlans } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
+import { GuestSignup } from "@/components/onboarding/GuestSignup";
+import { GUEST_STEPS, MEMBER_STEPS } from "@/lib/onboarding-steps";
+import {
+  browserDraftStorage,
+  DraftStore,
+  draftToServer,
+  sanitizeGuestAnswers,
+  type GuestDraft,
+} from "@/lib/onboarding-draft";
 
 /**
  * First run. FR-ONB-001–014.
@@ -46,8 +55,8 @@ import type { TKey } from "@/lib/i18n/translate";
  *     paid. Basic is a full button beside it, not a link (FR-ONB-013).
  */
 
-const STEPS = ["name", "defaults", "role", "connect", "delivery", "source", "about", "trial"] as const;
-type StepKey = (typeof STEPS)[number];
+const STEPS = MEMBER_STEPS;
+type StepKey = (typeof MEMBER_STEPS)[number] | (typeof GUEST_STEPS)[number];
 
 /** One scene per step, as in the reference; the "about" step reuses the assistant image. */
 const ART: Record<Exclude<StepKey, "trial">, string> = {
@@ -58,6 +67,7 @@ const ART: Record<Exclude<StepKey, "trial">, string> = {
   delivery: "/landing/feature-assistant.webp",
   source: "/onboarding/step6.webp",
   about: "/landing/feature-assistant.webp",
+  signup: "/onboarding/step1.webp",
 };
 
 const ROLE_KEYS = [
@@ -93,6 +103,10 @@ interface Answers {
   company_description: string;
   attribution: string;
   attribution_other: string;
+  /** A visitor's chosen calendar, connected after sign-up (from_guest). */
+  connect_intent: string;
+  /** The answers were given before sign-up and adopted onto this account. */
+  from_guest: boolean;
 }
 
 interface MeLite {
@@ -134,6 +148,8 @@ function initialAnswers(me: MeLite): Answers {
     company_description: me.user.company_description ?? "",
     attribution: "",
     attribution_other: "",
+    connect_intent: "",
+    from_guest: false,
   };
   const merged = { ...base };
   for (const key of Object.keys(base) as (keyof Answers)[]) {
@@ -142,6 +158,29 @@ function initialAnswers(me: MeLite): Answers {
   }
   if (merged.role_key && !(ROLE_KEYS as readonly string[]).includes(merged.role_key)) merged.role_key = "";
   return merged;
+}
+
+/** A visitor's draft as the flow's answers; nothing on it claims an account. */
+function guestInitialAnswers(draft: GuestDraft | null): Answers {
+  const g = sanitizeGuestAnswers(draft?.answers);
+  return {
+    ...g,
+    role_key: (ROLE_KEYS as readonly string[]).includes(g.role_key) ? (g.role_key as RoleKey) : "",
+    whatsapp_saved: false,
+    from_guest: false,
+  };
+}
+
+/**
+ * One draft store per page lifetime, so an in-memory draft (storage blocked)
+ * survives the SMS sign-up's in-place navigation. Never cached on the server,
+ * where a module-level store would be shared between requests.
+ */
+let draftStore: DraftStore | null = null;
+function getDraftStore(): DraftStore {
+  if (typeof window === "undefined") return new DraftStore(null);
+  draftStore ??= new DraftStore(browserDraftStorage());
+  return draftStore;
 }
 
 function Heading({ title, sub, focus }: { title: string; sub?: string; focus: boolean }) {
@@ -304,6 +343,42 @@ function PlatformButton({
   );
 }
 
+/** A visitor's calendar choice: no connection yet, only what to connect after sign-up. */
+function IntentButton({
+  icon,
+  label,
+  selected,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      className={`flex h-15 w-full items-center gap-4 rounded-xl border ps-5 pe-4 text-[0.9375rem] transition focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] ${
+        selected
+          ? "border-[var(--color-brand-400)] bg-[var(--tint-brand)] text-[var(--accent-brand-strong)]"
+          : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--color-brand-300)]"
+      }`}
+    >
+      <span className="grid size-6 shrink-0 place-items-center">{icon}</span>
+      <bdi className="flex-1 text-start">{label}</bdi>
+      {selected ? (
+        <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-medium">
+          <Check size={16} variant="Bold" className="text-[var(--accent-brand)]" />
+          {t("onboarding.connect.chosen")}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 function TextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button
@@ -337,11 +412,15 @@ function TrialArt({ quote }: { quote?: TrialDisclosure | null }) {
 
 function OnboardingFlow({
   me,
+  guest,
   next,
   trialPaid,
   onHandOff,
 }: {
-  me: MeLite;
+  /** The account's state; null for a visitor without one (`guest`). */
+  me: MeLite | null;
+  /** Set for a visitor: answers go to the tab's draft, never to the API. */
+  guest?: { store: DraftStore; draft: GuestDraft | null };
   next: string | null;
   /** Back from a payment that left the page (?trial=paid): finish onboarding now. */
   trialPaid: boolean;
@@ -351,11 +430,14 @@ function OnboardingFlow({
   const router = useRouter();
   const store = useStore();
 
-  const savedStep = me.user.onboarding_state?.step ?? 1;
-  const [index, setIndex] = useState(() => Math.min(Math.max(savedStep - 1, 0), STEPS.length - 1));
+  const steps: readonly StepKey[] = guest ? GUEST_STEPS : STEPS;
+  const savedStep = guest ? (guest.draft?.step ?? 0) + 1 : (me?.user.onboarding_state?.step ?? 1);
+  const [index, setIndex] = useState(() => Math.min(Math.max(savedStep - 1, 0), steps.length - 1));
   const [moved, setMoved] = useState(false);
-  const [a, setA] = useState<Answers>(() => initialAnswers(me));
+  const [a, setA] = useState<Answers>(() => (guest ? guestInitialAnswers(guest.draft) : initialAnswers(me!)));
   const [saveError, setSaveError] = useState(false);
+  // The draft could only be kept in memory: a reload would lose it, so say so.
+  const [volatile, setVolatile] = useState(() => !!guest && !guest.store.persistent);
 
   const [phone, setPhone] = useState("");
   const [consent, setConsent] = useState(false);
@@ -370,7 +452,7 @@ function OnboardingFlow({
   const [finishing, setFinishing] = useState<"trial" | "free" | null>(null);
   const [finishError, setFinishError] = useState<string | null>(null);
 
-  const step = STEPS[index];
+  const step = steps[index];
   const [trialQuote, setTrialQuote] = useState<TrialDisclosure | null | undefined>(undefined);
   useEffect(() => {
     if (step !== "trial") return;
@@ -384,16 +466,22 @@ function OnboardingFlow({
   const patch = (p: Partial<Answers>) => setA((prev) => ({ ...prev, ...p }));
 
   const persist = useCallback(async (stepIndex: number, answers: Answers) => {
+    if (guest) {
+      // A visitor has no account to save to: the tab's draft holds it.
+      guest.store.write({ step: stepIndex, answers: sanitizeGuestAnswers(answers), savedAt: Date.now() });
+      setVolatile(!guest.store.persistent);
+      return;
+    }
     try {
       await api("/onboarding/progress", { method: "PUT", json: { step: stepIndex + 1, answers } });
       setSaveError(false);
     } catch {
       setSaveError(true);
     }
-  }, []);
+  }, [guest]);
 
   function go(to: number, answers: Answers = a) {
-    const clamped = Math.min(Math.max(to, 0), STEPS.length - 1);
+    const clamped = Math.min(Math.max(to, 0), steps.length - 1);
     setIndex(clamped);
     setMoved(true);
     setConnectError(null);
@@ -401,7 +489,7 @@ function OnboardingFlow({
   }
 
   const connected = (kind: "google_calendar" | "zoom" | "microsoft") =>
-    store.integrations[kind]?.connected || me.integrations.some((i) => i.kind === kind && i.connected);
+    !guest && (store.integrations[kind]?.connected || !!me?.integrations.some((i) => i.kind === kind && i.connected));
 
   async function connect(kind: "google_calendar" | "zoom" | "microsoft") {
     setConnecting(kind);
@@ -428,13 +516,19 @@ function OnboardingFlow({
     setDeliveryError(null);
     setPhoneError(null);
     setConsentError(null);
-    const hadWhatsapp = !!me.preferences?.deliver_whatsapp || a.whatsapp_saved;
+    // A visitor's channels are kept as answers; WhatsApp is verified after
+    // sign-up, so nothing is sent anywhere from here.
+    if (guest) {
+      go(index + 1);
+      return;
+    }
+    const hadWhatsapp = !!me?.preferences?.deliver_whatsapp || a.whatsapp_saved;
 
     let e164: string | null = null;
     if (a.deliver_whatsapp) {
       const typed = phone.trim();
       e164 = typed ? toE164(typed) : null;
-      if ((typed && !e164) || (!typed && !me.preferences?.phone_set)) {
+      if ((typed && !e164) || (!typed && !me?.preferences?.phone_set)) {
         setPhoneError(t("onboarding.delivery.phoneInvalid"));
         return;
       }
@@ -505,6 +599,11 @@ function OnboardingFlow({
         ...(a.company_description.trim() ? { company_description: a.company_description.trim() } : {}),
       },
     });
+    // Answered before sign-up: the delivery channel could not be saved then.
+    // WhatsApp still needs its number verified, which settings does next.
+    if (a.from_guest) {
+      await api("/preferences", { method: "PATCH", json: { deliver_email: a.deliver_email } }).catch(() => {});
+    }
     // Onboarding is already complete here, so a failure must not strand the
     // person on this screen: the prompt will simply ask later.
     await api("/onboarding/plan-choice", { method: "POST", json: { choice } }).catch(() => {});
@@ -514,13 +613,23 @@ function OnboardingFlow({
     await store.refresh();
   }
 
+  /**
+   * Where a finished onboarding goes. A visitor who picked a calendar or
+   * WhatsApp before having an account finishes that setup in settings, where
+   * both live; everyone else goes on to the dashboard (or `next`).
+   */
+  const destination = () =>
+    a.from_guest && (a.connect_intent || (a.deliver_whatsapp && !a.whatsapp_saved))
+      ? "/settings?tab=integrations"
+      : (next ?? "/dashboard");
+
   /** The free plan: complete, and on to the dashboard (or `next`). */
   async function finishFree() {
     setFinishing("free");
     setFinishError(null);
     try {
       await complete("free");
-      router.push(next ?? "/dashboard");
+      router.push(destination());
     } catch {
       setFinishError(t("onboarding.trial.finishFailed"));
       setFinishing(null);
@@ -554,7 +663,7 @@ function OnboardingFlow({
     setFinishError(null);
     try {
       await complete("trial");
-      router.push(next ?? "/dashboard");
+      router.push(destination());
     } catch {
       setFinishError(t("onboarding.trial.finishFailed"));
       setFinishing(null);
@@ -582,14 +691,25 @@ function OnboardingFlow({
   const back = index > 0 ? () => go(index - 1) : undefined;
   const forward = () => go(index + 1);
 
+  // A visitor's journey has one more step (sign-up) before the paywall; the
+  // rail counts it for them and, after sign-up, for the account it became.
+  const viaGuest = !!guest || a.from_guest;
+  const total = viaGuest ? GUEST_STEPS.length + 1 : TOTAL_STEPS;
+  const shownStep = viaGuest && step === "trial" ? total : index + 1;
+
   return (
     <OnboardingLayout
-      step={index + 1}
-      total={TOTAL_STEPS}
+      step={shownStep}
+      total={total}
       onBack={back}
       art={step === "trial" ? <TrialArt quote={trialQuote} /> : <ArtImage src={ART[step]} priority={index === 0} />}
       artDecorative={step !== "trial"}
     >
+      {volatile ? (
+        <p role="status" className="mb-4 rounded-lg bg-[var(--color-warn-soft)] px-3 py-2 text-[0.75rem] text-[var(--ink-2)]">
+          {t("onboarding.draftVolatile")}
+        </p>
+      ) : null}
       {saveError ? (
         <p role="status" className="mb-4 rounded-lg bg-[var(--color-warn-soft)] px-3 py-2 text-[0.75rem] text-[var(--ink-2)]">
           {t("onboarding.saveFailed")}
@@ -699,6 +819,28 @@ function OnboardingFlow({
       {step === "connect" && (
         <div className="space-y-5">
           <Heading focus={moved} title={t("onboarding.connect.title")} sub={t("onboarding.connect.sub")} />
+          {guest ? (
+            <div className="mx-auto max-w-[20rem] space-y-3">
+              <p className="text-center text-[0.8125rem] leading-5 text-[var(--muted)]">{t("onboarding.connect.guestNote")}</p>
+              {(
+                [
+                  { kind: "google_calendar", icon: <GCalMark size={24} />, label: t("onboarding.connect.googleCalendar") },
+                  ...(zoomAccountConnectionEnabled
+                    ? [{ kind: "zoom", icon: <ZoomMark size={22} />, label: t("onboarding.connect.zoom") }]
+                    : []),
+                  { kind: "microsoft", icon: <OutlookMark size={24} />, label: t("onboarding.connect.outlook") },
+                ] as { kind: string; icon: ReactNode; label: string }[]
+              ).map((p) => (
+                <IntentButton
+                  key={p.kind}
+                  icon={p.icon}
+                  label={p.label}
+                  selected={a.connect_intent === p.kind}
+                  onClick={() => patch({ connect_intent: a.connect_intent === p.kind ? "" : p.kind })}
+                />
+              ))}
+            </div>
+          ) : (
           <div className="mx-auto max-w-[20rem] space-y-3">
             {/* The calendar connection is what finds Meet (and other) links, so it is named for the calendar. */}
             <PlatformButton
@@ -728,6 +870,7 @@ function OnboardingFlow({
               onClick={() => void connect("microsoft")}
             />
           </div>
+          )}
           {connectError ? (
             <p role="alert" className="text-center text-[0.8125rem] text-[var(--color-danger)]">
               {connectError}
@@ -777,12 +920,17 @@ function OnboardingFlow({
                 tone="green"
               />
             </div>
-            {a.deliver_whatsapp ? (
+            {a.deliver_whatsapp && guest ? (
+              <p className="text-center text-[0.75rem] leading-5 text-[var(--muted)] animate-fade-up">
+                {t("onboarding.delivery.whatsappLater")}
+              </p>
+            ) : null}
+            {a.deliver_whatsapp && !guest ? (
               <div className="space-y-2 animate-fade-up">
                 <input
                   id="ob-phone"
                   className="field field-outline rounded-xl text-center"
-                  placeholder={me.preferences?.phone_set ? "•••••••••" : t("onboarding.delivery.phonePlaceholder")}
+                  placeholder={me?.preferences?.phone_set ? "•••••••••" : t("onboarding.delivery.phonePlaceholder")}
                   aria-label={t("onboarding.delivery.phoneLabel")}
                   inputMode="tel"
                   autoComplete="tel"
@@ -899,6 +1047,13 @@ function OnboardingFlow({
         </div>
       )}
 
+      {step === "signup" && guest && (
+        <div className="space-y-5">
+          <Heading focus={moved} title={t("onboarding.signup.title")} sub={t("onboarding.signup.sub")} />
+          <GuestSignup answers={draftToServer({ step: index, answers: sanitizeGuestAnswers(a), savedAt: Date.now() }).answers} draftPersistent={!volatile} />
+        </div>
+      )}
+
       {step === "trial" && (
         <div className="space-y-5 text-center">
           <div className="flex justify-center">
@@ -952,6 +1107,15 @@ function safeNext(raw: string | null): string | null {
  * Mounts the flow only once the store has resolved /me and the saved progress
  * has been read. Every answer is seeded once from that, so mounting earlier
  * would freeze defaults into the form.
+ *
+ * Signed out, the visitor gets the same questions with no account behind
+ * them (onboarding before sign-up): answers go to the tab's draft and no
+ * authorised API is called. Signed in with a draft in this tab — they just
+ * signed up from the draft's last step — the draft is adopted onto the
+ * account first (POST /onboarding/adopt), so the flow resumes where the
+ * visitor was: at the paywall, after the sign-up step. An existing account
+ * with progress of its own is never overwritten. Adoption failing is an error
+ * with a retry, never a silent restart, and the draft survives it.
  */
 function OnboardingGate() {
   const t = useT();
@@ -964,21 +1128,36 @@ function OnboardingGate() {
   // Set by the flow as it finishes: it is navigating to its own destination,
   // which this gate must not overrule.
   const [handingOff, setHandingOff] = useState(false);
+  const drafts = getDraftStore();
+  // Read once per mount for the visitor's flow; the flow writes from then on.
+  const [guestDraft] = useState<GuestDraft | null>(() => drafts.read());
 
   // An account that has finished onboarding does not do it again, however it
   // arrived here — a stale link, the back button, a new device (where /me has
-  // now set the cookie middleware looks for).
+  // now set the cookie middleware looks for). Any visitor's draft in this tab
+  // is left as it is: it was never saved anywhere, and it expires on its own.
   useEffect(() => {
     if (ready && onboardingDone && !handingOff) router.replace(next ?? "/dashboard");
-    if (ready && !signedIn) router.replace("/login?next=/onboarding");
-  }, [ready, signedIn, onboardingDone, handingOff, next, router]);
+  }, [ready, onboardingDone, handingOff, next, router]);
 
   const load = useCallback(() => {
     setLoadError(false);
-    api<MeLite>("/me")
-      .then(setMe)
-      .catch(() => setLoadError(true));
-  }, []);
+    void (async () => {
+      try {
+        const draft = drafts.read();
+        if (draft) {
+          // Only an account with no progress of its own takes the draft; an
+          // existing account signed in to keeps its answers. Cleared only
+          // once the server has answered — a failure keeps it for the retry.
+          const r = await api<{ adopted: boolean }>("/onboarding/adopt", { method: "POST", json: draftToServer(draft) });
+          if (r.adopted) drafts.clear();
+        }
+        setMe(await api<MeLite>("/me"));
+      } catch {
+        setLoadError(true);
+      }
+    })();
+  }, [drafts]);
 
   useEffect(() => {
     if (ready && signedIn && !onboardingDone) load();
@@ -994,9 +1173,23 @@ function OnboardingGate() {
       </main>
     );
   }
-  if (!ready || onboardingDone || !signedIn || !me) return <OnboardingRouteLoading />;
+  if (!ready || onboardingDone) return <OnboardingRouteLoading />;
+  if (!signedIn) {
+    return (
+      <OnboardingFlow
+        me={null}
+        guest={{ store: drafts, draft: guestDraft }}
+        next={null}
+        trialPaid={false}
+        onHandOff={() => setHandingOff(true)}
+      />
+    );
+  }
+  if (!me) return <OnboardingRouteLoading />;
   return (
     <OnboardingFlow
+      // Remounted when the visitor's flow hands over to the account's.
+      key="member"
       me={me}
       next={next}
       trialPaid={params.get("trial") === "paid"}

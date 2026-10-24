@@ -1,4 +1,5 @@
 import "server-only";
+import { MIN_PASSWORD_LENGTH, passwordLongEnough } from "../../password-policy";
 import { isPhoneAccountEmail, normalizeIsraeliPhone } from "../../phoneAuth";
 import { refreshCalendarJoinIntent } from "../calendarPreferences";
 import { withUser, withService, withServiceTx } from "../db";
@@ -395,8 +396,8 @@ export const POST_changePassword = route(async ({ principal, request }) => {
   const body = await readJson(request);
   const current = field.string(body, "current_password", { max: 200 });
   const next = field.string(body, "new_password", { max: 200 });
-  if (next.length < 10) {
-    throw problem.validation("New password must be at least 10 characters.", { field: "new_password" });
+  if (!passwordLongEnough(next)) {
+    throw problem.validation(`New password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "new_password" });
   }
 
   // Supabase's updateUser changes the password without proving the caller knows

@@ -32,6 +32,8 @@ const ROUTES = {
   "auth/callback":        ["api/auth", { GET: "GET_callback" }],
   "me":                   ["api/auth", { GET: "GET_me" }],
   "onboarding":           ["api/auth", { POST: "POST_onboarding" }],
+  // A visitor's pre-sign-up answers, adopted only onto an account with no progress.
+  "onboarding/adopt":     ["api/auth", { POST: "POST_onboardingAdopt" }],
   "tour":                 ["api/auth", { POST: "POST_tourDone" }],
   // Two-step verification, §20. publicRoute: reachable at aal1, before the code.
   "auth/mfa":             ["api/mfa", { GET: "GET_mfa" }],
