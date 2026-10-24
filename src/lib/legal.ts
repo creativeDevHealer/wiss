@@ -343,6 +343,20 @@ export function storageInventory(supabaseUrl?: string | null, locale: Locale = "
       category: "necessary",
     },
     {
+      name: "_fbp, _fbc",
+      kind: cookie,
+      purpose: locale === "he" ? "שיוך הרשמות וניסיונות למודעות Meta, רק באישור מדידה. ללא תוכן פגישות או פרטי קשר" : "Attributes registrations and trials to Meta ads with measurement consent. No meeting content or contact details",
+      lifetime: locale === "he" ? "90 ימים" : "90 days",
+      category: "marketing",
+    },
+    {
+      name: "wiss_registration",
+      kind: cookie,
+      purpose: locale === "he" ? "סימון הרשמה חדשה שאושרה בשרת. אינו מעניק הרשאה ואינו נשלח ל-Meta" : "Server-confirmed new registration marker. Grants no access and is not sent to Meta",
+      lifetime: locale === "he" ? "יום אחד" : "1 day",
+      category: "necessary",
+    },
+    {
       name: "wiss.marketing.sent",
       kind: "localStorage",
       purpose: locale === "he" ? "מניעת ספירה חוזרת של הרשמות וניסיונות, רק באישור מדידה. המזהים נשארים בדפדפן" : "Deduplicates registration and trial events with measurement permission. Identifiers stay in the browser",

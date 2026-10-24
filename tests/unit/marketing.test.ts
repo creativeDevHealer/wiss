@@ -27,9 +27,13 @@ test("no image request without consent; approved requests have no referrer and c
   const originals = Object.getOwnPropertyDescriptors(globalThis);
   const storage = new Map<string,string>();
   const images: Array<{src:string;referrerPolicy:string;onload:()=>void;onerror:()=>void}> = [];
-  const documentMock = {cookie:""};
+  const cookieJar = new Map<string, string>();
+  const documentMock = {
+    get cookie() { return [...cookieJar].map(([k,v])=>`${k}=${v}`).join("; "); },
+    set cookie(value: string) { const [pair] = value.split(";"); const split = pair.indexOf("="); cookieJar.set(pair.slice(0,split),pair.slice(split+1)); },
+  };
   Object.defineProperty(globalThis, "document", {configurable:true,value:documentMock});
-  Object.defineProperty(globalThis, "location", {configurable:true,value:{hostname:"app.wiss.co.il"}});
+  Object.defineProperty(globalThis, "location", {configurable:true,value:{hostname:"app.wiss.co.il",search:"?fbclid=real_click_12345&email=private@example.com"}});
   Object.defineProperty(globalThis, "localStorage", {configurable:true,value:{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v)}});
   Object.defineProperty(globalThis, "Image", {configurable:true,value:class {src="";referrerPolicy="";onload=()=>{};onerror=()=>{};constructor(){images.push(this);}}});
   try {
@@ -41,6 +45,10 @@ test("no image request without consent; approved requests have no referrer and c
     assert.equal(images.length, 1);
     assert.equal(images[0].referrerPolicy, "no-referrer");
     assert.equal(images[0].src.includes("account"), false);
+    const trackingUrl = new URL(images[0].src);
+    assert.match(trackingUrl.searchParams.get("fbp")!, /^fb\.1\.\d+\.\d+$/);
+    assert.match(trackingUrl.searchParams.get("fbc")!, /\.real_click_12345$/);
+    assert.equal(images[0].src.includes("private"), false);
     images[0].onload();
     assert.ok(storage.get("wiss.marketing.sent"));
     documentMock.cookie = `wiss_marketing=v1.0.${Math.floor(now/1000)}`;

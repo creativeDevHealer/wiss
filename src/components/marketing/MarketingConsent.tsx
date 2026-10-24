@@ -1,20 +1,33 @@
 "use client";
 
 import Link from "next/link";
+import { api, useStore } from "@/lib/store";
 import { useEffect, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
-import { marketingSnapshot, parseMarketingConsent, subscribeMarketing, writeMarketingConsent, trackMarketing, marketingPage } from "@/lib/marketing";
+import { marketingSnapshot, parseMarketingConsent, subscribeMarketing, writeMarketingConsent, trackMarketing, marketingPage, isConfirmedTrial } from "@/lib/marketing";
 import { useT } from "@/lib/i18n/client";
 
 export function MarketingConsent() {
   const t = useT();
   const he = t.locale === "he";
   const pathname = usePathname() ?? "/";
+  const { signedIn, user } = useStore();
   const raw = useSyncExternalStore(subscribeMarketing, marketingSnapshot, () => "server");
   useEffect(() => {
     if (parseMarketingConsent(raw) === true && marketingPage(pathname)) trackMarketing("PageView", pathname);
   }, [raw, pathname]);
-  const publicEntry = pathname === "/" || pathname === "/register";
+  useEffect(() => {
+    if (!signedIn || parseMarketingConsent(raw) !== true) return;
+    let cancelled = false;
+    void api<{ registration_event?: string | null }>("/me").then((me) => {
+      if (!cancelled && me.registration_event) trackMarketing("CompleteRegistration", "/register", me.registration_event);
+    }).catch(() => {});
+    void api<{ subscription: { status: string; trial_end: string | null } | null }>("/billing/subscription").then(({ subscription }) => {
+      if (!cancelled && isConfirmedTrial(subscription)) trackMarketing("StartTrial", "/onboarding", `${user.id}:${subscription!.trial_end}`);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [raw, signedIn, user.id]);
+  const publicEntry = pathname === "/" || pathname === "/register" || pathname === "/onboarding";
   if (raw === "server" || (!publicEntry || parseMarketingConsent(raw) !== null)) return null;
   const choose = (allow: boolean) => { writeMarketingConsent(allow); };
   return (

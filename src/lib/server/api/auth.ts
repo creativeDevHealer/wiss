@@ -1,5 +1,6 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { confirmedRegistrationEvent } from "../marketingRegistration";
 import { NextResponse } from "next/server";
 import type { EmailOtpType, User } from "@supabase/supabase-js";
 import {
@@ -535,7 +536,8 @@ export async function readMe(db: Db, userId: string) {
 export const GET_me = route(async ({ principal }) => {
   const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
   await syncAccountCookies(me.user, principal.authUserId);
-  return me;
+  const marker = (await cookies()).get("wiss_registration")?.value;
+  return { ...me, registration_event: confirmedRegistrationEvent(principal.userId, me.user?.email_verified === true, marker) };
 });
 
 // ---------------------------------------------------------------------------

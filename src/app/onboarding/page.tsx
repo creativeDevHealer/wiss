@@ -1,6 +1,5 @@
 "use client";
 
-import { trackMarketing } from "@/lib/marketing";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { OnboardingRouteLoading } from "@/components/skeletons/routes";
@@ -507,7 +506,6 @@ function OnboardingFlow({
         ...(a.company_description.trim() ? { company_description: a.company_description.trim() } : {}),
       },
     });
-    trackMarketing("CompleteRegistration", "/onboarding", store.user.id);
     // Onboarding is already complete here, so a failure must not strand the
     // person on this screen: the prompt will simply ask later.
     await api("/onboarding/plan-choice", { method: "POST", json: { choice } }).catch(() => {});

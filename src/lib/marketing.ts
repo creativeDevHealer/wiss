@@ -29,9 +29,30 @@ export function writeMarketingConsent(allow: boolean): void {
   if (!allow) {
     sent.clear();
     try { localStorage.removeItem("wiss.marketing.sent"); } catch { /* blocked storage */ }
+    for (const name of ["_fbp", "_fbc"]) document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax${domain}`;
   }
   window.dispatchEvent(new Event(MARKETING_CHANGED));
 }
+/** Consent-gated attribution, shared between the landing and app subdomains. */
+export function marketingAttribution(): { fbp?: string; fbc?: string } {
+  if (!marketingAllowed() || !/^(app\.|www\.)?wiss\.co\.il$/.test(location.hostname)) return {};
+  const set = (name: string, value: string) => {
+    document.cookie = `${name}=${value}; Path=/; Domain=wiss.co.il; Max-Age=7776000; SameSite=Lax; Secure`;
+  };
+  let fbp = readCookie(document.cookie, "_fbp");
+  if (!/^fb\.1\.\d+\.\d+$/.test(fbp ?? "")) {
+    fbp = `fb.1.${Date.now()}.${Math.floor(Math.random() * 2147483647)}`;
+    set("_fbp", fbp);
+  }
+  let fbc = readCookie(document.cookie, "_fbc");
+  const click = new URLSearchParams(location.search ?? "").get("fbclid");
+  if (click && /^[A-Za-z0-9_-]{5,500}$/.test(click) && !fbc?.endsWith(`.${click}`)) {
+    fbc = `fb.1.${Date.now()}.${click}`;
+    set("_fbc", fbc);
+  }
+  return { fbp: fbp!, ...(/^fb\.1\.\d+\.[A-Za-z0-9_-]{5,500}$/.test(fbc ?? "") ? { fbc: fbc! } : {}) };
+}
+
 /** Only public acquisition routes. Query strings, fragments and private meeting paths never leave Wiss. */
 export function marketingPage(pathname: string): string | null {
   return ["/", "/register", "/login", "/onboarding"].includes(pathname) ? pathname : null;
@@ -45,8 +66,10 @@ export function metaEventUrl(event: MarketingEvent, pathname: string, timestamp 
 /** No email, account ID, form values, recordings, transcripts, query strings or referrer. */
 export function trackMarketing(event: MarketingEvent, pathname: string, dedupKey?: string): boolean {
   if (!marketingAllowed() || !/^(app\.|www\.)?wiss\.co\.il$/.test(location.hostname)) return false;
-  const url = metaEventUrl(event, pathname);
-  if (!url) return false;
+  const base = metaEventUrl(event, pathname);
+  if (!base) return false;
+  const url = new URL(base);
+  for (const [name, value] of Object.entries(marketingAttribution())) url.searchParams.set(name, value);
   const key = dedupKey ? `${event}:${dedupKey}` : null;
   let remembered: string[] = [];
   try { remembered = JSON.parse(localStorage.getItem("wiss.marketing.sent") ?? "[]"); if (!Array.isArray(remembered)) remembered = []; } catch { /* blocked */ }
@@ -62,7 +85,7 @@ export function trackMarketing(event: MarketingEvent, pathname: string, dedupKey
     }
   };
   pixel.onerror = () => { pending.delete(pixel); if (key) sent.delete(key); };
-  pixel.src = url;
+  pixel.src = url.toString();
   return true;
 }
 /** The subscription is server-confirmed; a URL marker or checkout click is never a conversion. */
