@@ -1,5 +1,9 @@
-import {dispatchReservationFixture} from "./dispatch-reservation-fixture";
 import "./env/meetstream-bot";
+import { processWhatsappJoinCommand } from "../../src/lib/server/whatsapp-join";
+import { RECORDING_CONSENT_VERSION } from "../../src/lib/recording-consent";
+import type { Db } from "../../src/lib/server/db";
+import { env } from "../../src/lib/server/env";
+import {dispatchReservationFixture} from "./dispatch-reservation-fixture";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
@@ -95,7 +99,7 @@ const notFound = (err: unknown) => err instanceof ProblemError && err.status ===
 const refused = (err: unknown) =>
   notFound(err) || (err instanceof ProblemError && err.status === 403 && err.meta?.code === "not_owner");
 const message = (overrides: Partial<Parameters<typeof botJoinMessage>[0]> = {}) => botJoinMessage({
-  sessionId: SESSION, language: "en",
+  sessionId: SESSION, language: "en", assistantEnabled: true,
   appUrl: "https://wiss.example.com", ...overrides,
 });
 
@@ -365,9 +369,9 @@ test("dispatch preserves the owner-only invitation and respects the plan's video
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{
         ...row, status: "dispatching", owner_display_name: "Adir Cohen", features: { ...row.features, video },
       }];
-      if (sql.includes("select ui_locale from app.users")) {
-        assert.deepEqual(params, [OWNER]);
-        return [{ ui_locale: "en" }];
+      if (sql.includes("select u.ui_locale, p.features from app.users")) {
+        assert.deepEqual(params, [OWNER, row.workspace_id]);
+        return [{ ui_locale: "en", features: { assistant: true } }];
       }
       if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
       throw new Error(`Unexpected query: ${sql}`);
@@ -392,9 +396,9 @@ test("the meeting chat message is in the owner's interface language, Hebrew by d
   for (const [locale, expected] of [["he", "פתיחת העוזר בזמן אמת"], [null, "פתיחת העוזר בזמן אמת"], ["en", "Open the live assistant"]] as const) {
     await withDatabase((sql, params) => {
       if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-      if (sql.includes("select ui_locale from app.users")) {
-        assert.deepEqual(params, [OWNER]);
-        return [{ announce: null, ui_locale: locale }];
+      if (sql.includes("select u.ui_locale, p.features from app.users")) {
+        assert.deepEqual(params, [OWNER, row.workspace_id]);
+        return [{ announce: null, ui_locale: locale, features: { assistant: true } }];
       }
       if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
       throw new Error(`Unexpected query: ${sql}`);
@@ -416,7 +420,7 @@ test("a rejected live configuration still transitions to joining with the live f
   let joined = false;
   await withDatabase((sql, params) => {
     if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching" }];
-    if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
+    if (sql.includes("select u.ui_locale, p.features from app.users")) return [{ announce: true, ui_locale: "en", features: { assistant: true } }];
     if (sql.startsWith("update app.sessions")) {
       assert.deepEqual(params, [SESSION, ["dispatching"], "joining", row.external_bot_id, false]);
       assert.match(sql, /live_transcript_enabled = \$5/);
@@ -490,7 +494,7 @@ test("bots without a native message also wait for chat readiness after admission
       return [{}];
     }
     if (sql.includes("from app.users u")) return [];
-    if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
+    if (sql.includes("select u.ui_locale, p.features from app.users")) return [{ announce: true, ui_locale: "en", features: { assistant: true } }];
     throw new Error(`Unexpected query: ${sql}`);
   }, async () => {
     await withFetch([], async (mock) => {
@@ -543,7 +547,7 @@ function announcementRows(sql: string, params: readonly unknown[]) {
     assert.deepEqual(params, [SESSION, WORKSPACE]);
     return [{ ...row, status: "capturing" }];
   }
-  if (sql.includes("select ui_locale from app.users")) return [{ announce: true, ui_locale: "en" }];
+  if (sql.includes("select u.ui_locale, p.features from app.users")) return [{ announce: true, ui_locale: "en", features: { assistant: true } }];
   throw new Error(`Unexpected query: ${sql}`);
 }
 
@@ -916,5 +920,55 @@ test("the invitation stays readable where the chat drops line breaks: sentences 
     const flattened = message({ language })!.replace(/\n/g, "");
     assert.equal(/[.:][^\s]/.test(flattened.replace(/https:\/\/\S+/g, "")), false, `${language}: a sentence runs into the next`);
     assert.equal(flattened.match(/https:\/\/\S+/)![0], INVITE, `${language}: the link ends where it should`);
+  }
+});
+
+
+test("dispatch sends a usable meeting page when the plan or session disables the assistant", async () => {
+  const job: JobRow = { id: 1, queue: QUEUES.captureDispatch, payload: { session_id: SESSION }, idempotency_key: "plan-link-test", attempts: 1, max_attempts: 3 };
+  for (const [entitled, enabled] of [[false, true], [true, false], [false, false]]) {
+    await withDatabase((sql) => {
+      if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, status: "dispatching", assistant_enabled: enabled, features: { ...row.features, assistant: entitled } }];
+      if (sql.includes("select u.ui_locale, p.features")) return [{ ui_locale: "he", features: { assistant: entitled } }];
+      if (sql.startsWith("update app.sessions")) return [{ ...row, status: "joining" }];
+      throw new Error(`Unexpected query: ${sql}`);
+    }, async () => {
+      await withFetch([
+        { method: "POST", url: "https://api.meetstream.ai/api/v1/bots/create_bot", response: { status: 201, json: { bot_id: BOT_ID, meeting_url: row.join_url } } },
+      ], async (mock) => {
+        const result = await captureHandlers[QUEUES.captureDispatch].run(job.payload, job);
+        assert.ok(result);
+        const text = String(jsonBody(mock.calls[0]).bot_message);
+        assert.match(text, /פתיחת עמוד הפגישה בחשבון שלכם/);
+        assert.ok(text.endsWith(`/meetings/${SESSION}`));
+        assert.ok(!text.includes("/live/"));
+      });
+    });
+  }
+});
+
+test("WhatsApp replies respect both plan entitlement and a reused session's assistant setting", async (t) => {
+  t.mock.getter(env, "authSecret", () => "test-phone-lookup-secret-not-production");
+  for (const [entitled, enabled] of [[false, false], [false, true], [true, false], [true, true]]) {
+    const db = {
+      async query(sql: string) {
+        if (sql.includes("select id, status, join_url")) return { rows: [{ id: SESSION, status: "capturing", join_url: row.join_url, assistant_enabled: enabled }], rowCount: 1 };
+        if (sql.includes("pg_advisory_xact_lock")) return { rows: [], rowCount: 0 };
+        throw new Error(`Unexpected query: ${sql}`);
+      },
+      async one(sql: string) {
+        if (sql.includes("count(*)::int")) return { n: 1 };
+        throw new Error(`Unexpected query: ${sql}`);
+      },
+      async maybe(sql: string) {
+        if (sql.includes("app.whatsapp_join_bindings")) return { user_id: OWNER, workspace_id: WORKSPACE };
+        if (sql.includes("p.max_session_seconds,p.features")) return { max_session_seconds: 3600, features: { assistant: entitled }, language: "he", verified: true, consent: RECORDING_CONSENT_VERSION, accepted: new Date() };
+        throw new Error(`Unexpected query: ${sql}`);
+      },
+    } as unknown as Db;
+    const result = await processWhatsappJoinCommand(db, "test-event", "+972500000001", row.join_url!);
+    const expectedPath = entitled && enabled ? `/live/${SESSION}/float` : `/meetings/${SESSION}`;
+    assert.ok(result.reply.endsWith(`${env.appUrl}${expectedPath}`), result.reply);
+    assert.ok(result.reply.includes(entitled && enabled ? "העוזר בזמן אמת" : "עמוד הפגישה"));
   }
 });

@@ -244,9 +244,9 @@ test("sending a bot by link reuses the owner's live session for the same meeting
   const seen: { sql: string; params: readonly unknown[] }[] = [];
   const rows = [
     { id: EARLIER, status: "capturing", join_url: "https://zoom.us/j/99999999999" },
-    { id: SESSION, status: "joining", join_url: "https://zoom.us/j/81234567890" },
+    { id: SESSION, status: "joining", assistant_enabled: true, join_url: "https://zoom.us/j/81234567890" },
   ];
-  assert.deepEqual(await findLiveBotSession(fakeDb(rows, seen), OWNER, parsed.target), { id: SESSION, status: "joining" });
+  assert.deepEqual(await findLiveBotSession(fakeDb(rows, seen), OWNER, parsed.target), { id: SESSION, status: "joining", assistant_enabled: true });
   // Only this owner's sessions are read: another account may send its own bot.
   assert.deepEqual(seen[0].params, [OWNER, null]);
   assert.match(seen[0].sql, /where owner_user_id = \$1 and source = 'bot'/);

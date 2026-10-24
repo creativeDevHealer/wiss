@@ -164,12 +164,19 @@ export function botJoinMessage(input: {
   sessionId: string;
   language: "he" | "en";
   appUrl: string;
+  assistantEnabled: boolean;
 }): string | null {
   try {
-    const url = new URL(`/live/${encodeURIComponent(input.sessionId)}/float`, input.appUrl);
+    const path = input.assistantEnabled
+      ? `/live/${encodeURIComponent(input.sessionId)}/float`
+      : `/meetings/${encodeURIComponent(input.sessionId)}`;
+    const url = new URL(path, input.appUrl);
     // Local development URLs are not reachable by meeting participants.
     if (url.protocol === "https:" && !url.username && !url.password) {
       // Keep the link last and on the same line: Teams can strip line breaks.
+      if (!input.assistantEnabled) return input.language === "en"
+        ? `Open the meeting in your account: ${url.href}`
+        : `פתיחת עמוד הפגישה בחשבון שלכם: ${url.href}`;
       return input.language === "en"
         ? `Open the live assistant: ${url.href}`
         : `פתיחת העוזר בזמן אמת: ${url.href}`;
@@ -182,15 +189,19 @@ async function joinMessageForSession(session: SessionRow): Promise<string | null
   // Use the owner's interface language, Hebrew by default, not the transcript language.
   const pref = await withService((db) =>
     // Tenant predicate: only the session owner's preferences.
-    db.maybe<{ ui_locale: string | null }>(
-      `select ui_locale from app.users where id = $1`,
-      [session.owner_user_id],
+    db.maybe<{ ui_locale: string | null; features: Record<string, boolean> | null }>(
+      `select u.ui_locale, p.features from app.users u
+       join app.workspaces w on w.id = $2 and w.deleted_at is null
+       join app.plans p on p.code = w.plan_code
+       where u.id = $1 and u.deleted_at is null`,
+      [session.owner_user_id, session.workspace_id],
     ),
   );
   return botJoinMessage({
     sessionId: session.id,
     language: pref?.ui_locale === "en" ? "en" : "he",
     appUrl: env.appUrl,
+    assistantEnabled: !!session.assistant_enabled && !!pref?.features?.assistant,
   });
 }
 
@@ -214,7 +225,7 @@ const announceJoin: Handler = async (payload) => {
   const text = await joinMessageForSession(session);
   if (!text) return { skipped: "no_public_link" };
   // Match the session's link even if the provider reformats the surrounding notice.
-  const destination = text.match(/https:\/\/\S+\/live\/\S+\/float/)?.[0] ?? text;
+  const destination = text.match(/https:\/\/\S+/)?.[0] ?? text;
   const observed = await adapter.hasChatMessage?.(session.external_bot_id, destination);
   const fields = { session_id: session.id, provider: adapter.name };
   if (observed === true) {
