@@ -29,7 +29,7 @@ import { hmacHex, safeEqual } from "../crypto";
 import { BUCKETS, signRead } from "../storage";
 import { LOCALE_COOKIE, isLocale } from "../../i18n/config";
 import { refreshCalendarJoinIntent } from "../calendarPreferences";
-import { MIN_PASSWORD_LENGTH, passwordLongEnough } from "../../password-policy";
+import { MIN_PASSWORD_LENGTH, passwordLongEnough, passwordFailureCode } from "../../password-policy";
 import { ONBOARDING_TRIAL_STEP } from "../../onboarding-steps";
 
 /** Authentication and first-run endpoints. §16, §20, FR-AUTH-*, FR-ONB-* */
@@ -141,7 +141,7 @@ export const POST_register = publicRoute(
     // The same rule the identity provider enforces (password-policy.ts), so
     // a refusal is ours, in our words, before the provider is asked.
     if (!passwordLongEnough(password)) {
-      throw problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password" });
+      throw problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password", code: "password_too_short" });
     }
     // A visitor who answered the onboarding questions before signing up:
     // the answers travel with the account (user metadata), so a confirmation
@@ -460,7 +460,7 @@ export const POST_resetConfirm = publicRoute(
     const body = await readJson(request);
     const password = field.string(body, "password", { max: 200 });
     if (!passwordLongEnough(password)) {
-      throw problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password" });
+      throw problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password", code: "password_too_short" });
     }
     if (!principal?.authUserId || !(await recoveryCookieValid(principal.authUserId))) {
       throw problem.validation("This reset link is invalid or has expired.", { code: "reset_link_invalid" });
@@ -493,7 +493,7 @@ export const POST_resetConfirm = publicRoute(
  * The wire contract does not change because the identity provider did: clients
  * localise from a stable `code`, so the codes must keep meaning what they meant.
  */
-function fromSupabase(error: { message: string; status?: number; code?: string }, email?: string) {
+function fromSupabase(error: { message: string; status?: number; code?: string; reasons?: string[] }, email?: string) {
   const code = error.code ?? "";
   if (code === "user_already_exists" || (error.status === 422 && /already/i.test(error.message))) {
     return problem.conflict("An account with that address already exists.", { field: "email" });
@@ -512,13 +512,15 @@ function fromSupabase(error: { message: string; status?: number; code?: string }
     return new ProblemError("account_deleted", "This account is scheduled for deletion.");
   }
   if (error.status === 429 || /rate limit/i.test(code)) return problem.rateLimited(60);
+  if (code === "weak_password") {
+    return problem.validation("Please choose a different password.", {
+      field: "password", code: passwordFailureCode(error),
+    });
+  }
   if (code === "invalid_credentials" || error.status === 400) {
     // Identical for an unknown address and a wrong password: a distinguishable
     // response is an account enumeration oracle.
     return problem.validation("Email or password is incorrect.", { field: "password", code: "invalid_credentials" });
-  }
-  if (code === "weak_password" || (/password/i.test(error.message) && error.status === 422)) {
-    return problem.validation(`password must be at least ${MIN_PASSWORD_LENGTH} characters.`, { field: "password" });
   }
   if (code === "same_password") {
     return problem.validation("The new password must differ from the old one.", {
