@@ -60,12 +60,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // code runs. RTL stays the default (ADR-06); LTR is the English locale.
   const { t, locale } = await getT();
   return (
-    <html lang={locale} dir={dirFor(locale)} className={talent.variable} suppressHydrationWarning>
+    <html data-theme="light" lang={locale} dir={dirFor(locale)} className={talent.variable} suppressHydrationWarning>
       <head>
         {/* Apply the stored theme before first paint so the page never flashes. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var t=localStorage.getItem('wiss.theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}`,
+            __html: `try{var t=localStorage.getItem('wiss.theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);else if(t==='system')document.documentElement.removeAttribute('data-theme');}catch(e){}`,
           }}
         />
       </head>

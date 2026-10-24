@@ -115,6 +115,9 @@ export function LandingFooter() {
                 {t(`landing.footer.${key}` as TKey)}
               </Link>
             ))}
+            <a href="mailto:office@dply.co" className="rounded text-[0.875rem] text-[var(--landing-quiet)] transition-colors hover:text-[var(--landing-ink)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)]">
+              {t.locale === "he" ? "תמיכה במייל" : "Email support"} · <bdi>office@dply.co</bdi>
+            </a>
             {/* NFR-044: the storage choice is reachable from every page. */}
             <button
               type="button"

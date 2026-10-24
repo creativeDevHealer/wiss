@@ -42,7 +42,12 @@ export function WhatsappJoinCard() {
   if (state && !state.available) return null;
   const connected = state?.connected && state.current_workspace;
   return <SettingsCard title={he ? "צירוף בוט דרך WhatsApp" : "Invite Wiss from WhatsApp"}
-    subtitle={he ? "שולחים קישור ל־Zoom, Meet או Teams והבוט מצטרף. העוזר נפתח מהקישור בתשובה, בהתאם למסלול." : "Send a Zoom, Meet or Teams link to invite Wiss. Open the assistant from its reply, where included in your plan."}>
+    subtitle={he ? "מחברים את המספר שלכם פעם אחת, ואז שולחים לוויס קישור לפגישה בוואטסאפ." : "Send a Zoom, Meet or Teams link to invite Wiss. Open the assistant from its reply, where included in your plan."}>
+    <ol className="mt-3 list-inside list-decimal space-y-1 text-sm text-[var(--muted)]">
+      <li>{he ? "לוחצים על חיבור ושולחים את ההודעה המוכנה בוואטסאפ." : "Connect, then send the prepared message in WhatsApp."}</li>
+      <li>{he ? "אחרי אישור החיבור, שולחים באותה שיחה קישור ל־Zoom, Meet או Teams." : "After confirmation, send a Zoom, Meet or Teams link in the same chat."}</li>
+      <li>{he ? "הבוט מצטרף מיד. אם יש חדר המתנה, מאשרים לו להיכנס." : "Wiss joins immediately. Admit the bot if there is a waiting room."}</li>
+    </ol>
     <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
       {connected ? <>
         <span>{he ? "מחובר" : "Connected"} · <bdi>{state.phone_masked}</bdi></span>
