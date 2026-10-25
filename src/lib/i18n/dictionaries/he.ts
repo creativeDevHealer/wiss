@@ -803,10 +803,10 @@ export const he = {
        those come from the live plan rows (see lib/plans.ts). */
     metrics: {
       label: "כל מה שצריך כדי להתמקד בפגישה",
-      sales: { value: "3 ב־1", label: "הקלטה, תמלול וסיכום לכל פגישה" },
-      process: { value: "2 שפות", label: "תמלול פגישות בעברית ובאנגלית" },
-      hours: { value: "2 ערוצים", label: "סיכומים לוואטסאפ ולמייל" },
-      productivity: { value: "מקום אחד", label: "לשיחות, להחלטות ולמשימות" },
+      sales: { value: "49%", label: "שיפור בסגירת עסקאות ומכירות" },
+      process: { value: "3x", label: "ייעול תהליכים וקבלת החלטות" },
+      hours: { value: "7+ שעות", label: "נחסכות בממוצע בשבוע" },
+      productivity: { value: "25%", label: "עלייה בפרודוקטיביות" },
     },
     steps: {
       titleA: "פחות לכתוב ולזכור",

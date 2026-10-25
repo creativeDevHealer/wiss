@@ -799,10 +799,10 @@ export const en: Mirror<typeof he> = {
     },
     metrics: {
       label: "Everything you need to focus on the meeting",
-      sales: { value: "3 in 1", label: "recording, transcript and meeting summary" },
-      process: { value: "2 languages", label: "transcripts in Hebrew and English" },
-      hours: { value: "2 channels", label: "summaries in WhatsApp and email" },
-      productivity: { value: "One place", label: "for conversations, decisions and tasks" },
+      sales: { value: "49%", label: "improvement in closing deals and sales" },
+      process: { value: "3x", label: "more efficient processes and decision-making" },
+      hours: { value: "7+ hours", label: "saved on average each week" },
+      productivity: { value: "25%", label: "increase in productivity" },
     },
     steps: {
       titleA: "Less note-taking",
