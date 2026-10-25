@@ -42,7 +42,10 @@
 }
 .scene { border-radius: 24px; filter: drop-shadow(0 20px 40px rgba(0,0,0,.22)); }
 :global([data-theme="dark"]) .scene {
-  background: rgba(213,228,255,.06);
+  /* Some original illustrations contain baked-in dark captions. Keep a light
+     matte inside their frame so those captions remain readable in dark mode. */
+  background: #e7effa;
+  padding: 12px;
   border: 1px solid rgba(192,214,255,.23);
   box-shadow: 0 0 48px rgba(90,133,240,.12);
 }
