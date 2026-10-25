@@ -29,7 +29,7 @@ import {
 import type { AppUser, AssistantProfile, IntegrationKind } from "./types";
 import { canStore } from "./consent";
 import { usePathname } from "next/navigation";
-import { isLightEntry } from "./entry-theme";
+import { entryTheme } from "./entry-theme";
 import { toE164 } from "./phone";
 
 export {
@@ -484,8 +484,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     // Reapply on client navigation and before paint, even after /me loads a
     // saved dark/system preference. Do not overwrite the account preference.
-    if (isLightEntry(pathname)) {
-      document.documentElement.setAttribute("data-theme", "light");
+    const entryPalette = entryTheme(pathname);
+    if (entryPalette) {
+      document.documentElement.setAttribute("data-theme", entryPalette);
       return;
     }
     // Keep the pre-paint preference until the account has loaded.

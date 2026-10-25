@@ -398,9 +398,9 @@ function TrialArt({ quote }: { quote?: TrialDisclosure | null }) {
   const pro = byCode("pro");
   // No made-up figure while the plans load or if they fail: the card says the
   // subscription continues at Pro's price without naming one.
-  const annualMonthly = quote?.per_month_agorot ?? (pro ? planPrice(pro, "annual") : null);
-  const price = formatAgorot(annualMonthly, t.locale);
-  const renewalTerms = isTrialDisclosure(quote) && quote.interval === "annual"
+  const monthlyPrice = quote?.per_month_agorot ?? (pro ? planPrice(pro, "monthly") : null);
+  const price = formatAgorot(monthlyPrice, t.locale);
+  const renewalTerms = isTrialDisclosure(quote) && quote.interval === "monthly"
     ? t("onboarding.trial.how.endBodyWithCharge", {
         price: price ?? "",
         total: formatAgorot(quote.first_charge_agorot, t.locale) ?? "",
@@ -458,8 +458,8 @@ function OnboardingFlow({
     if (step !== "trial") return;
     let active = true;
     setTrialQuote(undefined);
-    api<TrialDisclosure>("/billing/checkout/quote?plan_code=pro&interval=annual")
-      .then((q) => { if (active) setTrialQuote(isTrialDisclosure(q) && q.interval === "annual" ? q : null); })
+    api<TrialDisclosure>("/billing/checkout/quote?plan_code=pro&interval=monthly")
+      .then((q) => { if (active) setTrialQuote(isTrialDisclosure(q) && q.interval === "monthly" ? q : null); })
       .catch(() => { if (active) setTrialQuote(null); });
     return () => { active = false; };
   }, [step]);

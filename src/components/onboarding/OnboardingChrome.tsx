@@ -55,7 +55,7 @@ export function OnboardingLayout({
 }) {
   const t = useT();
   return (
-    <main id="main" className="flex min-h-dvh flex-col lg:flex-row">
+    <main id="main" className={`${styles.shell} flex min-h-dvh flex-col lg:flex-row`}>
       <div className="flex flex-1 items-start justify-center bg-[var(--page)] px-6 py-5 lg:items-center lg:py-12">
         <div className="w-full max-w-[24.5rem]">
           <ProgressRail step={step} total={total} />
@@ -109,7 +109,7 @@ export function ArtImage({ src, priority }: { src: string; priority?: boolean })
       height={700}
       priority={priority}
       sizes="(max-width: 1023px) 240px, 43vw"
-      className="w-[86%] max-w-[46rem] object-contain drop-shadow-[0_24px_48px_rgba(15,23,42,0.16)]"
+      className={`${styles.scene} w-[86%] max-w-[46rem] object-contain`}
     />
   );
 }

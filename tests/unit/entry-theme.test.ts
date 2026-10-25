@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { THEME_BOOT_SCRIPT, isLightEntry } from "../../src/lib/entry-theme";
+import { THEME_BOOT_SCRIPT, isLightEntry, entryTheme } from "../../src/lib/entry-theme";
 
 function boot(pathname: string, preference: string | null, blocked = false) {
   let theme: string | null = "light";
@@ -18,7 +18,7 @@ function boot(pathname: string, preference: string | null, blocked = false) {
 
 describe("Entry screen theme", () => {
   it("opens every entry screen light despite a saved dark/system preference", () => {
-    for (const path of ["/register", "/login", "/onboarding", "/onboarding/"]) {
+    for (const path of ["/register", "/login"]) {
       for (const saved of ["dark", "system", "light", null]) {
         assert.equal(isLightEntry(path), true);
         assert.equal(boot(path, saved), "light");
@@ -34,8 +34,10 @@ describe("Entry screen theme", () => {
     }
   });
   it("stays light when browser storage is blocked", () => {
-    assert.equal(boot("/onboarding", "dark", true), "light");
+    assert.equal(boot("/onboarding", "dark", true), "dark");
     assert.equal(boot("/register", "system", true), "light");
     assert.equal(boot("/dashboard", null, true), "light");
   });
 });
+
+it("keeps onboarding dark regardless of the stored preference", () => { for (const saved of ["dark", "light", "system", null]) { assert.equal(entryTheme("/onboarding"), "dark"); assert.equal(boot("/onboarding", saved), "dark"); } });

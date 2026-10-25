@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { checkoutTarget } from "../../src/lib/checkout";
 import { billingCycleFromQuery } from "../../src/lib/billing-cycle";
 
-test("onboarding and direct checkout links default to annual", () => {
-  assert.deepEqual(checkoutTarget("/checkout?plan=pro"), { plan: "pro", interval: "annual" });
-  assert.equal(billingCycleFromQuery(null), "annual");
+test("onboarding and direct checkout links default to monthly", () => {
+  assert.deepEqual(checkoutTarget("/checkout?plan=pro"), { plan: "pro", interval: "monthly" });
+  assert.equal(billingCycleFromQuery(null), "monthly");
 });
 
 test("an explicit monthly selection survives the checkout handoff", () => {
