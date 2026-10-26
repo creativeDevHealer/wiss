@@ -65,24 +65,24 @@ export function PhoneAuth({ mode, next, acceptedTerms = false, onComplete }: {
     } catch (err) { failure(err, true); }
     finally { locked.current = false; setBusy(false); }
   }
-  if (linked) return <p role="status" className="text-sm text-green-700">{he ? "הטלפון אומת. אפשר להתחבר באמצעות קוד בסמס." : "Phone verified. SMS sign-in is ready."}</p>;
+  if (linked) return <p role="status" className="text-sm text-[var(--color-ok)]">{he ? "הטלפון אומת. אפשר להתחבר באמצעות קוד בסמס." : "Phone verified. SMS sign-in is ready."}</p>;
   return <div className="my-3">
     <button type="button" onClick={() => { setOpen(!open); setError(""); }} aria-expanded={open}
-      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-[#cbd5e1] bg-white px-4 py-3 text-sm font-bold text-[#334155] hover:bg-[#f1f5f9] focus-visible:outline-2 focus-visible:outline-[#4e63f4]">
+      className="flex min-h-12 w-full items-center justify-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm font-medium text-[var(--ink-2)] hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-[#4e63f4]">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4M10 5h4"/></svg>{label}
     </button>
-    {open && <form className="mt-3 space-y-3 rounded-xl bg-[#f4f7ff] p-4" onSubmit={(event) => { event.preventDefault(); void (sentTo ? verify() : send()); }}>
+    {open && <form className="mt-3 space-y-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4" onSubmit={(event) => { event.preventDefault(); void (sentTo ? verify() : send()); }}>
       {error && <AuthAlert>{error}</AuthAlert>}
       {!sentTo ? <>
-        <label className="block text-sm font-semibold text-[#334155]" htmlFor={`sms-phone-${mode}`}>{he ? "מספר הטלפון" : "Phone number"}</label>
+        <label className="block text-sm font-semibold text-[var(--ink-2)]" htmlFor={`sms-phone-${mode}`}>{he ? "מספר הטלפון" : "Phone number"}</label>
         <input id={`sms-phone-${mode}`} type="tel" inputMode="tel" autoComplete="tel" dir="ltr" className="field rounded-xl text-start" placeholder="050-0000000" value={phone} onChange={e => setPhone(e.target.value)} maxLength={24} autoFocus />
         <button type="submit" disabled={busy || !normalizeIsraeliPhone(phone) || wait > 0} className={authSubmitClass(!busy && !!normalizeIsraeliPhone(phone) && wait === 0)}>{busy ? (he ? "שולחים קוד…" : "Sending…") : wait > 0 ? `${he ? "שליחה נוספת בעוד" : "Resend in"} ${wait}` : (he ? "שלחו לי קוד" : "Send me a code")}</button>
       </> : <>
-        <p role="status" className="text-center text-sm text-[#475569]">{he ? "הקוד בדרך אל" : "Code sent to"} <bdi dir="ltr">{sentTo}</bdi></p>
+        <p role="status" className="text-center text-sm text-[var(--ink-2)]">{he ? "הקוד בדרך אל" : "Code sent to"} <bdi dir="ltr">{sentTo}</bdi></p>
         <label className="sr-only" htmlFor={`sms-code-${mode}`}>{he ? "קוד אימות בן שש ספרות" : "Six-digit verification code"}</label>
         <input ref={codeInput} id={`sms-code-${mode}`} type="text" inputMode="numeric" autoComplete="one-time-code" dir="ltr" maxLength={6} className="field rounded-xl text-center text-xl tracking-[.3em]" placeholder="000000" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
         <button type="submit" disabled={busy || !/^\d{6}$/.test(code)} className={authSubmitClass(!busy && /^\d{6}$/.test(code))}>{busy ? (he ? "מאמתים…" : "Verifying…") : (he ? "אימות והמשך" : "Verify and continue")}</button>
-        <div className="flex items-center justify-between gap-2 text-xs text-[#475569]">
+        <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-2)]">
           <button type="button" disabled={busy} onClick={() => { setSentTo(""); setCode(""); setError(""); }} className="underline">{he ? "שינוי מספר" : "Change number"}</button>
           <button type="button" disabled={busy || wait > 0} onClick={() => void send()} className="underline disabled:no-underline">{wait > 0 ? `${he ? "שליחה נוספת בעוד" : "Resend in"} ${wait}` : (he ? "שלחו קוד חדש" : "Resend code")}</button>
         </div>
