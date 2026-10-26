@@ -196,6 +196,7 @@ const FAILURE_HE: Record<string, string> = {
   media_unreadable: "המדיה לא קריאה",
   media_empty: "המדיה ריקה",
   quota_exceeded: "המכסה נגמרה",
+  consent_required: "חסר אישור הקלטה",
   asr_failed: "התמלול נכשל",
   asr_timeout: "התמלול לא הסתיים בזמן",
   llm_failed: "הסיכום נכשל",

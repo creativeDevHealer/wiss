@@ -82,6 +82,7 @@ export const meetingsHe = {
   },
   /** The closed set of failure reasons (TDD §25.1). */
   failure: {
+    consent_required: "נדרש אישור הקלטה. השלימו את האישור בראש המסך לפני הפגישה הבאה.",
     dispatch_timeout: "הבוט לא נשלח בזמן",
     join_timeout: "הבוט לא הצליח להצטרף",
     not_admitted: "הבוט נשאר בחדר ההמתנה",
@@ -973,6 +974,7 @@ export const meetingsEn: Mirror<typeof meetingsHe> = {
     deleted: "Deleted",
   },
   failure: {
+    consent_required: "Recording permission is required. Complete the approval at the top of the screen before your next meeting.",
     dispatch_timeout: "The bot wasn't sent in time",
     join_timeout: "The bot couldn't join the meeting",
     not_admitted: "The bot was never let in from the waiting room",

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { RecordingSetupBanner } from "@/components/capture/RecordingSetupBanner";
 import { Close } from "@/components/icons";
 import { NavSidebar, QuotaBanner } from "./NavSidebar";
 import { UtilityRail } from "./UtilityRail";
@@ -180,6 +181,7 @@ export function AppShell({ children, footer }: { children: ReactNode; footer?: R
         <div className="min-w-0 flex-1">
           {/* FR-BIL-005: the 80% / exhausted quota warning above every application page. */}
           <QuotaBanner />
+          {signedIn && ready ? <RecordingSetupBanner /> : null}
           {children}
         </div>
         {footer}
