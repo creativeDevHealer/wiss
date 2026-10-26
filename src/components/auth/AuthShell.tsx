@@ -82,7 +82,7 @@ export function GoogleButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-[#dfe3ea] bg-white text-[0.875rem] font-medium text-[#0f172a] transition hover:bg-[#f8fafc] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
+      className="flex min-h-12 w-full items-center justify-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-[0.875rem] font-medium text-[var(--ink)] transition hover:bg-[var(--sunken)] focus-visible:outline-2 focus-visible:outline-[var(--color-brand-500)] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
     >
       <span className="grid place-items-center">
         <GoogleG size={19} />
@@ -117,6 +117,6 @@ export function authSubmitClass(enabled: boolean): string {
   return `h-11 w-full rounded-xl border text-[0.9375rem] font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-brand-500)] ${
     enabled
       ? "border-transparent bg-[var(--color-brand-600)] text-white hover:bg-[var(--color-brand-700)]"
-      : "cursor-not-allowed border-[#e2e8f0] bg-[#f1f4f9] text-[#1e293b]"
+      : "cursor-not-allowed border-[var(--line)] bg-[var(--sunken)] text-[var(--muted)]"
   }`;
 }
