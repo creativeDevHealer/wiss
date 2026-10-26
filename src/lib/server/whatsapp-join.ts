@@ -46,7 +46,7 @@ export async function processWhatsappJoinCommand(db: Db, eventId: string, phone:
     await db.query("delete from app.whatsapp_join_bindings where user_id = $1", [challenge.user_id]);
     await db.query(`insert into app.whatsapp_join_bindings (phone_hash,user_id,workspace_id,phone_enc)
       values ($1,$2,$3,$4)`, [hash, challenge.user_id, challenge.workspace_id, encryptSecret(phone)]);
-    return { reply: "הוואטסאפ חובר ל־Wiss ✓\nשלחו כאן קישור ל־Zoom, Google Meet או Teams כדי לצרף את הבוט מיד. יש לוודא את הסכמת המשתתפים להקלטה." };
+    return { reply: "ברוכים הבאים ל־Wiss 👋\nהוואטסאפ שלכם מחובר.\nשלחו כאן קישור ל־Zoom, Google Meet או Teams כדי לצרף את הבוט מיד. יש לוודא את הסכמת המשתתפים להקלטה." };
   }
   if (command.kind === "multiple") return { reply: "נמצאו כמה פגישות. שלחו קישור אחד לפגישה שאליה לצרף את הבוט." };
   const binding = await db.maybe<{ user_id: string; workspace_id: string }>(

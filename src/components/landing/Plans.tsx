@@ -3,7 +3,7 @@
 import { useState } from "react";
 import styles from "./Landing.module.css";
 import { LoadingRegion, Skeleton } from "@/components/ui/Skeleton";
-import { freePlanLines, planCopy, planHighlights, planName } from "@/lib/plans";
+import { planCopy, planHighlights, planName } from "@/lib/plans";
 import { formatAgorot, planPrice, usePlans, type Cycle, type LivePlan } from "@/lib/usePlans";
 import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import { useT } from "@/lib/i18n/client";
@@ -135,20 +135,6 @@ function useCardViews(plans: LivePlan[], cycle: Cycle): CardView[] {
   const t = useT();
   const money = (agorot: number | null) => formatAgorot(agorot, t.locale);
   const views: CardView[] = [];
-
-  const free = plans.find((p) => p.code === "trial");
-  if (free) {
-    views.push({
-      key: "free",
-      name: planName(free.code, free.display_name, t.locale) ?? free.code,
-      price: money(0),
-      period: null,
-      note: t("landing.pricing.free.noCard"),
-      lines: freePlanLines(free, t.locale, "credits"),
-      cta: { label: t("landing.pricing.cta"), href: "/register" },
-      featured: false,
-    });
-  }
 
   for (const plan of plans.filter((p) => !p.is_free)) {
     const perMonth = planPrice(plan, cycle);

@@ -30,6 +30,7 @@ import { BUCKETS, signRead } from "../storage";
 import { LOCALE_COOKIE, isLocale } from "../../i18n/config";
 import { refreshCalendarJoinIntent } from "../calendarPreferences";
 import { MIN_PASSWORD_LENGTH, passwordLongEnough, passwordFailureCode } from "../../password-policy";
+import { requireTrialActivation } from "../trial-activation";
 import { ONBOARDING_TRIAL_STEP } from "../../onboarding-steps";
 
 /** Authentication and first-run endpoints. §16, §20, FR-AUTH-*, FR-ONB-* */
@@ -886,6 +887,7 @@ export async function seedOnboardingFromSignup(userId: string, raw: unknown): Pr
  */
 export const POST_onboarding = route(async ({ principal, request }) => {
   const body = await readJson(request);
+  await withUser(principal.userId, (db) => requireTrialActivation(db, principal.workspaceId));
   const roleKey = typeof body.role_key === "string" && body.role_key in ROLE_SEEDS ? body.role_key : null;
   const companyName = field.optionalString(body, "company_name", { max: 200 }) || null;
   const companyDescription =
@@ -1035,6 +1037,7 @@ export const GET_planChoice = route(async ({ principal }) =>
 export const POST_planChoice = route(async ({ principal, request }) => {
   const body = await readJson(request);
   const choice = field.enum(body, "choice", ["free", "trial"] as const);
+  if (choice === "free") await withUser(principal.userId, (db) => requireTrialActivation(db, principal.workspaceId));
   const row = await withUser(principal.userId, (db) =>
     db.one<{ plan_choice: string; plan_choice_at: string }>(
       `update app.users

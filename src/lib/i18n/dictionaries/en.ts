@@ -900,7 +900,7 @@ export const en: Mirror<typeof he> = {
       title: "Choose your plan",
       creditsPerMonth: "{credits} credits per month",
       sharedCreditsPerMonth: "{credits} credits per month for the whole team",
-      sub: "Start on us — no commitment and no card. Once you see how your meetings change, the professional plan is waiting.",
+      sub: "Start your 7-day trial and let Wiss work for you.",
       cta: "Start free",
       free: { noCard: "No credit card needed" },
     },
@@ -912,8 +912,8 @@ export const en: Mirror<typeof he> = {
         a: "Yes. Meetings are encrypted at rest and in transit, and a meeting stays yours until you choose to share it. Recordings are served only through short-lived signed links, and summaries go to you alone by default. The privacy policy sets out exactly what is kept and for how long.",
       },
       two: {
-        q: "What happens when my free meetings run out?",
-        a: "The free plan includes 5 meetings in total, with no credit card and no monthly renewal. When your allowance runs out, joining new meetings stops until you upgrade. Current plans and prices are shown above.",
+        q: "How does the trial work?",
+        a: "Start with a 7-day trial. Your subscription then renews monthly unless you cancel. Plan and billing details are shown before you confirm.",
       },
       three: {
         q: "Are transcripts and summaries in Hebrew?",

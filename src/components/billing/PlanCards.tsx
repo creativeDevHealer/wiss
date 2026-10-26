@@ -198,7 +198,7 @@ export function PlanCards({
 
   // The trial row is Free. The hidden legacy rows (Basic, the old Free) are not
   // public and never reach this list.
-  const free = plans.find((p) => p.code === "trial") ?? null;
+  const free = current === "trial" ? plans.find((p) => p.code === "trial") ?? null : null;
   const paid = plans.filter((p) => !p.is_free);
 
   return (
