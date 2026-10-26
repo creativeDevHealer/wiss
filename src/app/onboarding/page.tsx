@@ -6,6 +6,7 @@ import { OnboardingRouteLoading } from "@/components/skeletons/routes";
 import { Check, ChevronDown, Mail, WhatsApp } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { isTrialDisclosure, type TrialDisclosure } from "@/lib/trial-disclosure";
+import { useRecordingConsent } from "@/components/capture/ConsentDialog";
 import { Button } from "@/components/ui/Button";
 import { zoomAccountConnectionEnabled } from "@/lib/integration-visibility";
 import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
@@ -429,6 +430,7 @@ function OnboardingFlow({
   const t = useT();
   const router = useRouter();
   const store = useStore();
+  const recordingConsent = useRecordingConsent();
 
   const steps: readonly StepKey[] = guest ? GUEST_STEPS : STEPS;
   const savedStep = guest ? (guest.draft?.step ?? 0) + 1 : (me?.user.onboarding_state?.step ?? 1);
@@ -492,6 +494,7 @@ function OnboardingFlow({
     !guest && (store.integrations[kind]?.connected || !!me?.integrations.some((i) => i.kind === kind && i.connected));
 
   async function connect(kind: "google_calendar" | "zoom" | "microsoft") {
+    if (!(await recordingConsent.ensure())) return;
     setConnecting(kind);
     setConnectError(null);
     // Saved before leaving, so the provider's return lands on this same step.
@@ -705,6 +708,7 @@ function OnboardingFlow({
       art={step === "trial" ? <TrialArt quote={trialQuote} /> : <ArtImage src={ART[step]} priority={index === 0} />}
       artDecorative={step !== "trial"}
     >
+      {recordingConsent.dialog}
       {volatile ? (
         <p role="status" className="mb-4 rounded-lg bg-[var(--color-warn-soft)] px-3 py-2 text-[0.75rem] text-[var(--ink-2)]">
           {t("onboarding.draftVolatile")}

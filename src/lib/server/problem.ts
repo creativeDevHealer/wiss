@@ -21,6 +21,7 @@ import { NextResponse } from "next/server";
 // Session failure codes. Appendix 25.1
 // ---------------------------------------------------------------------------
 export const FAILURE_CODES = {
+  consent_required: { retryable: false, stage: "dispatch" },
   dispatch_timeout: { retryable: true, stage: "dispatch" },
   join_timeout: { retryable: false, stage: "join" },
   not_admitted: { retryable: false, stage: "join" },

@@ -13,7 +13,7 @@ import { log } from "../log";
 import { readLiveSnapshot } from "../live-transcripts";
 import { ownerZoomToken } from "../zoom-tokens";
 import { sha256 } from "../crypto";
-import { RECORDING_CONSENT_VERSION } from "@/lib/recording-consent";
+import { hasCurrentRecordingConsent, RECORDING_CONSENT_VERSION } from "@/lib/recording-consent";
 import { ProblemError, type FailureCode } from "../problem";
 import { chunkKey, MAX_UPLOAD_BYTES } from "../api/capture";
 import type { Handler, HandlerMap } from "./types";
@@ -50,8 +50,9 @@ const dispatchBot: Handler = async (payload) => {
 
   const session = await withService((db) =>
     // Tenant predicate: the primary key. §5.3 rule 3.
-    db.maybe<SessionWithPlan>(
-      `select s.*, p.max_session_seconds as plan_cap, p.features, u.display_name as owner_display_name
+    db.maybe<SessionWithPlan & { recording_consent_accepted_at: Date | null; recording_consent_version: string | null }>(
+      `select s.*, p.max_session_seconds as plan_cap, p.features, u.display_name as owner_display_name,
+              u.recording_consent_accepted_at, u.recording_consent_version
          from app.sessions s
          join app.workspaces w on w.id = s.workspace_id
          join app.plans p on p.code = w.plan_code
@@ -74,6 +75,12 @@ const dispatchBot: Handler = async (payload) => {
     // Tenant predicate: the session's primary key from the job payload.
     const moved = await withServiceTx((db) => transition(db, sessionId, "scheduled", "dispatching"));
     if (!moved) return { skipped: "moved" };
+  }
+
+  // Missing consent is an actionable setup issue, not an exhausted quota.
+  if (!hasCurrentRecordingConsent(session.recording_consent_accepted_at, session.recording_consent_version)) {
+    await failSession(sessionId, "consent_required", "Recording consent must be accepted before a bot can join.");
+    return { failed: "consent_required" };
   }
 
   // Tenant predicate: job sessionId, its workspace, and its active owner membership.

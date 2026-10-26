@@ -39,3 +39,8 @@ export function recordingConsentText(locale: Locale = DEFAULT_LOCALE): Recording
 
 /** The Hebrew wording, for existing imports. */
 export const RECORDING_CONSENT_TEXT: RecordingConsentText = recordingConsentText("he");
+
+/** A timestamp alone does not accept changed recording terms. */
+export function hasCurrentRecordingConsent(acceptedAt: unknown, version: unknown): boolean {
+  return acceptedAt != null && version === RECORDING_CONSENT_VERSION;
+}
