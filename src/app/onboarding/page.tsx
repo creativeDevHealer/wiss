@@ -626,23 +626,10 @@ function OnboardingFlow({
       ? "/settings?tab=integrations"
       : (next ?? "/dashboard");
 
-  /** The free plan: complete, and on to the dashboard (or `next`). */
-  async function finishFree() {
-    setFinishing("free");
-    setFinishError(null);
-    try {
-      await complete("free");
-      router.push(destination());
-    } catch {
-      setFinishError(t("onboarding.trial.finishFailed"));
-      setFinishing(null);
-    }
-  }
-
   /**
    * The Pro trial is paid for here, in the payment dialog over this step.
    * Nothing is completed and nothing moves until it is paid: closed unpaid,
-   * the step stays as it was, with both choices still open. A payment that
+   * the step stays as it was, with the trial offer still open. A payment that
    * leaves the page (a bank redirect) comes back to /onboarding?trial=paid and
    * finishes the same way (`trialPaid`).
    */
@@ -1077,17 +1064,7 @@ function OnboardingFlow({
               <Button block className="min-h-11" disabled={finishing !== null || trialQuote === undefined} onClick={startTrial}>
                 {finishing === "trial" ? t("onboarding.trial.finishing") : t("onboarding.trial.start")}
               </Button>
-              {/* FR-ONB-013: the free path is a full button, not a de-emphasised link. */}
-              <Button
-                block
-                variant="secondary"
-                className="min-h-11"
-                disabled={finishing !== null}
-                onClick={() => void finishFree()}
-              >
-                {finishing === "free" ? t("onboarding.trial.finishing") : t("onboarding.trial.basic")}
-              </Button>
-              <p className="text-[0.75rem] leading-5 text-[var(--muted)]">{t("onboarding.trial.basicNote")}</p>
+
             </div>
             {finishError ? (
               <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">

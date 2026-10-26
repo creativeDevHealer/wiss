@@ -1,4 +1,5 @@
 import "server-only";
+import { requireTrialActivation } from "./trial-activation";
 import { lockWorkspace, withService, withServiceTx, type Db } from "./db";
 import { enqueue, QUEUES } from "./jobs";
 import { notify } from "./notify";
@@ -232,6 +233,7 @@ export async function hold(
   strictBudget = false,
 ): Promise<void> {
   await lockWorkspace(db, workspaceId);
+  await requireTrialActivation(db, workspaceId);
 
   const prior = await sessionEntries(db, workspaceId, sessionId);
   if (prior.consumed) throw problem.validation("A charged session cannot reserve another recording.");
