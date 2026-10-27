@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { api, ApiError, useStore } from "@/lib/store";
 import { useLocale } from "@/lib/i18n/client";
+import { phoneAuthDestination } from "@/lib/phone-auth-navigation";
 import { normalizeIsraeliPhone } from "@/lib/phoneAuth";
 import { AuthAlert, authSubmitClass } from "./AuthShell";
 
@@ -12,6 +13,7 @@ export function PhoneAuth({ mode, next, acceptedTerms = false, onComplete }: {
 }) {
   const he = useLocale() === "he";
   const router = useRouter();
+  const pathname = usePathname();
   const { refresh } = useStore();
   const [open, setOpen] = useState(false);
   const [phone, setPhone] = useState("");
@@ -61,7 +63,12 @@ export function PhoneAuth({ mode, next, acceptedTerms = false, onComplete }: {
       await api(`/auth/phone/${mode === "link" ? "link/verify" : "verify"}`, { method: "POST", json: { phone: sentTo, code } });
       setCode(""); await refresh();
       if (mode === "link") { setLinked(true); onComplete?.(); }
-      else router.push(next || (mode === "signup" ? "/onboarding" : "/dashboard"));
+      else {
+        const destination = phoneAuthDestination(pathname, next, mode);
+        // Onboarding owns the handoff after refresh: it adopts a new account's
+        // draft or redirects an existing member. Do not navigate back over it.
+        if (destination) router.replace(destination);
+      }
     } catch (err) { failure(err, true); }
     finally { locked.current = false; setBusy(false); }
   }
