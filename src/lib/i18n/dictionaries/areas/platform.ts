@@ -240,6 +240,10 @@ export const platformHe = {
       "אחרי {days} ימים: {total} לשנה ({perMonth} לחודש, כולל מע״מ), חיוב ראשון ב־{date} · אפשר לבטל עד אז.",
     priceMonthly: "{total} לחודש (כולל מע״מ) · החיוב הבא ב־{date}.",
     priceAnnual: "{total} לשנה ({perMonth} לחודש, כולל מע״מ) · החיוב הבא ב־{date}.",
+    compactTrialToday: "היום {amount} · {days} ימי ניסיון",
+    compactTrialTerms: "{amount} {cadence} מ־{date}, כולל מע״מ. ביטול עד אז ללא חיוב.",
+    compactTrialFirstCharge: "חיוב ראשון: {first} ב־{date}; בהמשך {amount} {cadence}, כולל מע״מ. ביטול לפני החיוב הראשון ללא חיוב.",
+    compactPaidTerms: "{amount} {cadence}, כולל מע״מ. החידוש הבא ב־{date}; אפשר לבטל חידוש בהגדרות.",
     cancelDisclosure: "תנאי ביטול והחזר",
     promise: {
       noChargeTrial: "לא יבוצע חיוב בתקופת הניסיון",
@@ -1223,6 +1227,10 @@ export const platformEn: Mirror<typeof platformHe> = {
       "After {days} days: {total} a year ({perMonth} a month, VAT included), first charge on {date} · cancel any time before then.",
     priceMonthly: "{total} a month (VAT included) · next charge on {date}.",
     priceAnnual: "{total} a year ({perMonth} a month, VAT included) · next charge on {date}.",
+    compactTrialToday: "{amount} today · {days}-day trial",
+    compactTrialTerms: "{amount} {cadence} from {date}, VAT included. Cancel before then at no charge.",
+    compactTrialFirstCharge: "First charge: {first} on {date}; then {amount} {cadence}, VAT included. Cancel before the first charge at no cost.",
+    compactPaidTerms: "{amount} {cadence}, VAT included. Next renewal: {date}; cancel renewal in settings.",
     cancelDisclosure: "Cancellation and refunds",
     promise: {
       noChargeTrial: "Nothing is charged during the trial",
