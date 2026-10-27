@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { OnboardingRouteLoading } from "@/components/skeletons/routes";
-import { Check, ChevronDown, Mail, WhatsApp } from "@/components/icons";
+import { Check, ChevronDown, Mail, WhatsApp, ShieldTick } from "@/components/icons";
 import { ArtImage, HowItWorksCard, OnboardingLayout, TOTAL_STEPS } from "@/components/onboarding/OnboardingChrome";
 import { isTrialDisclosure, type TrialDisclosure } from "@/lib/trial-disclosure";
 import { useRecordingConsent } from "@/components/capture/ConsentDialog";
@@ -1047,32 +1047,38 @@ function OnboardingFlow({
       )}
 
       {step === "trial" && (
-        <div className="space-y-5 text-center">
+        <div className="space-y-6 text-center" data-trial-offer>
           <div className="flex justify-center">
             <BrandLockup size={58} />
           </div>
           {isTrialDisclosure(trialQuote) ? (
-            <span className="inline-flex rounded-full bg-[var(--tint-brand)] px-3 py-1 text-[0.75rem] font-bold text-[var(--accent-brand)]">
+            <span className="inline-flex rounded-full border border-[var(--line)] bg-[var(--tint-brand)] px-4 py-1.5 text-[0.8125rem] font-bold text-[var(--accent-brand)]">
               {t("onboarding.trial.badge", { days: trialQuote.trial_days ?? 7 })}
             </span>
           ) : null}
           <Heading focus={moved} title={t("onboarding.trial.title")} sub={t("onboarding.trial.sub")} />
-          <div className="space-y-5 px-5">
-            <ul className="space-y-2.5 text-start">
+          <div className="space-y-4">
+            <ul className="divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 text-start">
               {TRIAL_FEATURES.map((f) => (
-                <li key={f} className="flex items-center gap-2.5 text-[0.875rem] leading-5 text-[var(--ink)]">
-                  <Check size={17} variant="Bold" className="shrink-0 text-[var(--color-brand-300)]" />
+                <li key={f} className="flex items-center gap-3 py-3.5 text-[0.875rem] leading-6 text-[var(--ink)]">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--tint-brand)]"><Check size={17} variant="Bold" className="text-[var(--accent-brand)]" aria-hidden="true" /></span>
                   {t(`onboarding.trial.features.${f}` as TKey)}
                 </li>
               ))}
             </ul>
             <div className="space-y-2">
-              <Button block className="min-h-11" disabled={finishing !== null || trialQuote === undefined} onClick={startTrial}>
+              <Button block size="lg" className="min-h-14" disabled={finishing !== null || trialQuote === undefined} onClick={startTrial}>
                 {finishing === "trial" ? t("onboarding.trial.finishing") : t("onboarding.trial.start")}
               </Button>
             </div>
-            <TrialCancellationAssurance />
-            <RefundAssurance />
+            <div className="space-y-3">
+              <TrialCancellationAssurance />
+              <RefundAssurance />
+            </div>
+            <p className="flex items-center justify-center gap-2 text-[0.75rem] leading-5 text-[var(--muted)]">
+              <ShieldTick size={16} className="shrink-0" aria-hidden="true" />
+              {t("onboarding.trial.features.security")}
+            </p>
             {finishError ? (
               <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
                 {finishError}
