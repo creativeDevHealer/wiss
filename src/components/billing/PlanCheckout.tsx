@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { preconnect } from "react-dom";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { closeCheckout, returnPathOf } from "@/lib/checkout";
@@ -86,6 +87,46 @@ const LOAD_ERROR: Record<LoadError, TKey> = {
   failed: "plat.checkout.loadFailed",
 };
 
+const quotePath = (plan: string, interval: Cycle) =>
+  `/billing/checkout/quote?plan_code=${encodeURIComponent(plan)}&interval=${interval}`;
+
+/**
+ * A quote the screen behind the dialog fetched moments ago (onboarding's
+ * trial step shows its terms from it) is reused once when the dialog opens,
+ * so opening does not wait on the same request again. Older than this, the
+ * dialog asks afresh; either way the server re-checks every figure when it
+ * opens the checkout.
+ */
+const QUOTE_REUSE_MS = 5 * 60_000;
+const recentQuotes = new Map<string, { at: number; quote: Promise<unknown> }>();
+
+/**
+ * GET /billing/checkout/quote for a screen that may open the dialog next,
+ * kept for it. Stripe.js starts loading at the same time, so the payment
+ * form does not wait for the script after the press.
+ */
+export function prefetchCheckoutQuote<T>(plan: string, interval: Cycle, locale: "he" | "en"): Promise<T> {
+  const id = `${plan}:${interval}`;
+  const quote = api<T>(quotePath(plan, interval));
+  recentQuotes.set(id, { at: Date.now(), quote });
+  quote.catch(() => {
+    if (recentQuotes.get(id)?.quote === quote) recentQuotes.delete(id);
+  });
+  const publishableKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
+  if (publishableKey) {
+    preconnect("https://api.stripe.com", { crossOrigin: "anonymous" });
+    stripeFor(publishableKey, locale).catch(() => {});
+  }
+  return quote;
+}
+
+function takeRecentQuote(plan: string, interval: Cycle): Promise<Quote> | null {
+  const id = `${plan}:${interval}`;
+  const hit = recentQuotes.get(id);
+  recentQuotes.delete(id);
+  return hit && Date.now() - hit.at < QUOTE_REUSE_MS ? (hit.quote as Promise<Quote>) : null;
+}
+
 /** What a finished checkout reports: paid for a new subscription, or the plan switched. */
 export type PlanCheckoutDone = { kind: "paid" | "changed"; planName: string };
 
@@ -128,7 +169,7 @@ export function PlanCheckout({
   const load = useCallback(() => {
     setQuote(undefined);
     setLoadError(null);
-    api<Quote>(`/billing/checkout/quote?plan_code=${encodeURIComponent(code)}&interval=${interval}`)
+    (takeRecentQuote(code, interval) ?? api<Quote>(quotePath(code, interval)))
       .then(setQuote)
       .catch((err) => {
         setQuote(null);
