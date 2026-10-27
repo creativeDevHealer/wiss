@@ -57,7 +57,7 @@ export function OnboardingLayout({
   return (
     <main id="main" className={`${styles.shell} flex min-h-dvh flex-col lg:flex-row`}>
       <div className="flex flex-1 items-start justify-center bg-[var(--page)] px-6 py-5 lg:items-center lg:py-12">
-        <div className="w-full max-w-[24.5rem]">
+        <div className={`w-full ${artDecorative ? "max-w-[24.5rem]" : "max-w-[29rem]"}`}>
           <ProgressRail step={step} total={total} />
 
           <div className="mt-7 flex items-center justify-between">

@@ -349,9 +349,9 @@ export const en: Mirror<typeof he> = {
       skip: "Skip",
     },
     trial: {
-      title: "Start a 7-day Pro trial",
+      title: "7 days to try Wiss Pro",
       badge: "{days} days free · ₪0 today",
-      sub: "Be present in the conversation. We handle the recording, transcript, summary and action items.",
+      sub: "Be present. We handle the recording, transcript and summary.",
       features: {
         meeting: "Recordings and Hebrew transcripts with speaker identification",
         insights: "An AI Whisperer during the call, summaries and actions after",
@@ -362,7 +362,7 @@ export const en: Mirror<typeof he> = {
         delivery: "Summaries delivered to WhatsApp and email",
         security: "Protected recordings. You control sharing.",
       },
-      start: "Start the free trial",
+      start: "Start 7 days free",
       basic: "Continue with the basic plan",
       basicNote: "5 free meetings with recordings, transcription and smart summaries.",
       finishing: "Saving…",
