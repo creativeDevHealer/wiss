@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Check, ShieldTick } from "@/components/icons";
 import { useT } from "@/lib/i18n/client";
 
-/** The same refund promise on the offer and payment screens. */
+/** The refund promise on the offer pages (/pricing, onboarding's trial step); the dialogs leave it out. */
 export function RefundAssurance({ className = "" }: { className?: string }) {
   const t = useT();
   return (
