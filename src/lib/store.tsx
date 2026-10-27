@@ -428,11 +428,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // All five first-paint requests at once. /me used to go first and the
       // other four waited on it, though none needs its answer and each one
       // authenticates on its own — two full stages where one will do. The name
-      // and plan still appear the moment /me lands (`hydrated`); `ready` waits
-      // for everything.
+      // and onboarding can proceed as soon as /me lands. Dashboard data must
+      // never keep an authenticated visitor behind the onboarding skeleton.
       const me = api<MePayload>("/me").then((payload) => {
         setSignedIn(true);
         setState((s) => ({ ...s, ...mapMe(payload, s), hydrated: true }));
+        setReady(true);
       });
       await Promise.all([me, loadSessions()]);
     } catch (err) {
