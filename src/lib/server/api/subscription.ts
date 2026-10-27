@@ -809,14 +809,16 @@ export const GET_taxDocument = route(async ({ principal, params }) => {
 // Refunds. FR-BIL-013 — within 14 days of *any* purchase, per charge, less
 // the lawful fee.
 //
-// A subscription payment is refunded in full less the fee and the
-// subscription ends at once: a cancelled transaction does not run to period
+// The first paid web subscription charge has a 14-day full-refund guarantee,
+// including after use, with no cancellation fee. Later subscription payments
+// retain the existing cancellation terms. A subscription refund ends the
+// subscription at once: a cancelled transaction does not run to period
 // end. A top-up is refunded for the hours not yet used in its month — those
 // hours are then taken off the balance — less the fee (never below zero).
 // Unused hours are counted as the top-up's first, which is the reading most
 // favourable to the customer; counsel may prefer another.
 // ---------------------------------------------------------------------------
-async function refundQuote(db: Db, c: ChargeRow) {
+export async function refundQuote(db: Db, c: ChargeRow, now = Date.now()) {
   const windowEnds = new Date(new Date(c.paid_at).getTime() + REFUND_WINDOW_DAYS * 86_400_000);
   const base = {
     window_ends_at: windowEnds.toISOString(),
@@ -825,16 +827,28 @@ async function refundQuote(db: Db, c: ChargeRow) {
     unused_seconds: null as number | null,
   };
   if (c.refunded_agorot > 0) return { ...base, refundable: false, reason: "already_refunded" };
-  if (Date.now() > windowEnds.getTime()) return { ...base, refundable: false, reason: "window_closed" };
+  if (now > windowEnds.getTime()) return { ...base, refundable: false, reason: "window_closed" };
   const fee = cancellationFee(c.amount_agorot);
 
   if (c.kind === "subscription") {
-    const refund = Math.max(0, c.amount_agorot - fee);
+    // Include refunded charges: cancelling and subscribing again must not
+    // restart the first-payment guarantee. Only positive paid subscription
+    // charges count; trial invoices, top-ups and renewals do not qualify.
+    // Tenant predicate: the same workspace as the already-authorised charge.
+    const first = await db.maybe<{ id: string }>(
+      `select id from app.billing_charges
+        where workspace_id = $1 and kind = 'subscription' and amount_agorot > 0
+        order by paid_at asc, id asc limit 1`,
+      [c.workspace_id],
+    );
+    const fullRefund = first?.id === c.id;
+    const applicableFee = fullRefund ? 0 : fee;
+    const refund = Math.max(0, c.amount_agorot - applicableFee);
     return {
       ...base,
       refundable: refund > 0,
       reason: refund > 0 ? null : "nothing_to_refund",
-      fee_agorot: fee,
+      fee_agorot: applicableFee,
       refund_agorot: refund,
     };
   }

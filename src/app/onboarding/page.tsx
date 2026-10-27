@@ -20,6 +20,7 @@ import { formatAgorot, planPrice, usePlans } from "@/lib/usePlans";
 import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { GuestSignup } from "@/components/onboarding/GuestSignup";
+import { RefundAssurance, TrialCancellationAssurance } from "@/components/billing/CheckoutAssurance";
 import { GUEST_STEPS, MEMBER_STEPS } from "@/lib/onboarding-steps";
 import {
   browserDraftStorage,
@@ -88,7 +89,7 @@ type RoleKey = (typeof ROLE_KEYS)[number];
 
 const SOURCE_KEYS = ["search", "friend", "social", "linkedin", "article", "ad", "other"] as const;
 
-const TRIAL_FEATURES = ["recording", "transcript", "summary", "delivery", "assistant", "security"] as const;
+const TRIAL_FEATURES = ["meeting", "insights", "delivery"] as const;
 
 type Recipients = "owner_only" | "owner_and_organiser" | "all_participants";
 
@@ -1050,6 +1051,11 @@ function OnboardingFlow({
           <div className="flex justify-center">
             <BrandLockup size={58} />
           </div>
+          {isTrialDisclosure(trialQuote) ? (
+            <span className="inline-flex rounded-full bg-[var(--tint-brand)] px-3 py-1 text-[0.75rem] font-bold text-[var(--accent-brand)]">
+              {t("onboarding.trial.badge", { days: trialQuote.trial_days ?? 7 })}
+            </span>
+          ) : null}
           <Heading focus={moved} title={t("onboarding.trial.title")} sub={t("onboarding.trial.sub")} />
           <div className="space-y-5 px-5">
             <ul className="space-y-2.5 text-start">
@@ -1064,8 +1070,9 @@ function OnboardingFlow({
               <Button block className="min-h-11" disabled={finishing !== null || trialQuote === undefined} onClick={startTrial}>
                 {finishing === "trial" ? t("onboarding.trial.finishing") : t("onboarding.trial.start")}
               </Button>
-
             </div>
+            <TrialCancellationAssurance />
+            <RefundAssurance />
             {finishError ? (
               <p role="alert" className="text-[0.8125rem] text-[var(--color-danger)]">
                 {finishError}

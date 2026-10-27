@@ -196,7 +196,7 @@ export const platformHe = {
     vatBreakdown:
       "מתוך {total} לתקופה: {net} לפני מע״מ ו־{vat} מע״מ ({rate}). חשבונית מס/קבלה תופק לכל תשלום.",
     cancelTerms:
-      "אפשר לבטל את המנוי בכל עת מהגדרות החיוב: החיובים הבאים ייפסקו והגישה תישאר עד סוף התקופה ששולמה{trialNote}. ביטול עסקה בתוך 14 ימים מהתשלום מזכה בהחזר, בניכוי דמי ביטול כדין.",
+      "אפשר לבטל את המנוי בכל עת מהגדרות החיוב: החיובים הבאים ייפסקו והגישה תישאר עד סוף התקופה ששולמה{trialNote}. על החיוב הראשון של מנוי באתר: החזר מלא בתוך 14 ימים מהחיוב, גם לאחר שימוש וללא דמי ביטול. על חידושים ורכישות שעות חלים תנאי הביטול הרגילים, בלי לגרוע מזכויות לפי דין.",
     trialNote: " (ובתקופת הניסיון — בלי שום חיוב)",
     /**
      * The consent line above each committing button, naming it — one key per
@@ -247,7 +247,13 @@ export const platformHe = {
       cancel: "אפשר לבטל בכל עת מהגדרות החיוב",
       secure: "פרטי הכרטיס נשמרים אצל ספק התשלום, לא אצלנו",
       invoice: "חשבונית מס/קבלה לכל תשלום, בהגדרות החיוב",
-      refund: "ביטול עסקה בתוך 14 ימים מזכה בהחזר, כדין",
+      refund: "החזר מלא בתוך 14 ימים מהחיוב הראשון של המנוי באתר",
+    },
+    assurance: {
+      title: "14 ימים עם התחייבות להחזר כספי מלא",
+      body: "מהחיוב הראשון של המנוי באתר, גם אם השתמשתם. בלי דמי ביטול. אפשר לבקש החזר בהגדרות החיוב.",
+      terms: "לפרטי ההתחייבות",
+      cancelBody: "ביטול לפני סיום הניסיון — ללא חיוב. נזכיר לכם לפחות 48 שעות לפני החיוב הראשון.",
     },
     switchCard: "הכרטיס לחיוב: {card}",
     switchCvc: "קוד האבטחה (CVC) של הכרטיס",
@@ -507,7 +513,7 @@ export const platformHe = {
       reasonWindow: "חלפו 14 הימים",
       reasonHours: "השעות נוצלו",
       title: "רכישות וביטול עסקה",
-      subtitle: "בתוך {days} ימים מכל רכישה אפשר לבטל אותה ולקבל החזר, בניכוי דמי ביטול כדין.",
+      subtitle: "החיוב הראשון של המנוי באתר ניתן להחזר מלא בתוך {days} ימים, גם לאחר שימוש וללא דמי ביטול. חידושים ורכישות שעות נשארים כפופים לתנאי הביטול הרגילים; הסכום המדויק מופיע בכל רכישה.",
       empty: "עדיין לא בוצעו רכישות.",
       refundable: "אפשר לבטל עד {date}: החזר של {amount}",
       cancel: "ביטול עסקה והחזר",
@@ -893,7 +899,7 @@ export const platformHe = {
     retention:
       "המידע נשמר כל עוד החשבון פעיל או עד שתמחקו אותו; מנהל סביבת עבודה יכול להגדיר מחיקה אוטומטית של הקלטות. לוחות הזמנים המלאים מופיעים ב{link}.",
     billing:
-      "ביטול עצמאי בכל עת מההגדרות. החיובים העתידיים נפסקים מיד, והיכולות בתשלום נשארות זמינות עד סוף התקופה ששולמה. ביטול תוך 14 יום מהרכישה מזכה בהחזר לפי חוק הגנת הצרכן, התשמ״א-1981, בניכוי דמי ביטול של {percent} מהתשלום או {cap}, הנמוך מביניהם.",
+      "ביטול עצמאי בכל עת מההגדרות. החיובים העתידיים נפסקים מיד, והיכולות בתשלום נשארות זמינות עד סוף התקופה ששולמה. התחייבות להחזר כספי מלא: אפשר לבטל את החיוב הראשון ששולם עבור מנוי באתר בתוך 14 ימים ממועד החיוב ולקבל את מלוא הסכום, גם לאחר שימוש וללא דמי ביטול. ההתחייבות ניתנת פעם אחת לכל סביבת עבודה, דרך הגדרות החיוב, והחזר של תשלום מנוי מסיים את המנוי מיד. היא אינה חלה על חידושי מנוי או רכישות שעות. תנאי הביטול הרגילים ממשיכים לחול על רכישות אלה: ביטול תוך 14 יום מהרכישה, בניכוי דמי ביטול של {percent} מהתשלום או {cap}, הנמוך מביניהם; ברכישות שעות מוחזר החלק שלא נוצל. אין בהתחייבות כדי לגרוע מזכויות לפי דין.",
     feeCap: "{amount} ₪",
     changes:
       "נודיע מראש על שינוי מהותי בתנאים או בשירות. אנו פועלים לזמינות גבוהה, ובמיוחד לזמינות ההקלטה — פגישה אינה חוזרת על עצמה.",
@@ -1177,7 +1183,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     vatBreakdown:
       "Of the {total} per period: {net} before VAT and {vat} VAT ({rate}). A tax invoice/receipt is issued for every payment.",
     cancelTerms:
-      "You can cancel the subscription any time from billing settings: future charges stop and access continues until the end of the paid period{trialNote}. Cancelling within 14 days of payment entitles you to a refund, less the cancellation fee allowed by law.",
+      "You can cancel the subscription any time from billing settings: future charges stop and access continues until the end of the paid period{trialNote}. Your first web subscription payment is fully refundable within 14 days, even after use, with no cancellation fee. Renewals and extra hours retain the regular cancellation terms. Statutory rights are unaffected.",
     trialNote: " (and during the trial, with no charge at all)",
     consent: {
       pay: "By pressing “Pay” I accept the {terms} and the {privacy}.",
@@ -1224,7 +1230,13 @@ export const platformEn: Mirror<typeof platformHe> = {
       cancel: "Cancel any time from billing settings",
       secure: "Your card details stay with the payment provider, not with us",
       invoice: "A tax invoice/receipt for every payment, in billing settings",
-      refund: "Cancelling within 14 days of a payment entitles you to a refund, as the law provides",
+      refund: "A full refund within 14 days of your first web subscription payment",
+    },
+    assurance: {
+      title: "14-day money-back guarantee",
+      body: "From your first web subscription payment, even after use. No cancellation fee. Request your refund in billing settings.",
+      terms: "Guarantee details",
+      cancelBody: "Cancel before the trial ends and you won't be charged. We'll remind you at least 48 hours before your first payment.",
     },
     switchCard: "Card to charge: {card}",
     switchCvc: "The card's security code (CVC)",
@@ -1488,7 +1500,7 @@ export const platformEn: Mirror<typeof platformHe> = {
       reasonWindow: "The 14 days have passed",
       reasonHours: "Hours used",
       title: "Purchases and cancellations",
-      subtitle: "You can cancel any purchase within {days} days for a refund, less the cancellation fee allowed by law.",
+      subtitle: "Your first web subscription payment is fully refundable within {days} days, even after use, with no cancellation fee. Renewals and extra hours retain the regular cancellation terms; each purchase shows the exact refund.",
       empty: "No purchases yet.",
       refundable: "Cancellable until {date}: {amount} refund",
       cancel: "Cancel and refund",
@@ -1886,7 +1898,7 @@ export const platformEn: Mirror<typeof platformHe> = {
     retention:
       "Information is kept while the account is active or until you delete it; a workspace admin can set recordings to be deleted automatically. The full timelines are in the {link}.",
     billing:
-      "You can cancel yourself at any time from Settings. Future charges stop immediately, and paid features stay available until the end of the paid period. Cancelling within 14 days of purchase entitles you to a refund under the Consumer Protection Law, 5741-1981, less a cancellation fee of {percent} of the payment or {cap}, whichever is lower.",
+      "You can cancel yourself at any time from Settings. Future charges stop immediately, and paid features stay available until the end of the paid period. Money-back guarantee: cancel your first paid web subscription charge within 14 days of payment for a full refund, even after use, with no cancellation fee. This guarantee is available once per workspace through billing settings. Refunding a subscription payment ends the subscription immediately. The guarantee does not apply to renewals or extra hours. Regular cancellation terms continue for those purchases: cancellation within 14 days, less {percent} of the payment or {cap}, whichever is lower; extra hours are refunded for the unused portion. This guarantee does not limit any statutory rights.",
     feeCap: "₪{amount}",
     changes:
       "We'll give advance notice of any material change to the terms or the service. We work towards high availability, and above all towards recording availability — a meeting doesn't happen twice.",

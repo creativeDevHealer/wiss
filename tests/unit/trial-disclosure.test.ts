@@ -9,12 +9,12 @@ const shown: TrialDisclosure = {
   first_charge_at: "2026-10-31T09:00:00Z",
 };
 
-test("an unchanged disclosed trial does not repeat prices in the card dialog", () => {
+test("recognises trial terms already shown on the offer page", () => {
   assert.ok(isTrialDisclosure(shown));
   assert.ok(matchesTrialDisclosure(shown, { ...shown, first_charge_at: "2026-10-31T09:02:00Z" }));
 });
 
-test("deep links, changed terms and paid subscriptions retain the payment summary", () => {
+test("deep links, changed terms and paid subscriptions do not match an earlier trial disclosure", () => {
   assert.equal(matchesTrialDisclosure(undefined, shown), false);
   const changes: Partial<TrialDisclosure>[] = [
     { plan_code: "team" }, { interval: "monthly" }, { mode: "change" },
@@ -30,7 +30,7 @@ test("dates are compared in the billing timezone, including midnight", () => {
   assert.equal(matchesTrialDisclosure(shown, { ...shown, first_charge_at: "2026-10-31T23:30:00Z" }), false);
 });
 
-test("missing or invalid quote amounts never suppress pricing", () => {
+test("missing or invalid quote amounts never count as a valid disclosure", () => {
   for (const change of [{ per_month_agorot: null }, { first_charge_agorot: null }, { charge_today_agorot: null }, { trial_days: 0 }]) {
     const q = { ...shown, ...change };
     assert.equal(isTrialDisclosure(q), false);
