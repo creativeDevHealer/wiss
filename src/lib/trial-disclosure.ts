@@ -27,7 +27,7 @@ export function isTrialDisclosure(q: TrialDisclosure | null | undefined): q is T
     q.first_charge_agorot === q.period_charge_agorot && !!billingDay(q.first_charge_at);
 }
 
-/** Only matching terms may shorten secondary details; the final price is always shown. */
+/** Only matching terms may shorten the payment dialog: its price summary and secondary details are then not repeated. */
 export function matchesTrialDisclosure(shown: TrialDisclosure | undefined, current: TrialDisclosure): boolean {
   if (!isTrialDisclosure(shown) || !isTrialDisclosure(current)) return false;
   return shown.plan_code === current.plan_code && shown.interval === current.interval &&
