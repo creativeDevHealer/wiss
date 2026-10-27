@@ -17,7 +17,7 @@ import { ApiError, api } from "@/lib/store";
 import { CheckoutFrame, PillButton, useFrameBusy } from "./CheckoutSheet";
 import { InlineShell, PayButton, PaymentForm, stripeFor, type PaymentSession } from "./PaymentForm";
 import { SavedCardCvc, type CvcHandle } from "./SavedCardCvc";
-import { CheckoutPromises, RefundAssurance } from "./CheckoutAssurance";
+import { CheckoutPromises } from "./CheckoutAssurance";
 
 /**
  * Buying a plan. Spec §14, FR-BIL-010, -011, -013, -014, -016.
@@ -782,8 +782,6 @@ function NewSubscription({
           ) : null}
         </div>
       </details>
-
-      <RefundAssurance className="mt-4" />
     </div>
   );
 }
