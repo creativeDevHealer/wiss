@@ -29,7 +29,7 @@ import { CheckoutPromises, RefundAssurance } from "./CheckoutAssurance";
  * onboarding trial's paywall above all — is a single column: the header says
  * what today costs ("לא תחויבו היום" for a trial). If matching trial terms
  * were displayed on the preceding offer page, the dialog still keeps a short
- * renewal amount and first-charge date visible before the card. The
+ * renewal amount and first-charge date beside the consent and confirm button. The
  * payment form stacks the device's wallet over the card, then the consent
  * line and the one button, the cancellation terms one tap away, and four
  * things the customer can count on. A purchase paid today has the same shape
@@ -551,10 +551,9 @@ function SwitchPlan({
 }
 
 /**
- * A new subscription, in the compact dialog: one line with the price and the
- * date it is first charged (§14: the price is on screen before the card), the
- * payment form as stacked rows with the device's wallet first, the consent
- * line and the one button, the cancellation terms one tap away, and what the
+ * A new subscription, in the compact dialog: the payment form as stacked
+ * rows with the device's wallet first, a short price/date/cancellation summary
+ * beside the existing consent and confirm button, detailed terms one tap away, and what the
  * customer can count on. The figures are the live Checkout Session's once it
  * has loaded, the server's quote (GET /billing/checkout/quote) until then.
  */
@@ -642,8 +641,6 @@ function NewSubscription({
   const button = trial ? "start_trial" : "pay";
   const consentKey: TKey = trial ? "plat.checkout.consent.startFree" : "plat.checkout.consent.pay";
   const payLabel = (amount: string) => (trial ? t("plat.checkout.startFree") : t("plat.checkout.payNow", { amount }));
-  const hostedConsent = <ConsentLine textKey="plat.checkout.consent.hosted" />;
-
   // The pay press, recorded as consent before the payment is confirmed.
   async function recordConsent() {
     if (!session) throw new Error("no checkout");
@@ -653,27 +650,39 @@ function NewSubscription({
     });
   }
 
+  const cadence = t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly");
+  const hasDifferentFirstCharge = trial && q.first_charge_agorot !== q.period_charge_agorot;
   const renewal = t(
     trial
-      ? q.interval === "annual" ? "plat.checkout.priceTrialAnnual" : "plat.checkout.priceTrialMonthly"
-      : q.interval === "annual" ? "plat.checkout.priceAnnual" : "plat.checkout.priceMonthly",
+      ? hasDifferentFirstCharge ? "plat.checkout.compactTrialFirstCharge" : "plat.checkout.compactTrialTerms"
+      : "plat.checkout.compactPaidTerms",
     {
-      days: q.trial_days ?? 0,
-      total: money(q.period_charge_agorot),
-      perMonth: money(q.per_month_agorot),
+      amount: money(q.period_charge_agorot),
+      first: money(q.first_charge_agorot),
+      cadence,
       date: formatDate(trial ? q.first_charge_at : q.renews_at, t.locale),
     },
   );
+  // Keep the material terms next to every confirming action, including the
+  // hosted fallback. This shares the existing consent area; no extra step.
+  const consentWithBilling = (textKey: TKey) => (
+    <div className="space-y-2">
+      <div className="text-center text-[13px] leading-5 text-[var(--ink-2)]" data-checkout-price="">
+        <p className="font-medium text-[var(--ink)]">
+          <bdi>{name}</bdi> · {trial
+            ? t("plat.checkout.compactTrialToday", { amount: money(dueToday), days: q.trial_days ?? 0 })
+            : t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}
+        </p>
+        <p>{renewal}</p>
+      </div>
+      <ConsentLine textKey={textKey} />
+    </div>
+  );
+  const hostedConsent = consentWithBilling("plat.checkout.consent.hosted");
 
   return (
     <div>
       <CheckoutPromises trial={trial} />
-      <div className="mb-4 rounded-xl bg-[var(--sunken)] px-3.5 py-3 text-[0.8125rem] leading-5" data-checkout-price="">
-        <p className="font-bold text-[var(--ink)]">
-          <bdi>{name}</bdi> · {t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}
-        </p>
-        <p className="mt-1 text-[var(--ink-2)]">{renewal}</p>
-      </div>
       <p className="mb-3 text-center text-[0.78rem] leading-5 text-[var(--muted)]">{t("plat.checkout.debitUnsupported")}</p>
       {session ? (
         <PaymentForm
@@ -681,7 +690,7 @@ function NewSubscription({
           session={session}
           amountAgorot={dueToday}
           payLabel={payLabel}
-          consent={<ConsentLine textKey={consentKey} />}
+          consent={consentWithBilling(consentKey)}
           fallbackConsent={hostedConsent}
           beforeConfirm={recordConsent}
           onPaid={() => onDone({ kind: "paid", planName: name })}
@@ -692,7 +701,7 @@ function NewSubscription({
           loading={opening ? t("plat.checkout.formLoading") : null}
           message={hostedOnly && !opening ? t("plat.checkout.formFailed") : null}
           error={error ? t(error) : null}
-          consent={hostedOnly ? hostedConsent : <ConsentLine textKey={consentKey} />}
+          consent={hostedOnly ? hostedConsent : consentWithBilling(consentKey)}
           action={
             hostedOnly ? (
               <PayButton disabled={opening} onClick={() => void hostedPage()}>
