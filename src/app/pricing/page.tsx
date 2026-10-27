@@ -9,6 +9,7 @@ import { usePlans, type Cycle } from "@/lib/usePlans";
 import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import { useT } from "@/lib/i18n/client";
 import { useStore } from "@/lib/store";
+import { RefundAssurance } from "@/components/billing/CheckoutAssurance";
 
 /**
  * Pricing — screenshots 40 (annual) and 41 (monthly). FR-BIL-010, FR-BIL-011.
@@ -95,6 +96,7 @@ export default function PricingPage() {
             trialEligible={trialEligible}
             hasLiveSubscription={hasLiveSubscription}
           />
+          {!hasLiveSubscription ? <RefundAssurance className="mx-auto mt-6 max-w-xl" /> : null}
         </main>
       </div>
     </div>

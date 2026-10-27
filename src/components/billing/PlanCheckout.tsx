@@ -16,6 +16,7 @@ import { ApiError, api } from "@/lib/store";
 import { CheckoutFrame, PillButton, useFrameBusy } from "./CheckoutSheet";
 import { InlineShell, PayButton, PaymentForm, stripeFor, type PaymentSession } from "./PaymentForm";
 import { SavedCardCvc, type CvcHandle } from "./SavedCardCvc";
+import { CheckoutPromises, RefundAssurance } from "./CheckoutAssurance";
 
 /**
  * Buying a plan. Spec §14, FR-BIL-010, -011, -013, -014, -016.
@@ -27,8 +28,8 @@ import { SavedCardCvc, type CvcHandle } from "./SavedCardCvc";
  * Everything is one compact card (CheckoutFrame). A new subscription — the
  * onboarding trial's paywall above all — is a single column: the header says
  * what today costs ("לא תחויבו היום" for a trial). If matching trial terms
- * were displayed on the preceding offer page, the dialog does not repeat
- * prices; otherwise it gives the price and first charge date before the card. The
+ * were displayed on the preceding offer page, the dialog still keeps a short
+ * renewal amount and first-charge date visible before the card. The
  * payment form stacks the device's wallet over the card, then the consent
  * line and the one button, the cancellation terms one tap away, and four
  * things the customer can count on. A purchase paid today has the same shape
@@ -652,30 +653,27 @@ function NewSubscription({
     });
   }
 
-  const promises: TKey[] = trial
-    ? ["plat.checkout.promise.noChargeTrial", "plat.checkout.promise.reminder", "plat.checkout.promise.cancel", "plat.checkout.promise.secure"]
-    : ["plat.checkout.promise.invoice", "plat.checkout.promise.cancel", "plat.checkout.promise.refund", "plat.checkout.promise.secure"];
+  const renewal = t(
+    trial
+      ? q.interval === "annual" ? "plat.checkout.priceTrialAnnual" : "plat.checkout.priceTrialMonthly"
+      : q.interval === "annual" ? "plat.checkout.priceAnnual" : "plat.checkout.priceMonthly",
+    {
+      days: q.trial_days ?? 0,
+      total: money(q.period_charge_agorot),
+      perMonth: money(q.per_month_agorot),
+      date: formatDate(trial ? q.first_charge_at : q.renews_at, t.locale),
+    },
+  );
 
   return (
     <div>
-      {!termsAlreadyShown ? (
-        <div className="mb-5 space-y-2 rounded-xl bg-[var(--sunken)] p-4 text-[0.875rem] leading-6">
-          <p className="font-bold text-[var(--ink)]">
-            <bdi>{name}</bdi> · {money(q.period_charge_agorot)} {t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly")}
-          </p>
-          <p className="text-[var(--ink-2)]">{t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}</p>
-          {trial ? (
-            <p className="text-[var(--muted)]">
-              {t("plat.checkout.trialLine", {
-                days: q.trial_days ?? 0,
-                amount: money(q.first_charge_agorot),
-                date: formatDate(q.first_charge_at, t.locale),
-                cadence: t(q.interval === "annual" ? "plat.checkout.cadenceAnnual" : "plat.checkout.cadenceMonthly"),
-              })}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      <CheckoutPromises trial={trial} />
+      <div className="mb-4 rounded-xl bg-[var(--sunken)] px-3.5 py-3 text-[0.8125rem] leading-5" data-checkout-price="">
+        <p className="font-bold text-[var(--ink)]">
+          <bdi>{name}</bdi> · {t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}
+        </p>
+        <p className="mt-1 text-[var(--ink-2)]">{renewal}</p>
+      </div>
       <p className="mb-3 text-center text-[0.78rem] leading-5 text-[var(--muted)]">{t("plat.checkout.debitUnsupported")}</p>
       {session ? (
         <PaymentForm
@@ -715,7 +713,7 @@ function NewSubscription({
           {t("plat.checkout.cancelDisclosure")}
         </summary>
         <div className="mt-2 space-y-1.5 text-start">
-          <p>{trial ? t("plat.checkout.trialCancelTerms") : t("plat.checkout.cancelTerms", { trialNote: "" })}</p>
+          <p>{t("plat.checkout.cancelTerms", { trialNote: trial ? t("plat.checkout.trialNote") : "" })}</p>
           {!termsAlreadyShown && q.net_agorot !== null && q.vat_agorot !== null ? (
             <p>
               {t.rich("plat.checkout.vatBreakdown", {
@@ -729,24 +727,7 @@ function NewSubscription({
         </div>
       </details>
 
-      <ul className="mt-5 space-y-2.5 border-t border-[var(--line)] pt-4">
-        {promises.map((key) => (
-          <li key={key} className="flex items-start gap-2.5 text-[0.84rem] leading-5 text-[var(--ink-2)]">
-            <FilledCheck />
-            <span>{t(key, { plan: name })}</span>
-          </li>
-        ))}
-      </ul>
+      <RefundAssurance className="mt-4" />
     </div>
-  );
-}
-
-/** A brand disc with a white tick. */
-function FilledCheck() {
-  return (
-    <svg width={20} height={20} viewBox="0 0 20 20" aria-hidden="true" className="shrink-0 text-[var(--accent-brand)]">
-      <circle cx="10" cy="10" r="10" fill="currentColor" />
-      <path d="M6 10.3 8.6 12.8 14 7.4" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   );
 }

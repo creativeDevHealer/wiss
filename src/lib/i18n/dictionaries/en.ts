@@ -350,8 +350,11 @@ export const en: Mirror<typeof he> = {
     },
     trial: {
       title: "Start a 7-day Pro trial",
+      badge: "{days} days free · ₪0 today",
       sub: "Be present in the conversation. We handle the recording, transcript, summary and action items.",
       features: {
+        meeting: "Recordings and Hebrew transcripts with speaker identification",
+        insights: "An AI Whisperer during the call, summaries and actions after",
         recording: "Meeting recordings to listen back to",
         assistant: "The AI Whisperer during the meeting",
         transcript: "Hebrew transcripts with speaker identification",

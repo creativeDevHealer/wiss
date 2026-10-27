@@ -9,6 +9,7 @@ import { DEFAULT_BILLING_CYCLE } from "@/lib/billing-cycle";
 import { useT } from "@/lib/i18n/client";
 import { checkoutTarget, openCheckout } from "@/lib/checkout";
 import { useStore } from "@/lib/store";
+import { RefundAssurance } from "@/components/billing/CheckoutAssurance";
 
 /**
  * The upgrade dialog. FR-BIL-011, FR-BIL-010, FR-BIL-016.
@@ -87,6 +88,7 @@ export function PaywallModal({ open, onClose }: { open: boolean; onClose: () => 
             else router.push(href);
           }}
         />
+        {!hasLiveSubscription ? <RefundAssurance className="mx-auto mt-6 max-w-xl" /> : null}
       </div>
     </div>
   );
