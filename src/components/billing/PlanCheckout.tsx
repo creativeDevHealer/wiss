@@ -27,9 +27,10 @@ import { CheckoutPromises, RefundAssurance } from "./CheckoutAssurance";
  *
  * Everything is one compact card (CheckoutFrame). A new subscription — the
  * onboarding trial's paywall above all — is a single column: the header says
- * what today costs ("לא תחויבו היום" for a trial). If matching trial terms
- * were displayed on the preceding offer page, the dialog still keeps a short
- * renewal amount and first-charge date beside the consent and confirm button. The
+ * what today costs ("לא תחויבו היום" for a trial), and a short renewal
+ * amount and first-charge date sit beside the consent and confirm button. If
+ * matching trial terms were displayed on the preceding offer page (onboarding's
+ * "how it works"), the dialog does not repeat them. The
  * payment form stacks the device's wallet over the card, then the consent
  * line and the one button, the cancellation terms one tap away, and four
  * things the customer can count on. A purchase paid today has the same shape
@@ -553,7 +554,8 @@ function SwitchPlan({
 /**
  * A new subscription, in the compact dialog: the payment form as stacked
  * rows with the device's wallet first, a short price/date/cancellation summary
- * beside the existing consent and confirm button, detailed terms one tap away, and what the
+ * beside the existing consent and confirm button (omitted when the offer page
+ * already showed the same terms), detailed terms one tap away, and what the
  * customer can count on. The figures are the live Checkout Session's once it
  * has loaded, the server's quote (GET /billing/checkout/quote) until then.
  */
@@ -665,16 +667,20 @@ function NewSubscription({
   );
   // Keep the material terms next to every confirming action, including the
   // hosted fallback. This shares the existing consent area; no extra step.
+  // When the offer page already showed these exact terms ("how it works" in
+  // onboarding, matched by matchesTrialDisclosure), the dialog does not repeat them.
   const consentWithBilling = (textKey: TKey) => (
     <div className="space-y-2">
-      <div className="text-center text-[13px] leading-5 text-[var(--ink-2)]" data-checkout-price="">
-        <p className="font-medium text-[var(--ink)]">
-          <bdi>{name}</bdi> · {trial
-            ? t("plat.checkout.compactTrialToday", { amount: money(dueToday), days: q.trial_days ?? 0 })
-            : t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}
-        </p>
-        <p>{renewal}</p>
-      </div>
+      {termsAlreadyShown ? null : (
+        <div className="text-center text-[13px] leading-5 text-[var(--ink-2)]" data-checkout-price="">
+          <p className="font-medium text-[var(--ink)]">
+            <bdi>{name}</bdi> · {trial
+              ? t("plat.checkout.compactTrialToday", { amount: money(dueToday), days: q.trial_days ?? 0 })
+              : t("plat.checkout.chargedTodayLine", { amount: money(dueToday) })}
+          </p>
+          <p>{renewal}</p>
+        </div>
+      )}
       <ConsentLine textKey={textKey} />
     </div>
   );
