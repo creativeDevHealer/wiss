@@ -21,6 +21,7 @@ import { useT } from "@/lib/i18n/client";
 import type { TKey } from "@/lib/i18n/translate";
 import { GuestSignup } from "@/components/onboarding/GuestSignup";
 import { RefundAssurance, TrialCancellationAssurance } from "@/components/billing/CheckoutAssurance";
+import { prefetchCheckoutQuote } from "@/components/billing/PlanCheckout";
 import { GUEST_STEPS, MEMBER_STEPS } from "@/lib/onboarding-steps";
 import {
   browserDraftStorage,
@@ -461,11 +462,12 @@ function OnboardingFlow({
     if (step !== "trial") return;
     let active = true;
     setTrialQuote(undefined);
-    api<TrialDisclosure>("/billing/checkout/quote?plan_code=pro&interval=monthly")
+    // Kept for the payment dialog, which opens on the same plan and cycle.
+    prefetchCheckoutQuote<TrialDisclosure>("pro", "monthly", t.locale)
       .then((q) => { if (active) setTrialQuote(isTrialDisclosure(q) && q.interval === "monthly" ? q : null); })
       .catch(() => { if (active) setTrialQuote(null); });
     return () => { active = false; };
-  }, [step]);
+  }, [step, t.locale]);
   const patch = (p: Partial<Answers>) => setA((prev) => ({ ...prev, ...p }));
 
   const persist = useCallback(async (stepIndex: number, answers: Answers) => {
