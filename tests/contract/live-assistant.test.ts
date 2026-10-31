@@ -28,12 +28,17 @@ const WORKSPACE = "01H00000000000000000000004";
 const BOT_ID = "604c0a0b-973d-4eb1-a5bf-2c7513f6bbe0";
 const BOT_URL = `https://api.meetstream.ai/api/v1/bots/${BOT_ID}`;
 const INVITE = `https://wiss.example.com/live/${SESSION}/float`;
-const row: SessionRow & { plan_cap: number; features: Record<string, boolean> } = {
+const row: SessionRow & {
+  plan_cap: number; features: Record<string, boolean>;
+  recording_consent_accepted_at: Date | null; recording_consent_version: string | null;
+} = {
   id: SESSION, owner_user_id: OWNER, workspace_id: WORKSPACE, status: "joining",
   source: "bot", language: "en", title: "Private meeting", assistant_enabled: true,
   live_transcript_enabled: false,
   external_bot_id: `meetstream:${BOT_ID}:meet:abc-defg-hij`,
   plan_cap: 3600, features: { assistant: true, live_interim: true, video: true },
+  // The owner accepted the current recording consent; dispatch refuses without it.
+  recording_consent_accepted_at: new Date(), recording_consent_version: RECORDING_CONSENT_VERSION,
   platform: "meet", failure_code: null, failure_detail: null, scheduled_at: null,
   started_at: null, ended_at: null, duration_seconds: null, billable_seconds: null,
   has_video: false, media_key: null, media_bytes: null, media_sha256: null,

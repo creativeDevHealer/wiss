@@ -75,20 +75,20 @@ function fakeTx(insert: () => { rows: unknown[]; rowCount: number }) {
   return { db, calls };
 }
 
-test("inside the webhook transaction: savepoint, insert, release — and true only the first time", async () => {
+test("inside the webhook transaction: savepoint, insert, release — and the new row id only the first time", async () => {
   const first = fakeTx(() => ({ rows: [{ id: "x" }], rowCount: 1 }));
-  assert.equal(await recordFunnelInTx(first.db, { event: "trial_activated", workspaceId: WS }), true);
+  assert.equal(await recordFunnelInTx(first.db, { event: "trial_activated", workspaceId: WS }), "x");
   assert.deepEqual(first.calls, ["savepoint funnel_event", "insert into app.funnel_events", "release savepoint funnel_event"]);
 
   const duplicate = fakeTx(() => ({ rows: [], rowCount: 0 })); // on conflict do nothing
-  assert.equal(await recordFunnelInTx(duplicate.db, { event: "trial_activated", workspaceId: WS }), false);
+  assert.equal(await recordFunnelInTx(duplicate.db, { event: "trial_activated", workspaceId: WS }), null);
 });
 
 test("before the migration (relation missing) the savepoint is rolled back and the webhook carries on", async () => {
   const missing = fakeTx(() => {
     throw Object.assign(new Error('relation "app.funnel_events" does not exist'), { code: "42P01" });
   });
-  assert.equal(await recordFunnelInTx(missing.db, { event: "trial_activated", workspaceId: WS }), false);
+  assert.equal(await recordFunnelInTx(missing.db, { event: "trial_activated", workspaceId: WS }), null);
   assert.deepEqual(missing.calls, ["savepoint funnel_event", "insert into app.funnel_events", "rollback to savepoint"]);
 });
 

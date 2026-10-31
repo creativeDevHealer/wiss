@@ -288,6 +288,8 @@ const ROUTES = {
   // NFR-047 media retention (C11) and NFR-044 consent records.
   "privacy/retention":                 ["api/privacy", { GET: "GET_retention", PUT: "PUT_retention" }],
   "privacy/consent":                   ["api/privacy", { POST: "POST_consent" }],
+  "privacy/marketing-consent":         ["api/privacy", { POST: "POST_marketingConsent" }],
+  "privacy/marketing-attribution":     ["api/privacy", { POST: "POST_marketingAttribution" }],
 
   // --- [admin] platform-admin dashboard (/admin). Read-only, cross-tenant,
   // gated per-request by the ADMIN_EMAILS allowlist (api/admin.ts).

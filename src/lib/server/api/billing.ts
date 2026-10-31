@@ -7,6 +7,7 @@ import { problem } from "../problem";
 import { requireAdmin } from "../auth";
 import { audit } from "../audit";
 import { recordFunnel, recordFunnelInTx } from "../funnel";
+import { queueMetaConversionInTx } from "../metaCapi";
 import {
   consentEntry,
   recordTermsConsent,
@@ -1162,13 +1163,33 @@ export async function applyPspEvent(externalEventId: string, providerName: strin
     // the provider's livemode so test-mode trials are told apart.
     const trial = workspaceId ? trialActivation(event, row.payload) : null;
     if (workspaceId && trial) {
-      await recordFunnelInTx(db, {
+      const trialRow = await recordFunnelInTx(db, {
         event: "trial_activated",
         workspaceId,
         livemode: trial.livemode,
         occurredAt: row.occurred_at,
         meta: trial.meta,
       });
+      // [growth] Its server-side StartTrial, only for the row this webhook
+      // just wrote (never a backfilled or repeated one), with the pixel's
+      // event id and the provider's own time. Attributed to the workspace
+      // owner, whose explicit consent decides at send time.
+      if (trialRow) {
+        const owner = await db.maybe<{ owner_user_id: string | null }>(
+          "select owner_user_id from app.workspaces where id = $1",
+          [workspaceId],
+        );
+        if (owner?.owner_user_id) {
+          await queueMetaConversionInTx(db, {
+            eventName: "StartTrial",
+            eventId: trialRow,
+            userId: owner.owner_user_id,
+            workspaceId,
+            eventTime: new Date(row.occurred_at),
+            livemode: trial.livemode,
+          });
+        }
+      }
     }
 
     await db.query(

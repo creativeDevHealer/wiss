@@ -1,6 +1,8 @@
-/** Valid account and existing reservation for provider/lifecycle tests.
- * Negative quota cases are covered by quota + the rollback Postgres test. */
+/** Valid, activated account and existing reservation for provider/lifecycle tests.
+ * Negative quota cases are covered by quota + the rollback Postgres test;
+ * an unactivated account by the trial-activation tests. */
 export function dispatchReservationFixture(sql: string): unknown[] | undefined {
+  if(/\bas allowed\s+from app\.workspaces w\s/.test(sql)) return [{allowed:true}];
   if(sql.startsWith('select s.id from app.sessions s')) return [{id:'reserved-session'}];
   if(sql.includes('quota_meetings as meetings_limit')) return [{meetings_limit:null,used:0}];
   if(sql.startsWith('select -h.seconds as seconds')) return [{seconds:3600}];

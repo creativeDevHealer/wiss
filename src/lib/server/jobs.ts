@@ -68,6 +68,9 @@ export const QUEUES = {
   opsAsrBakeoff: "ops.asr_bakeoff",
   /** Operator diagnostics (live snapshots, bake-off windows) past their retention. Hourly. */
   diagnosticsPurge: "maintenance.diagnostics_purge",
+  // [growth]
+  /** One consented conversion to the Meta Conversions API (lib/server/metaCapi.ts). */
+  metaCapi: "marketing.meta_capi",
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -123,6 +126,9 @@ const POLICIES: Record<string, Policy> = {
   [QUEUES.billingDeletedWorkspace]: { maxAttempts: 8, backoff: EXPONENTIAL(3600) },
   // [ops] An operator is waiting on the bake-off; a rerun skips what is stored.
   [QUEUES.opsAsrBakeoff]: { maxAttempts: 3, backoff: FIXED(60) },
+  // [growth] Meta throttling or an outage: about a day of retries, well inside
+  // Meta's seven-day window. The row's event id makes a retry a duplicate Meta drops.
+  [QUEUES.metaCapi]: { maxAttempts: 8, backoff: EXPONENTIAL(14_400) },
 };
 
 const MAINTENANCE_POLICY: Policy = { maxAttempts: 3, backoff: FIXED(3600) };

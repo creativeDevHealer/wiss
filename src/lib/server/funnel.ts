@@ -86,19 +86,20 @@ export async function recordFunnel(e: FunnelRecord): Promise<boolean> {
 /**
  * Inside the caller's transaction (the webhook's), behind a savepoint: a
  * missing table or any other failure is rolled back to the savepoint and the
- * caller's work commits as if measurement did not exist.
+ * caller's work commits as if measurement did not exist. Returns the new
+ * row's id the first time, null on a duplicate or a failure.
  */
-export async function recordFunnelInTx(db: Db, e: FunnelRecord): Promise<boolean> {
+export async function recordFunnelInTx(db: Db, e: FunnelRecord): Promise<string | null> {
   await db.query("savepoint funnel_event");
   try {
     const r = await db.query<{ id: string }>(INSERT, params(e));
     await db.query("release savepoint funnel_event");
-    return r.rowCount > 0;
+    return r.rows[0]?.id ?? null;
   } catch (err) {
     await db.query("rollback to savepoint funnel_event");
     const code = (err as { code?: string }).code;
     if (code !== UNDEFINED_TABLE) log.warn("funnel: write failed in transaction", { event: e.event, code: code ?? null });
-    return false;
+    return null;
   }
 }
 

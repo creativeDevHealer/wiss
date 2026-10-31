@@ -1,5 +1,7 @@
 import "server-only";
-import { withUser } from "../db";
+import { withService, withServiceTx, withUser } from "../db";
+import { cancelQueuedMetaConversions, requeueAfterGrant } from "../metaCapi";
+import { cleanFbc, cleanFbp, cleanUserAgent } from "../../meta-capi-rules";
 import { clientIp, publicRoute, readJson, route } from "../http";
 import { requireAdmin } from "../auth";
 import { audit } from "../audit";
@@ -11,6 +13,8 @@ import { problem } from "../problem";
  *   GET  /privacy/retention[?preview_days=30|90|365|never]
  *   PUT  /privacy/retention   {media_retention_days: 30|90|365|null}   admin only
  *   POST /privacy/consent     {preferences: boolean}
+ *   POST /privacy/marketing-consent      {granted: boolean, fbp?, fbc?}   signed in
+ *   POST /privacy/marketing-attribution  {fbp?, fbc?}                     signed in, granted only
  */
 
 /** NFR-047 / §21.1: the four retention periods on offer. null = keep media while the account is active. */
@@ -138,4 +142,73 @@ export const POST_consent = publicRoute(async ({ principal, request }) => {
     metadata: { category: "preferences", granted: body.preferences, mechanism: "cookie:wiss_consent" },
   });
   return { recorded: true };
+});
+
+/**
+ * [growth] The signed-in user's explicit Meta measurement choice, from the
+ * privacy settings buttons and nowhere else (migration 20261101120000).
+ * `granted` must be an explicit boolean: nothing is inferred from a cookie,
+ * a default or silence. Allowing keeps the browser's own Meta ids (_fbp/_fbc,
+ * which exist only after this same consent) and its user agent, so a
+ * server-side conversion matches the pixel's. Withdrawing erases them and
+ * cancels every queued server-side conversion; a send already in flight
+ * finishes first (the send holds the consent row).
+ */
+export const POST_marketingConsent = route(async ({ principal, request }) => {
+  const body = await readJson(request);
+  if (typeof body.granted !== "boolean") {
+    throw problem.validation("granted must be true or false.", { field: "granted" });
+  }
+  const granted = body.granted;
+  const fbp = granted ? cleanFbp(body.fbp) : null;
+  const fbc = granted ? cleanFbc(body.fbc) : null;
+  const userAgent = granted ? cleanUserAgent(request.headers.get("user-agent")) : null;
+  // Tenant predicate: the principal's own user row.
+  const cancelled = await withServiceTx(async (db) => {
+    await db.query(
+      `insert into app.marketing_consents (user_id, granted, decided_at, fbp, fbc, user_agent, updated_at)
+       values ($1, $2, now(), $3, $4, $5, now())
+       on conflict (user_id) do update
+         set granted = excluded.granted, decided_at = now(), fbp = excluded.fbp, fbc = excluded.fbc,
+             user_agent = excluded.user_agent, updated_at = now()`,
+      [principal.userId, granted, fbp, fbc, userAgent],
+    );
+    if (granted) {
+      await requeueAfterGrant(db, principal.userId);
+      return 0;
+    }
+    return cancelQueuedMetaConversions(db, principal.userId);
+  });
+  await audit({
+    actorUserId: principal.userId,
+    workspaceId: principal.workspaceId,
+    action: "consent.changed",
+    targetType: "user",
+    targetId: principal.userId,
+    ip: clientIp(request),
+    metadata: { category: "meta_measurement", granted, mechanism: "settings", cancelled_queued: cancelled },
+  });
+  return { granted };
+});
+
+/**
+ * [growth] Refreshes the browser's Meta ids (a new ad click brings a new
+ * _fbc) for a user whose server record already says granted. It cannot
+ * create or widen consent: no granted row, nothing changes.
+ */
+export const POST_marketingAttribution = route(async ({ principal, request }) => {
+  const body = await readJson(request);
+  const fbp = cleanFbp(body.fbp);
+  const fbc = cleanFbc(body.fbc);
+  if (!fbp && !fbc) return { updated: false };
+  // Tenant predicate: the principal's own user row.
+  const r = await withService((db) =>
+    db.query(
+      `update app.marketing_consents
+          set fbp = coalesce($2, fbp), fbc = coalesce($3, fbc), user_agent = coalesce($4, user_agent), updated_at = now()
+        where user_id = $1 and granted`,
+      [principal.userId, fbp, fbc, cleanUserAgent(request.headers.get("user-agent"))],
+    ),
+  );
+  return { updated: r.rowCount > 0 };
 });

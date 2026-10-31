@@ -22,19 +22,19 @@ const completion = (content: string) => ({
   usage: { prompt_tokens: 40, completion_tokens: 12 },
 });
 
-test("final summaries use Astra while live drafts and suggestions use Luna", () => {
-  assert.equal(env.llmSummaryModel, "gpt-6-astra");
+test("final summaries use Sol (the default since #41) while live drafts and suggestions use Luna", () => {
+  assert.equal(env.llmSummaryModel, "gpt-6-sol");
   assert.equal(env.llmTriggerModel, "gpt-6-luna");
   assert.equal(env.llmSuggestModel ?? env.llmTriggerModel, "gpt-6-luna");
 });
 
-test("default final prose uses Astra reasoning and retains usage", async () => {
+test("default final prose uses Sol reasoning and retains usage", async () => {
   await withFetch([{ method: "POST", url: ENDPOINT, response: { json: completion(SUMMARY.summary) } }], async mock => {
     const result = await llm().complete(MESSAGES);
     assert.deepEqual(jsonBody(mock.calls[0]), {
-      model: "gpt-6-astra", messages: MESSAGES, reasoning_effort: "medium",
+      model: "gpt-6-sol", messages: MESSAGES, reasoning_effort: "medium",
     });
-    assert.deepEqual(result, { value: SUMMARY.summary, model: "gpt-6-astra", inputTokens: 40, outputTokens: 12 });
+    assert.deepEqual(result, { value: SUMMARY.summary, model: "gpt-6-sol", inputTokens: 40, outputTokens: 12 });
   });
 });
 
@@ -44,9 +44,9 @@ test("final and live requests retain strict JSON with their respective model set
       const result = await llm().structured(MESSAGES, SCHEMA, options);
       assert.deepEqual(result.value, SUMMARY);
       const final = !options.model;
-      assert.equal(result.model, final ? "gpt-6-astra" : "gpt-6-luna");
+      assert.equal(result.model, final ? "gpt-6-sol" : "gpt-6-luna");
       assert.deepEqual(jsonBody(mock.calls.at(-1)!), {
-        model: final ? "gpt-6-astra" : "gpt-6-luna", messages: MESSAGES,
+        model: final ? "gpt-6-sol" : "gpt-6-luna", messages: MESSAGES,
         ...(final ? { reasoning_effort: "medium" } : { temperature: options.temperature ?? 0, reasoning_effort: "none" }),
         response_format: { type: "json_schema", json_schema: { name: SCHEMA.name, strict: true, schema: SCHEMA.schema } },
       });
@@ -82,7 +82,7 @@ test("repair requests keep the default model and reasoning setting", async () =>
     assert.equal(mock.calls.length, 2);
     for (const call of mock.calls) {
       const body = jsonBody(call);
-      assert.equal(body.model, "gpt-6-astra");
+      assert.equal(body.model, "gpt-6-sol");
       assert.equal(body.reasoning_effort, "medium");
     }
   });

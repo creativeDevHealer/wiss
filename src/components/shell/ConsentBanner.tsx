@@ -10,7 +10,7 @@ import {
   writeConsent,
 } from "@/lib/consent";
 import { useT } from "@/lib/i18n/client";
-import { marketingSnapshot, parseMarketingConsent, subscribeMarketing, writeMarketingConsent } from "@/lib/marketing";
+import { marketingAttribution, marketingSnapshot, parseMarketingConsent, subscribeMarketing, writeMarketingConsent } from "@/lib/marketing";
 import { api } from "@/lib/store";
 
 /** Inline privacy settings. Never mounted as a floating banner. */
@@ -26,6 +26,18 @@ export function ConsentBanner() {
     // For a signed-in visitor the choice also joins the audit trail; an
     // anonymous one stays in this browser only. Best effort either way.
     void api("/privacy/consent", { method: "POST", json: { preferences } }).catch(() => {});
+  };
+
+  // Meta measurement: this browser's cookie (the pixel) and, for a signed-in
+  // user, the server's record (the Conversions API) — both only from these
+  // two buttons. Allowing first sets the cookie, so the browser's Meta ids
+  // exist to send along; withdrawing erases them on both sides.
+  const chooseMarketing = (granted: boolean) => {
+    writeMarketingConsent(granted);
+    void api("/privacy/marketing-consent", {
+      method: "POST",
+      json: { granted, ...(granted ? marketingAttribution() : {}) },
+    }).catch(() => {});
   };
 
   return (
@@ -52,8 +64,8 @@ export function ConsentBanner() {
           <div className="mt-3 border-t border-[var(--line)] pt-3">
             <p>{t.locale === "he" ? "מדידת פרסום ב־Meta (ביקורים, הרשמות וניסיונות בלבד)" : "Meta ad measurement (visits, registrations and trials only)"}</p>
             <div className="mt-2 flex gap-2">
-              <Button variant="secondary" aria-pressed={parseMarketingConsent(marketing) === false} onClick={() => writeMarketingConsent(false)}>{t.locale === "he" ? "ללא מדידה" : "No measurement"}</Button>
-              <Button variant="secondary" aria-pressed={parseMarketingConsent(marketing) === true} onClick={() => writeMarketingConsent(true)}>{t.locale === "he" ? "אישור מדידה" : "Allow measurement"}</Button>
+              <Button variant="secondary" aria-pressed={parseMarketingConsent(marketing) === false} onClick={() => chooseMarketing(false)}>{t.locale === "he" ? "ללא מדידה" : "No measurement"}</Button>
+              <Button variant="secondary" aria-pressed={parseMarketingConsent(marketing) === true} onClick={() => chooseMarketing(true)}>{t.locale === "he" ? "אישור מדידה" : "Allow measurement"}</Button>
             </div>
           </div>
           {current ? (

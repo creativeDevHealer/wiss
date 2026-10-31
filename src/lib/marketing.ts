@@ -57,10 +57,18 @@ export function marketingAttribution(): { fbp?: string; fbc?: string } {
 export function marketingPage(pathname: string): string | null {
   return ["/", "/register", "/login", "/onboarding"].includes(pathname) ? pathname : null;
 }
+/**
+ * The address a public page is actually served from: the landing on
+ * wiss.co.il, everything else on app.wiss.co.il (middleware redirects there).
+ * The server's CAPI source_url (lib/meta-capi-rules) must be this same value.
+ */
+export function marketingPageUrl(page: string): string {
+  return page === "/" ? "https://wiss.co.il/" : `https://app.wiss.co.il${page}`;
+}
 export function metaEventUrl(event: MarketingEvent, pathname: string, timestamp = Date.now()): string | null {
   const page = marketingPage(pathname);
   if (!page || !["PageView", "CompleteRegistration", "StartTrial"].includes(event)) return null;
-  const q = new URLSearchParams({ id: WISS_PIXEL_ID, ev: event, dl: `https://wiss.co.il${page}`, noscript: "1", ts: String(timestamp) });
+  const q = new URLSearchParams({ id: WISS_PIXEL_ID, ev: event, dl: marketingPageUrl(page), noscript: "1", ts: String(timestamp) });
   return `https://www.facebook.com/tr?${q}`;
 }
 /** No email, account ID, form values, recordings, transcripts, query strings or referrer. */

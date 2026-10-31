@@ -2,7 +2,8 @@ import "server-only";
 import { phoneAccountEmail, phoneProven, isPhoneAccountEmail } from "../phoneAuth";
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { registrationMarker } from "./marketingRegistration";
+import { registrationEventId, registrationMarker } from "./marketingRegistration";
+import { queueMetaConversion } from "./metaCapi";
 import { recordFunnel } from "./funnel";
 import type { User } from "@supabase/supabase-js";
 import { withService, withServiceTx, type Db } from "./db";
@@ -577,6 +578,20 @@ async function appUserIdFor(authUser: User): Promise<string> {
     // being, for every way in (Google, SMS, email, invitation). The visitor's
     // campaign labels are attached later by the onboarding adoption.
     await recordFunnel({ event: "signup", userId: result.userId, workspaceId: result.workspaceId });
+    // [growth] The server-side copy of the pixel's CompleteRegistration (same
+    // event id). Queued only while the Conversions API is switched on; sent
+    // only if this user has explicitly allowed measurement (lib/server/metaCapi).
+    // By design that never happens for a new signup: consent is recorded only
+    // from the signed-in privacy settings, which cannot exist before the
+    // account does, and an event older than the consent is never sent. The row
+    // stays skipped (no_consent), which is what the counts report.
+    await queueMetaConversion({
+      eventName: "CompleteRegistration",
+      eventId: registrationEventId(result.userId),
+      userId: result.userId,
+      workspaceId: result.workspaceId,
+      eventTime: new Date(),
+    });
     try {
       const jar = await cookies();
       jar.set("wiss_registration", registrationMarker(result.userId), { path: "/", secure: env.isProduction, httpOnly: true, sameSite: "lax", maxAge: 86400 });
