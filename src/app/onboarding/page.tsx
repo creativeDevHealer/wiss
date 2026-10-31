@@ -13,6 +13,7 @@ import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { BrandLockup } from "@/lib/brand";
 import { api, ApiError, useStore } from "@/lib/store";
 import { checkoutTarget, openCheckout, showPaidNotice } from "@/lib/checkout";
+import { finishAfterPayment, hasLiveTrialOrPlan } from "@/lib/onboarding-paid";
 import { formatDate } from "@/lib/format";
 import { toE164 } from "@/lib/phone";
 import { WA_NUMBER } from "@/components/modals/shared";
@@ -656,18 +657,48 @@ function OnboardingFlow({
     });
   }
 
-  /** Paid: onboarding completes, and the dashboard (where the tour starts) follows. */
+  /**
+   * Paid: onboarding completes, and the dashboard (where the tour starts)
+   * follows. The subscription is read back first, and a completion refused
+   * because the server does not have it yet is retried (lib/onboarding-paid).
+   */
   async function finishPaidTrial() {
     setFinishing("trial");
     setFinishError(null);
     try {
-      await complete("trial");
+      await finishAfterPayment({
+        sync: () => api("/billing/sync", { method: "POST" }),
+        complete: () => complete("trial"),
+      });
       router.push(destination());
     } catch {
       setFinishError(t("onboarding.trial.finishFailed"));
       setFinishing(null);
     }
   }
+
+  // Already paid (a finish that failed, another tab, a closed dialog): the
+  // paywall has nothing left to sell, and its checkout would only answer
+  // "current plan". Onboarding finishes instead, once.
+  const alreadyPaid = useRef(false);
+  useEffect(() => {
+    if (step !== "trial" || guest || trialPaid || alreadyPaid.current) return;
+    let active = true;
+    void api<{ subscription: { status: string; trial_end: string | null; current_period_end: string | null } | null }>(
+      "/billing/subscription",
+    )
+      .then((r) => {
+        if (!active || alreadyPaid.current || !hasLiveTrialOrPlan(r.subscription)) return;
+        alreadyPaid.current = true;
+        void finishPaidTrial();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // Once per arrival on the step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, guest, trialPaid]);
 
   // Back from a redirected payment: say so, clean the address, and finish.
   const returned = useRef(false);

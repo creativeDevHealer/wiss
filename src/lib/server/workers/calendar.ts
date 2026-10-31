@@ -12,6 +12,7 @@ import { audit } from "../audit";
 import { log } from "../log";
 import { ProblemError } from "../problem";
 import type { Handler, HandlerMap } from "./types";
+import { workspaceActivatedSql } from "../trial-activation";
 
 /**
  * Calendar: delta sync, Zoom's own meeting list, and the dispatch scan (BOT_JOIN_LEAD_SECONDS before each start).
@@ -758,7 +759,13 @@ const ELIGIBLE = `
         or (e.skip_reason = 'plan' and coalesce((p.features ->> 'auto_join')::boolean, false)))
    and e.conference_url is not null
    and e.platform in ('zoom','meet','teams')
-   and not e.is_all_day`;
+   and not e.is_all_day
+   -- [activation] Only a workspace that may record (trial-activation.ts). A
+   -- calendar connected during onboarding by an account that never started
+   -- its trial is not dispatched: the hold would refuse it (payment_required),
+   -- the scan would retry it every tick, and its meetings would be reported
+   -- as missed bots. Once the trial starts, the same events are eligible.
+   and ${workspaceActivatedSql("w")}`;
 
 async function dispatchEvent(event: DueEvent): Promise<string> {
   // Calendar auto-join is a plan feature; link join (FR-INT-016) is not.
