@@ -1,5 +1,6 @@
 import {dispatchReservationFixture} from "./dispatch-reservation-fixture";
 import "./env/meetstream-bot";
+import { RECORDING_CONSENT_VERSION } from "../../src/lib/recording-consent";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
@@ -27,12 +28,15 @@ const EARLIER = "01H00000000000000000000005";
 const EVENT = "01H00000000000000000000006";
 const BOT_ID = "604c0a0b-973d-4eb1-a5bf-2c7513f6bbe0";
 const MEET = "https://meet.google.com/abc-defg-hij";
-type Row = SessionRow & { plan_cap: number; features: Record<string, boolean> | null };
+type Row = SessionRow & { plan_cap: number; features: Record<string, boolean> | null 
+  recording_consent_accepted_at: Date | null; recording_consent_version: string | null };
 const row: Row = {
   id: SESSION, owner_user_id: OWNER, workspace_id: WORKSPACE, status: "scheduled",
   source: "bot", language: "en", title: "Weekly", assistant_enabled: true,
   live_transcript_enabled: false, external_bot_id: null,
   plan_cap: 3600, features: { assistant: true, auto_join: true },
+  // The owner accepted the current recording consent; dispatch refuses without it.
+  recording_consent_accepted_at: new Date(), recording_consent_version: RECORDING_CONSENT_VERSION,
   platform: "meet", failure_code: null, failure_detail: null, scheduled_at: null,
   started_at: null, ended_at: null, duration_seconds: null, billable_seconds: null,
   has_video: false, media_key: null, media_bytes: null, media_sha256: null,
@@ -314,4 +318,43 @@ test("the first dispatch keeps the session's deduplication key, and a malformed 
       });
     });
   }
+});
+
+test("an owner without the current recording consent gets no bot: the session fails as consent_required", async () => {
+  const job: JobRow = { id: 10, queue: QUEUES.captureDispatch, payload: { session_id: SESSION, workspace_id: WORKSPACE }, idempotency_key: "test", attempts: 1, max_attempts: 6 };
+  for (const consent of [
+    { recording_consent_accepted_at: null, recording_consent_version: null },
+    { recording_consent_accepted_at: new Date(), recording_consent_version: "2025-01-old" },
+  ]) {
+    let failure: unknown;
+    await withDatabase((sql, params) => {
+      if (sql.startsWith("select s.*, p.max_session_seconds")) return [{ ...row, ...consent, status: "dispatching" }];
+      if (sql.startsWith("with prior as")) {
+        failure = params[1];
+        return [{ ...row, status: "failed", prior_status: "dispatching" }];
+      }
+      return undefined;
+    }, async (timeline) => {
+      await withFetch([created(timeline)], async (mock) => {
+        assert.deepEqual(await captureHandlers[QUEUES.captureDispatch].run(job.payload, job), { failed: "consent_required" });
+        assert.equal(mock.calls.length, 0);
+      });
+    });
+    assert.equal(failure, "consent_required");
+  }
+});
+
+test("a retry for a workspace that never activated is refused before any bot is queued", async () => {
+  let queued = false;
+  await withDatabase((sql) => {
+    if (sql.startsWith("select s.*, (select count(*)")) {
+      return [{ ...row, status: "failed", failure_code: "not_admitted", utterance_count: 0 }];
+    }
+    if (/\bas allowed\s+from app\.workspaces w\s/.test(sql)) return [{ allowed: false }];
+    if (sql.startsWith("insert into jobs.queue")) queued = true;
+    return undefined;
+  }, async () => {
+    await assert.rejects(retrySession(SESSION), (err: { code?: string }) => err.code === "payment_required");
+  });
+  assert.equal(queued, false);
 });
