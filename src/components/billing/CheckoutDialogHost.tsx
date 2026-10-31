@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { marketingAllowed, trackMarketing, isConfirmedTrial } from "@/lib/marketing";
+import { reportStartTrial } from "@/lib/marketing-trial";
 import { Close, TickCircle } from "@/components/icons";
 import { Spinner } from "@/components/ui/Spinner";
 import {
@@ -52,9 +52,8 @@ function useSettle() {
       void refresh();
       refreshQuotaStatus();
       announceBillingChanged();
-      if (kind === "plan" && marketingAllowed()) void api<{ subscription: { status: string; trial_end: string | null } | null }>("/billing/subscription").then(({ subscription }) => {
-        if (isConfirmedTrial(subscription)) trackMarketing("StartTrial", "/onboarding", `${user.id}:${subscription!.trial_end}`);
-      }).catch(() => {});
+      // Reported only once the payment webhook recorded the trial (lib/marketing-trial).
+      if (kind === "plan") void reportStartTrial(user.id);
     };
     void api("/billing/sync", { method: "POST" })
       .catch(() => {})

@@ -64,12 +64,20 @@ export function metaEventUrl(event: MarketingEvent, pathname: string, timestamp 
   return `https://www.facebook.com/tr?${q}`;
 }
 /** No email, account ID, form values, recordings, transcripts, query strings or referrer. */
-export function trackMarketing(event: MarketingEvent, pathname: string, dedupKey?: string): boolean {
+export function trackMarketing(
+  event: MarketingEvent,
+  pathname: string,
+  dedupKey?: string,
+  opts: { eventId?: string; onSent?: () => void } = {},
+): boolean {
   if (!marketingAllowed() || !/^(app\.|www\.)?wiss\.co\.il$/.test(location.hostname)) return false;
   const base = metaEventUrl(event, pathname);
   if (!base) return false;
   const url = new URL(base);
   for (const [name, value] of Object.entries(marketingAttribution())) url.searchParams.set(name, value);
+  // Meta's own deduplication key: an opaque server id (a trial's row id or the
+  // signed registration marker), never personal data.
+  if (opts.eventId && /^(?:[0-9A-Z]{26}|registration-[0-9a-f]{64})$/.test(opts.eventId)) url.searchParams.set("eid", opts.eventId);
   const key = dedupKey ? `${event}:${dedupKey}` : null;
   let remembered: string[] = [];
   try { remembered = JSON.parse(localStorage.getItem("wiss.marketing.sent") ?? "[]"); if (!Array.isArray(remembered)) remembered = []; } catch { /* blocked */ }
@@ -80,6 +88,7 @@ export function trackMarketing(event: MarketingEvent, pathname: string, dedupKey
   pending.add(pixel);
   pixel.onload = () => {
     pending.delete(pixel);
+    opts.onSent?.();
     if (key && marketingAllowed()) {
       try { localStorage.setItem("wiss.marketing.sent", JSON.stringify([...new Set([...remembered, key])].slice(-50))); } catch { /* blocked */ }
     }
