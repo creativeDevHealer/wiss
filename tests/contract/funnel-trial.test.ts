@@ -116,3 +116,49 @@ test("outside a transaction, a missing table or a database error is swallowed, n
     g.__wissPools.service = before.service;
   }
 });
+
+test("/me offers a trial for StartTrial only when the rule allows: never a backfilled or ended one", async () => {
+  const { unreportedTrialEvent } = await import("../../src/lib/server/api/auth");
+  const g = globalThis as typeof globalThis & { __wissPools?: { api: Pool | null; service: Pool | null } };
+  g.__wissPools ??= { api: null, service: null };
+  const before = { ...g.__wissPools };
+  const now = Date.parse("2026-11-01T12:00:00Z");
+  let row: Record<string, unknown> | null = null;
+  const pool = {
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (/from app\.funnel_events f/.test(sql)) return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+          return { rows: [], rowCount: 0 };
+        },
+        release() {},
+      };
+    },
+  } as unknown as Pool;
+  g.__wissPools.api = pool;
+  g.__wissPools.service = pool;
+  const base = {
+    id: "01H0000000000000000000000T",
+    occurred_at: new Date(now - 60_000),
+    livemode: true,
+    meta_reported_at: null,
+    backfilled: false,
+    status: "trialing",
+    trial_end: new Date(now + 6 * 86_400_000),
+  };
+  try {
+    row = base;
+    assert.equal(await unreportedTrialEvent(WS, now), base.id);
+    row = { ...base, backfilled: true };
+    assert.equal(await unreportedTrialEvent(WS, now), null, "migration backfill");
+    row = { ...base, backfilled: true, occurred_at: new Date(now - 9 * 86_400_000), status: "canceled", trial_end: new Date(now - 2 * 86_400_000) };
+    assert.equal(await unreportedTrialEvent(WS, now), null, "historical, ended and cancelled");
+    row = { ...base, occurred_at: new Date(now - 2 * 86_400_000) };
+    assert.equal(await unreportedTrialEvent(WS, now), null, "real webhook trial, but not new");
+    row = null;
+    assert.equal(await unreportedTrialEvent(WS, now), null);
+  } finally {
+    g.__wissPools.api = before.api;
+    g.__wissPools.service = before.service;
+  }
+});

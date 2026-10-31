@@ -46,20 +46,20 @@ type Paid = { for: CheckoutRequest | null; frame: string; title: string; body: s
  * re-reads still cover a top-up, which only its webhook applies.
  */
 function useSettle() {
-  const { refresh, user } = useStore();
+  const { refresh } = useStore();
   return useCallback((kind: CheckoutRequest["kind"]) => {
     const run = () => {
       void refresh();
       refreshQuotaStatus();
       announceBillingChanged();
       // Reported only once the payment webhook recorded the trial (lib/marketing-trial).
-      if (kind === "plan") void reportStartTrial(user.id);
+      if (kind === "plan") void reportStartTrial();
     };
     void api("/billing/sync", { method: "POST" })
       .catch(() => {})
       .then(run);
     for (const ms of [3000, 8000, 20000, 45000, 75000]) window.setTimeout(run, ms);
-  }, [refresh, user.id]);
+  }, [refresh]);
 }
 
 /** This page, marked as the place a redirected payment returns to. */

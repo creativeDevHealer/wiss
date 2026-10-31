@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { confirmedRegistrationEvent } from "../marketingRegistration";
 import { attachSignupAttribution } from "../funnel";
 import { parseEncodedAttribution } from "../../growth/attribution";
+import { isReportableTrial } from "../../funnel-rules";
 import { NextResponse } from "next/server";
 import type { EmailOtpType, User } from "@supabase/supabase-js";
 import {
@@ -626,24 +627,48 @@ export const GET_me = route(async ({ principal }) => {
 });
 
 /**
- * [growth] The workspace's webhook-recorded trial that no browser has
- * reported to Meta yet, by its funnel row id (also the pixel's event id, so
- * Meta deduplicates too). Live trials only. Null until the migration runs.
+ * [growth] The workspace's webhook-recorded trial that may be reported to
+ * Meta now, by its funnel row id (also the pixel's event id, so Meta
+ * deduplicates too). isReportableTrial decides: never a backfilled, ended,
+ * cancelled, test-mode or old trial. Undefined until the migration runs.
  */
-async function unreportedTrialEvent(workspaceId: string): Promise<string | null | undefined> {
+export async function unreportedTrialEvent(workspaceId: string, now = Date.now()): Promise<string | null | undefined> {
   try {
     // Tenant predicate: the caller's own workspace.
     const row = await withService((db) =>
-      db.maybe<{ id: string }>(
-        `select id from app.funnel_events
-          where event = 'trial_activated' and workspace_id = $1 and livemode and meta_reported_at is null`,
+      db.maybe<{
+        id: string;
+        occurred_at: Date;
+        livemode: boolean;
+        meta_reported_at: Date | null;
+        backfilled: boolean;
+        status: string | null;
+        trial_end: Date | null;
+      }>(
+        `select f.id, f.occurred_at, f.livemode, f.meta_reported_at,
+                coalesce((f.meta->>'backfilled')::boolean, false) as backfilled,
+                s.status, s.trial_end
+           from app.funnel_events f
+           left join app.subscriptions s on s.workspace_id = f.workspace_id
+          where f.event = 'trial_activated' and f.workspace_id = $1`,
         [workspaceId],
       ),
     );
-    return row?.id ?? null;
+    if (!row) return null;
+    const ok = isReportableTrial(
+      {
+        occurredAt: new Date(row.occurred_at),
+        livemode: row.livemode,
+        reported: row.meta_reported_at != null,
+        backfilled: row.backfilled,
+        subscriptionStatus: row.status,
+        trialEnd: row.trial_end ? new Date(row.trial_end) : null,
+      },
+      now,
+    );
+    return ok ? row.id : null;
   } catch {
-    // Undefined (omitted from /me), not null: the browser then falls back to
-    // the pre-migration subscription check instead of reporting nothing.
+    // Undefined (omitted from /me): the browser then reports nothing.
     return undefined;
   }
 }

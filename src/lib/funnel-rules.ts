@@ -27,3 +27,38 @@ export function isTestRow(row: { livemode: boolean; email: string | null }, test
   if (!row.livemode) return true;
   return !!row.email && testEmails.includes(row.email.trim().toLowerCase());
 }
+
+/**
+ * How long after the webhook recorded a trial the browser may still report it
+ * to Meta. The pixel stamps the event with the moment it fires, so anything
+ * older would be a past trial dated today.
+ */
+export const TRIAL_REPORT_WINDOW_MS = 60 * 60 * 1000;
+
+export interface TrialCandidate {
+  occurredAt: Date;
+  livemode: boolean;
+  reported: boolean;
+  backfilled: boolean;
+  subscriptionStatus: string | null;
+  trialEnd: Date | null;
+}
+
+/**
+ * Whether a webhook-recorded trial may be reported as StartTrial now: live,
+ * not yet reported, written by the webhook itself (never the migration's
+ * backfill), recent, and the workspace still on that trial.
+ */
+export function isReportableTrial(t: TrialCandidate, now = Date.now()): boolean {
+  const at = t.occurredAt.getTime();
+  return (
+    t.livemode &&
+    !t.reported &&
+    !t.backfilled &&
+    t.subscriptionStatus === "trialing" &&
+    !!t.trialEnd &&
+    t.trialEnd.getTime() > now &&
+    at <= now + 60_000 &&
+    now - at <= TRIAL_REPORT_WINDOW_MS
+  );
+}

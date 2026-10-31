@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isFunnelHost, isTestRow, parseEmailList } from "../../src/lib/funnel-rules";
+import { isFunnelHost, isReportableTrial, isTestRow, parseEmailList, TRIAL_REPORT_WINDOW_MS, type TrialCandidate } from "../../src/lib/funnel-rules";
 import { DraftStore, draftToServer, EMPTY_GUEST_ANSWERS, parseDraft, type DraftStorage } from "../../src/lib/onboarding-draft";
 import { attributionFromLanding, encodeAttribution } from "../../src/lib/growth/attribution";
 
@@ -103,5 +103,44 @@ describe("funnel: the onboarding run's id and labels ride the existing draft", (
     const s = draftToServer({ step: 7, answers: EMPTY_GUEST_ANSWERS, savedAt: Date.now(), flowId: "run-0003-abcd", attr });
     assert.equal(s.attr, attr);
     assert.ok(!("flowId" in s.answers), "the run id is not an onboarding answer");
+  });
+});
+
+describe("funnel: StartTrial is reported only for a fresh, running, webhook-recorded trial", () => {
+  const now = Date.parse("2026-11-01T12:00:00Z");
+  const fresh: TrialCandidate = {
+    occurredAt: new Date(now - 5 * 60_000),
+    livemode: true,
+    reported: false,
+    backfilled: false,
+    subscriptionStatus: "trialing",
+    trialEnd: new Date(now + 7 * 86_400_000),
+  };
+
+  it("a trial the webhook just recorded is reported", () => {
+    assert.equal(isReportableTrial(fresh, now), true);
+  });
+
+  it("a backfilled historical trial is never reported as a new one, even while still running", () => {
+    assert.equal(isReportableTrial({ ...fresh, backfilled: true }, now), false);
+  });
+
+  it("a trial older than the window is not dated today", () => {
+    assert.equal(isReportableTrial({ ...fresh, occurredAt: new Date(now - TRIAL_REPORT_WINDOW_MS - 1) }, now), false);
+    assert.equal(isReportableTrial({ ...fresh, occurredAt: new Date(now - 3 * 86_400_000) }, now), false);
+  });
+
+  it("an ended, cancelled or converted trial is not reported", () => {
+    assert.equal(isReportableTrial({ ...fresh, trialEnd: new Date(now - 1) }, now), false);
+    for (const status of ["canceled", "active", "past_due", "incomplete", null]) {
+      assert.equal(isReportableTrial({ ...fresh, subscriptionStatus: status }, now), false, String(status));
+    }
+    assert.equal(isReportableTrial({ ...fresh, trialEnd: null }, now), false);
+  });
+
+  it("test mode, already reported, or a future timestamp is not reported", () => {
+    assert.equal(isReportableTrial({ ...fresh, livemode: false }, now), false);
+    assert.equal(isReportableTrial({ ...fresh, reported: true }, now), false);
+    assert.equal(isReportableTrial({ ...fresh, occurredAt: new Date(now + 5 * 60_000) }, now), false);
   });
 });
