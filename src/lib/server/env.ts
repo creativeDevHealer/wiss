@@ -384,6 +384,20 @@ export const env = {
    * hidden from the product, only separated in the funnel report.
    */
   testAccountEmails: read("TEST_ACCOUNT_EMAILS") ?? "",
+  /**
+   * [growth] Server-side Meta Conversions API (lib/server/metaCapi.ts). Off
+   * unless META_CAPI_ENABLED is set AND a token is configured; while off,
+   * no conversion is even queued, so switching on never sends history.
+   * The token is a secret: read here, sent only in the request body.
+   */
+  metaCapiEnabled: bool("META_CAPI_ENABLED", false),
+  get metaCapiAccessToken() {
+    return read("META_CAPI_ACCESS_TOKEN") ?? null;
+  },
+  metaCapiPixelId: read("META_CAPI_PIXEL_ID") ?? "3473514812844970",
+  metaCapiApiVersion: read("META_CAPI_API_VERSION") ?? "v24.0",
+  metaCapiTestEventCode: read("META_CAPI_TEST_EVENT_CODE") ?? null,
+  metaCapiAllowPriorEvents: bool("META_CAPI_ALLOW_PRIOR_EVENTS", false),
   quotaTimezone: read("QUOTA_TIMEZONE") ?? "Asia/Jerusalem",
   sessionSweepIntervalSeconds: int("SESSION_SWEEP_INTERVAL_S", 60),
   purgeGraceHours: int("PURGE_GRACE_HOURS", 24),

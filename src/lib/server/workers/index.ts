@@ -21,6 +21,8 @@ import { remindersHandlers } from "./reminders";
 import { vocabularyHandlers } from "./vocabulary";
 // [ops] the recogniser bake-off and the diagnostics purge.
 import { diagnosticsHandlers } from "./diagnostics";
+// [growth] Meta Conversions API sends.
+import { marketingHandlers } from "./marketing";
 
 /**
  * Job handlers. §17
@@ -60,6 +62,7 @@ const HANDLERS: HandlerMap = {
   ...accountHandlers,
   ...remindersHandlers,
   ...vocabularyHandlers,
+  ...marketingHandlers,
   // Last: an operator's bake-off never goes ahead of a meeting's own work.
   ...diagnosticsHandlers,
 };
