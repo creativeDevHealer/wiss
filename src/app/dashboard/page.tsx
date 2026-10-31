@@ -6,7 +6,7 @@ import { GCalMark, OutlookMark, ZoomMark } from "@/components/icons/brands";
 import { normalisePlanCode, usePlans } from "@/lib/usePlans";
 import { DashboardSkeleton, RecentMeetingsSkeleton } from "@/components/skeletons";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Close, Crown, Mic, Send, TriangleAlert } from "@/components/icons";
 import { PaywallModal } from "@/components/modals";
 import { ButtonLink } from "@/components/ui/Button";
@@ -54,7 +54,7 @@ interface Quota {
 
 function DashboardBody() {
   const t = useT();
-  const { user, sessions, integrations, ready, refreshSessions } = useStore();
+  const { user, sessions, integrations, ready, sessionsLoaded, refreshSessions } = useStore();
   const { byCode } = usePlans();
   const [connectModal, setConnectModal] = useState<"gcal" | "microsoft" | "zoom" | null>(null);
   const [question, setQuestion] = useState("");
@@ -92,9 +92,13 @@ function DashboardBody() {
   // meetings already held). Read them again on arriving, and every 20 s while
   // one is still in progress, so it appears — and its status settles — alone.
   const inProgress = sessions.some((s) => IN_PROGRESS.includes(s.status));
+  // On the app's first load the store is already reading them: a second,
+  // concurrent read here raced it. Re-read on arrival only when the store's
+  // read had finished before this page opened (navigating back to it).
+  const loadedOnArrival = useRef(sessionsLoaded);
   useEffect(() => {
-    if (ready) void refreshSessions();
-  }, [ready, refreshSessions]);
+    if (loadedOnArrival.current) void refreshSessions();
+  }, [refreshSessions]);
   useEffect(() => {
     if (!ready || !inProgress) return;
     const timer = window.setInterval(() => void refreshSessions(), 20_000);
@@ -171,7 +175,7 @@ function DashboardBody() {
 
   // Until the first load completes, the empty state below would announce "no
   // meetings yet" to an account that has them. The skeleton tells the truth.
-  if (!ready) return <DashboardSkeleton />;
+  if (!ready || !sessionsLoaded) return <DashboardSkeleton />;
 
   return (
     <div className="pb-16">

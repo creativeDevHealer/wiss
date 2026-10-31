@@ -75,6 +75,13 @@ export interface OnboardingAnswers {
 interface Ctx extends AppState {
   /** True once the first `/me` has resolved, whether or not anyone is signed in. */
   ready: boolean;
+  /**
+   * The first sessions read has finished (successfully or not). `ready` flips
+   * as soon as /me lands so onboarding is never held behind dashboard data;
+   * views that show a meetings list wait for this instead, so an account with
+   * meetings never flashes "no meetings yet".
+   */
+  sessionsLoaded: boolean;
   signedIn: boolean;
   /** Non-null when the last write failed; surfaces cannot silently drop an error. */
   error: string | null;
@@ -365,6 +372,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
   const [state, setState] = useState<AppState>(defaultState);
   const [ready, setReady] = useState(false);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Where the next page of sessions starts; null once the server has no more.
@@ -435,7 +443,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setState((s) => ({ ...s, ...mapMe(payload, s), hydrated: true }));
         setReady(true);
       });
-      await Promise.all([me, loadSessions()]);
+      await Promise.all([me, loadSessions().finally(() => setSessionsLoaded(true))]);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         // Not signed in is a normal state, not an error: the public pages and
@@ -544,6 +552,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     () => ({
       ...state,
       ready,
+      sessionsLoaded,
       signedIn,
       error,
       set,
@@ -742,7 +751,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         window.location.href = "/login";
       },
     }),
-    [state, ready, signedIn, error, sessionsCursor, set, write, refresh, loadSessions, report],
+    [state, ready, sessionsLoaded, signedIn, error, sessionsCursor, set, write, refresh, loadSessions, report],
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
