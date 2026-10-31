@@ -27,16 +27,29 @@ const TRIAL = "01H0000000000000000000TRIA";
 
 interface State {
   row: Record<string, unknown> | null;
+  consent: Record<string, unknown> | null;
+  /** Runs right after the job's unlocked owner read: a revocation committing in between. */
+  afterOwnerRead: (() => void) | null;
   updates: { sql: string; params: unknown[] }[];
   statements: string[];
+  sqls: string[];
 }
-const state: State = { row: null, updates: [], statements: [] };
+const state: State = { row: null, consent: null, afterOwnerRead: null, updates: [], statements: [], sqls: [] };
 
 function client() {
   return {
     async query(sql: string, params: unknown[] = []) {
       const head = sql.trim().split(/\s+/).slice(0, 3).join(" ");
       state.statements.push(head);
+      state.sqls.push(sql);
+      if (/^select user_id from app\.meta_capi_events/.test(sql.trim())) {
+        const r = state.row ? [{ user_id: state.row.user_id }] : [];
+        state.afterOwnerRead?.();
+        return { rows: r, rowCount: r.length };
+      }
+      if (/from app\.marketing_consents where user_id = \$1\s+for share/.test(sql)) {
+        return { rows: state.consent ? [state.consent] : [], rowCount: state.consent ? 1 : 0 };
+      }
       if (/from app\.meta_capi_events e/.test(sql)) return { rows: state.row ? [state.row] : [], rowCount: state.row ? 1 : 0 };
       if (/^update app\.meta_capi_events/.test(sql.trim())) {
         state.updates.push({ sql, params });
@@ -70,6 +83,9 @@ const queuedRow = (over: Record<string, unknown> = {}) => ({
   status: "queued",
   email: "customer@example.com",
   deleted: false,
+  ...over,
+});
+const granted = (over: Record<string, unknown> = {}) => ({
   granted: true,
   decided_at: new Date(now - 2 * 3_600_000),
   fbp: "fb.1.1761900000000.1234567890",
@@ -77,6 +93,7 @@ const queuedRow = (over: Record<string, unknown> = {}) => ({
   user_agent: "Mozilla/5.0 Test",
   ...over,
 });
+const revoked = () => ({ granted: false, decided_at: new Date(now - 60_000), fbp: null, fbc: null, user_agent: null });
 
 function meta(status: number, body: unknown) {
   const calls: { url: string; body: Record<string, unknown> }[] = [];
@@ -89,8 +106,11 @@ function meta(status: number, body: unknown) {
 
 beforeEach(() => {
   state.row = null;
+  state.consent = granted();
+  state.afterOwnerRead = null;
   state.updates = [];
   state.statements = [];
+  state.sqls = [];
   mutableEnv.metaCapiEnabled = true;
   mutableEnv.metaCapiTestEventCode = null;
   mutableEnv.metaCapiAllowPriorEvents = false;
@@ -177,7 +197,8 @@ test("with explicit consent: sent once, with the pixel's event id, the original 
 });
 
 test("consent withdrawn after the conversion was queued: cancelled, never sent", async () => {
-  state.row = queuedRow({ granted: false, fbp: null, user_agent: null });
+  state.row = queuedRow();
+  state.consent = revoked();
   const m = meta(200, { events_received: 1 });
   assert.equal(await capi.sendMetaConversion(ROW, { fetch: m.f, now: () => now }), "cancelled");
   assert.equal(m.calls.length, 0);
@@ -185,7 +206,8 @@ test("consent withdrawn after the conversion was queued: cancelled, never sent",
 });
 
 test("no consent record at all: skipped, never sent", async () => {
-  state.row = queuedRow({ granted: null, decided_at: null, fbp: null, user_agent: null });
+  state.row = queuedRow();
+  state.consent = null;
   const m = meta(200, { events_received: 1 });
   assert.equal(await capi.sendMetaConversion(ROW, { fetch: m.f, now: () => now }), "skipped");
   assert.equal(m.calls.length, 0);
@@ -248,13 +270,37 @@ test("a revocation cancels everything still queued for that user, and only that 
   assert.deepEqual(seen[0].params, [USER]);
 });
 
-test("the send holds the user's consent row, so a concurrent revocation waits for it", async () => {
+test("a revocation committed after the job looked up the row but before the lock is honoured: cancelled, never sent", async () => {
+  state.row = queuedRow();
+  state.consent = granted();
+  // The job's first, unlocked read happens while consent is still granted;
+  // the revocation commits right after it.
+  state.afterOwnerRead = () => {
+    state.consent = revoked();
+  };
+  const m = meta(200, { events_received: 1 });
+  assert.equal(await capi.sendMetaConversion(ROW, { fetch: m.f, now: () => now }), "cancelled");
+  assert.equal(m.calls.length, 0, "the stale granted value is never used");
+  assert.equal(lastStatus()!.reason, "consent_revoked");
+});
+
+test("lock order matches the revocation's (consent row, then conversion row), and nothing about consent is read unlocked", async () => {
   state.row = queuedRow();
   const m = meta(200, { events_received: 1 });
   await capi.sendMetaConversion(ROW, { fetch: m.f, now: () => now });
-  const i = state.statements.indexOf("select 1 from");
-  assert.ok(i > 0, "consent row locked");
-  assert.ok(i < state.statements.findIndex((s) => s.startsWith("update app.meta_capi_events")), "before anything is sent");
+  const consentLock = state.statements.findIndex((x) => x === "select granted, decided_at,");
+  const rowLock = state.statements.findIndex((x) => x === "select e.id, e.event_id,");
+  const firstWrite = state.statements.findIndex((x) => x.startsWith("update app.meta_capi_events"));
+  assert.ok(consentLock > 0 && rowLock > consentLock, "consent locked before the conversion row");
+  assert.ok(firstWrite > rowLock, "both held before anything is written or sent");
+  const consentReads = state.sqls.filter((x) => /marketing_consents/.test(x));
+  assert.equal(consentReads.length, 1, "consent is read once");
+  assert.match(consentReads[0], /for share/, "and only under the lock");
+
+  // The revocation side: consent row first (upsert), then the queued conversions.
+  const src = await (await import("node:fs/promises")).readFile("src/lib/server/api/privacy.ts", "utf8");
+  const handler = src.slice(src.indexOf("export const POST_marketingConsent"));
+  assert.ok(handler.indexOf("insert into app.marketing_consents") < handler.indexOf("cancelQueuedMetaConversions(db"));
 });
 
 test("after an explicit grant, earlier skipped conversions are reconsidered only when allowed, and only within seven days", async () => {

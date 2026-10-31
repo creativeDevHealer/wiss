@@ -19,10 +19,11 @@ import {
  *           payment webhook just recorded), only while the switch is on:
  *           one app.meta_capi_events row, unique on the pixel's event id,
  *           plus one marketing.meta_capi job in the same transaction.
- *   send    the job locks the row and the user's consent row, decides with
- *           the consent as it stands now (decideCapiSend), posts, and records
- *           Meta's reply. A revocation waits for an in-flight send and then
- *           cancels whatever is still queued.
+ *   send    the job locks the user's consent row, then the conversion row
+ *           (the revocation's order), decides with the consent read under
+ *           that lock (decideCapiSend), posts, and records Meta's reply. A
+ *           revocation waits for an in-flight send and then cancels whatever
+ *           is still queued.
  *
  * Never breaks the caller: before the migration, or on any failure, queueing
  * is a logged no-op.
@@ -120,8 +121,11 @@ interface Row {
   status: string;
   email: string | null;
   deleted: boolean;
-  granted: boolean | null;
-  decided_at: Date | null;
+}
+
+interface ConsentRow {
+  granted: boolean;
+  decided_at: Date;
   fbp: string | null;
   fbc: string | null;
   user_agent: string | null;
@@ -132,25 +136,42 @@ export interface SendDeps {
   now?: () => number;
 }
 
-/** The marketing.meta_capi job. Idempotent: a row that is not queued is left alone. */
+/**
+ * The marketing.meta_capi job. Idempotent: a row that is not queued is left alone.
+ *
+ * Lock order is the revocation's: the user's consent row first, then the
+ * conversion row (POST /privacy/marketing-consent updates the consent row,
+ * then cancels queued conversions), so the two can never deadlock. The
+ * consent the decision uses is the one read under that lock: a revocation
+ * that committed a moment earlier is seen, and one that comes later waits
+ * until this send has finished.
+ */
 export async function sendMetaConversion(id: string, deps: SendDeps = {}): Promise<string> {
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now;
   // tenancy: exempt — the send job acts on one queued conversion by id, for that row's own user.
   const result = await withServiceTx(async (db) => {
+    // Whose conversion, unlocked: only to know which consent row to lock.
+    const owner = await db.maybe<{ user_id: string }>("select user_id from app.meta_capi_events where id = $1", [id]);
+    if (!owner) return { done: "missing" };
+    // 1. The consent, current, held until commit. No row: no consent.
+    const c = await db.maybe<ConsentRow>(
+      `select granted, decided_at, fbp, fbc, user_agent
+         from app.marketing_consents where user_id = $1
+          for share`,
+      [owner.user_id],
+    );
+    // 2. The conversion, re-read under its own lock.
     const row = await db.maybe<Row>(
       `select e.id, e.event_id, e.event_name, e.user_id, e.event_time, e.livemode, e.status,
-              u.email::text as email, u.deleted_at is not null as deleted, c.granted, c.decided_at, c.fbp, c.fbc, c.user_agent
+              u.email::text as email, u.deleted_at is not null as deleted
          from app.meta_capi_events e
          join app.users u on u.id = e.user_id
-         left join app.marketing_consents c on c.user_id = e.user_id
         where e.id = $1
           for update of e`,
       [id],
     );
     if (!row || row.status !== "queued") return { done: row?.status ?? "missing" };
-    // Hold the consent row while sending: a revocation waits, then cancels.
-    await db.query("select 1 from app.marketing_consents where user_id = $1 for share", [row.user_id]);
 
     const settle = async (status: string, reason: string | null, extra: { response?: unknown; testCode?: string | null } = {}) => {
       await db.query(
@@ -173,10 +194,9 @@ export async function sendMetaConversion(id: string, deps: SendDeps = {}): Promi
       livemode: row.livemode,
       testAccount: !!row.email && testEmails.includes(row.email.trim().toLowerCase()),
     };
-    const consent =
-      row.granted === null || !row.decided_at
-        ? null
-        : { granted: row.granted, decidedAt: new Date(row.decided_at), fbp: row.fbp, fbc: row.fbc, userAgent: row.user_agent };
+    const consent = c
+      ? { granted: c.granted, decidedAt: new Date(c.decided_at), fbp: c.fbp, fbc: c.fbc, userAgent: c.user_agent }
+      : null;
     const decision = decideCapiSend(
       candidate,
       consent,
