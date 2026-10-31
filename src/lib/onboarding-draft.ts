@@ -1,4 +1,5 @@
 import { GUEST_STEPS, memberStepForGuestIndex } from "./onboarding-steps";
+import { encodeAttribution, parseEncodedAttribution } from "./growth/attribution";
 
 /**
  * A visitor's onboarding answers, before there is an account to save them to.
@@ -44,6 +45,14 @@ export interface GuestDraft {
   step: number;
   answers: GuestAnswers;
   savedAt: number;
+  /**
+   * [growth] A random id for this onboarding run, so its funnel milestone is
+   * counted once however often the page reloads. Not a person-level id: a
+   * new tab is a new run.
+   */
+  flowId?: string;
+  /** [growth] The first-touch campaign labels (encoded Attribution), never a person's data. */
+  attr?: string;
 }
 
 export const EMPTY_GUEST_ANSWERS: GuestAnswers = {
@@ -106,15 +115,31 @@ export function parseDraft(raw: string | null, now: number = Date.now()): GuestD
   const savedAt = typeof d.savedAt === "number" ? d.savedAt : NaN;
   if (!Number.isFinite(savedAt) || now - savedAt > DRAFT_MAX_AGE_MS || savedAt - now > 60_000) return null;
   const step = typeof d.step === "number" && Number.isInteger(d.step) ? d.step : 0;
+  const flowId = cleanFlowId(d.flowId);
+  const attr = typeof d.attr === "string" && d.attr.length <= 2048 ? encodeAttribution(parseEncodedAttribution(d.attr)) : null;
   return {
     step: Math.min(Math.max(step, 0), GUEST_STEPS.length - 1),
     answers: sanitizeGuestAnswers(d.answers),
     savedAt,
+    ...(flowId ? { flowId } : {}),
+    ...(attr ? { attr } : {}),
   };
 }
 
+export function cleanFlowId(raw: unknown): string | null {
+  return typeof raw === "string" && /^[a-z0-9-]{8,64}$/.test(raw) ? raw : null;
+}
+
 export function serializeDraft(draft: GuestDraft): string {
-  return JSON.stringify({ v: 1, step: draft.step, answers: sanitizeGuestAnswers(draft.answers), savedAt: draft.savedAt });
+  const flowId = cleanFlowId(draft.flowId);
+  return JSON.stringify({
+    v: 1,
+    step: draft.step,
+    answers: sanitizeGuestAnswers(draft.answers),
+    savedAt: draft.savedAt,
+    ...(flowId ? { flowId } : {}),
+    ...(draft.attr ? { attr: encodeAttribution(parseEncodedAttribution(draft.attr)) } : {}),
+  });
 }
 
 /** The subset of Storage the store uses — sessionStorage in the browser, a fake in tests. */
@@ -150,7 +175,14 @@ export class DraftStore {
   }
 
   write(draft: GuestDraft): void {
-    const value = serializeDraft(draft);
+    // The run's id and first-touch labels outlive every answer write: the
+    // flow persists {step, answers} only, and must not drop them.
+    const prev = draft.flowId && draft.attr ? null : this.read();
+    const value = serializeDraft({
+      ...draft,
+      flowId: draft.flowId ?? prev?.flowId,
+      attr: draft.attr ?? prev?.attr,
+    });
     this.memory = value;
     if (!this.persistent) return;
     try {
@@ -200,10 +232,13 @@ export function browserDraftStorage(): DraftStorage | null {
 export function draftToServer(draft: GuestDraft): {
   step: number;
   answers: Record<string, string | boolean>;
+  attr?: string;
 } {
   const a = sanitizeGuestAnswers(draft.answers);
   return {
     step: memberStepForGuestIndex(draft.step),
     answers: { ...a, whatsapp_saved: false, from_guest: true },
+    // [growth] First-touch labels for the new account's signup row only.
+    ...(draft.attr ? { attr: draft.attr } : {}),
   };
 }

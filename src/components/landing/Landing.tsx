@@ -1,5 +1,6 @@
 "use client";
 
+import { VisitBeacon, useSourceSuffix } from "@/components/growth/Funnel";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +28,7 @@ import { useT } from "@/lib/i18n/client";
 
 export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolean }) {
   const t = useT();
+  const sourceSuffix = useSourceSuffix();
   const shell = useRef<HTMLDivElement>(null);
   useLandingMotion(shell);
   const router = useRouter();
@@ -46,6 +48,8 @@ export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolea
 
   return (
     <div ref={shell} dir={t.dir} lang={t.locale} className={`${styles.shell} relative min-h-dvh bg-[var(--page)] text-[var(--ink)]`}>
+      {/* First-party visit beacon (no cookie); renders nothing. */}
+      <VisitBeacon />
       {/* The header floats over the hero's sky rather than sitting above it, so
           it carries the hero's pinned light colours (see LandingHero) instead
           of the theme's. */}
@@ -57,7 +61,7 @@ export function Landing({ redirectSignedIn = true }: { redirectSignedIn?: boolea
           <div className="hidden min-[1440px]:block"><LocaleSwitch className="text-[#30325b]" /></div>
           {/* The reference's gradient ring: a 4px lit edge around a pale pill. */}
           <Link
-            href={`https://app.wiss.co.il/register?lang=${t.locale}`}
+            href={`https://app.wiss.co.il/register?lang=${t.locale}${sourceSuffix}`}
             className="group rounded-[18px] bg-[radial-gradient(ellipse_46%_50%_at_50%_50%,#b9d9f1_0%,#9cd8fd_32%,#547edb_59%,#9aa9e9_91%)] p-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3068ff]"
           >
             <span className="block whitespace-nowrap rounded-[14px] bg-[#efedfb] px-3 py-2 text-[0.8125rem] leading-6 text-[#3068ff] transition-colors group-hover:bg-white sm:px-8 sm:text-[0.875rem]">

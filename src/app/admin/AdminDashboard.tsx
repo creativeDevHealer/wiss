@@ -240,6 +240,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
 
   const [overview, setOverview] = useState<Section<Overview>>(initial());
   const [onboarding, setOnboarding] = useState<Section<Onboarding>>(initial());
+  const [funnel, setFunnel] = useState<Section<FunnelReport>>(initial());
   const [series, setSeries] = useState<Section<{ data: SeriesDay[] }>>(initial());
   const [meetings, setMeetings] = useState<Section<Meetings>>(initial());
   const [usage, setUsage] = useState<Section<Usage>>(initial());
@@ -252,6 +253,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
     const mark = <T,>(s: Section<T>): Section<T> => ({ ...s, loading: true });
     setOverview(mark);
     setOnboarding(mark);
+    setFunnel(mark);
     setSeries(mark);
     setMeetings(mark);
     setUsage(mark);
@@ -264,6 +266,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
     void Promise.allSettled([
       run<Overview>(`admin/overview?${rangeQuery}`, setOverview),
       run<Onboarding>(`admin/onboarding?${rangeQuery}`, setOnboarding),
+      run<FunnelReport>(`admin/funnel?${rangeQuery}`, setFunnel),
       run<{ data: SeriesDay[] }>(`admin/series?${rangeQuery}`, setSeries),
       run<Meetings>(`admin/meetings?${rangeQuery}`, setMeetings),
       run<Usage>(`admin/usage?${rangeQuery}`, setUsage),
@@ -335,6 +338,7 @@ export default function AdminDashboard({ adminEmail }: { adminEmail: string }) {
       </div>
 
       <OverviewSection s={overview} />
+      <FunnelSection s={funnel} />
       <OnboardingSection s={onboarding} />
       <SeriesSection s={series} />
       <MeetingsSection s={meetings} />
@@ -494,6 +498,84 @@ function OverviewSection({ s }: { s: Section<Overview> }) {
               אצל {fmtN(d.snapshot.auto_recharge_disabled)} סביבות עבודה הטעינה האוטומטית כובתה בעקבות כשל חיוב.
             </p>
           ) : null}
+        </>
+      ) : null}
+    </SectionShell>
+  );
+}
+
+interface FunnelReport {
+  available: boolean;
+  stages?: { event: string; count: number; tests: number; by_source: { key: string | null; count: number }[] }[];
+}
+
+const FUNNEL_LABEL: Record<string, string> = {
+  visit: "טעינות דף",
+  onboarding_started: "התחילו שאלות",
+  signup: "נרשמו",
+  paywall_viewed: "הגיעו למסך הניסיון",
+  checkout_opened: "פתחו תשלום",
+  trial_activated: "ניסיון הופעל (Webhook)",
+};
+
+/** The first-party funnel: each stage counted once, tests beside it, never inside it. */
+function FunnelSection({ s }: { s: Section<FunnelReport> }) {
+  const d = s.data;
+  const signup = d?.stages?.find((x) => x.event === "signup");
+  const trial = d?.stages?.find((x) => x.event === "trial_activated");
+  return (
+    <SectionShell
+      title="משפך מדידה"
+      note="מדידה עצמית ללא עוגיות · כל שלב נספר פעם אחת · בדיקות מוצגות בנפרד · ניסיון נספר רק מה־Webhook של הסליקה"
+      error={s.error}
+      loading={s.loading}
+    >
+      {d && !d.available ? (
+        <div className="surface p-4 text-[0.8125rem]">
+          לא זמין עדיין. מיגרציית <span className="bdi">funnel_events</span> טרם הורצה, ולכן אין נתונים. זה אינו אפס.
+        </div>
+      ) : d?.stages ? (
+        <>
+          <div className="surface overflow-x-auto p-4">
+            <table className="w-full text-[0.75rem]">
+              <thead>
+                <tr>
+                  <th className={th}>שלב</th>
+                  <th className={th}>אמיתי</th>
+                  <th className={th}>מהשלב הקודם</th>
+                  <th className={th}>בדיקות</th>
+                  <th className={th}>מקורות מובילים</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.stages.map((st, i) => {
+                  const prev = i > 0 ? d.stages![i - 1].count : null;
+                  return (
+                    <tr key={st.event}>
+                      <td className={td}>{FUNNEL_LABEL[st.event] ?? st.event}</td>
+                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(st.count)}</td>
+                      <td className={td} style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {prev ? fmtPct(st.count / prev) : "—"}
+                      </td>
+                      <td className={`${td} text-[var(--faint)]`} style={{ fontVariantNumeric: "tabular-nums" }}>{fmtN(st.tests)}</td>
+                      <td className={td}>
+                        {st.by_source.length
+                          ? st.by_source
+                              .slice(0, 3)
+                              .map((b) => `${b.key ?? "לא ידוע"} ${fmtN(b.count)}`)
+                              .join(" · ")
+                          : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-[0.75rem] text-[var(--faint)]">
+            טעינות דף אינן מבקרים ייחודיים (אין זיהוי בין ביקורים). מקור = utm_source, ואם אין, דומיין המפנה; בלי שניהם: לא ידוע.
+            {signup && trial ? ` נרשמו ${fmtN(signup.count)}, הפעילו ניסיון ${fmtN(trial.count)}.` : ""}
+          </p>
         </>
       ) : null}
     </SectionShell>

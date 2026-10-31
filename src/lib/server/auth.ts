@@ -3,6 +3,7 @@ import { phoneAccountEmail, phoneProven, isPhoneAccountEmail } from "../phoneAut
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { registrationMarker } from "./marketingRegistration";
+import { recordFunnel } from "./funnel";
 import type { User } from "@supabase/supabase-js";
 import { withService, withServiceTx, type Db } from "./db";
 import { problem, ProblemError } from "./problem";
@@ -564,14 +565,18 @@ async function appUserIdFor(authUser: User): Promise<string> {
     });
     if (proven) {
       await linkPendingShares(db, created.userId, email);
-      return { userId: created.userId, autojoin: await applyDomainAutojoin(db, created.userId, email), newlyCreated: true };
+      return { userId: created.userId, workspaceId: created.workspaceId, autojoin: await applyDomainAutojoin(db, created.userId, email), newlyCreated: true };
     }
     // Mailbox proof is optional for ordinary usage. Do not send a second
     // verification email; invitation/share acceptance still requires proof.
-    return { userId: created.userId, autojoin: null, newlyCreated: true };
+    return { userId: created.userId, workspaceId: created.workspaceId, autojoin: null, newlyCreated: true };
   });
 
   if ("newlyCreated" in result && result.newlyCreated) {
+    // [growth] The funnel's signup: written once, where the account comes into
+    // being, for every way in (Google, SMS, email, invitation). The visitor's
+    // campaign labels are attached later by the onboarding adoption.
+    await recordFunnel({ event: "signup", userId: result.userId, workspaceId: result.workspaceId });
     try {
       const jar = await cookies();
       jar.set("wiss_registration", registrationMarker(result.userId), { path: "/", secure: env.isProduction, httpOnly: true, sameSite: "lax", maxAge: 86400 });

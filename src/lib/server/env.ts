@@ -378,6 +378,12 @@ export const env = {
   // Add an explicitly authorized operator without replacing an unreadable
   // production Secret containing the existing administrator list.
   adminEmails: [read("ADMIN_EMAILS"), read("ADMIN_EMAILS_ADDITIONAL")].filter(Boolean).join(","),
+  /**
+   * [growth] Accounts whose funnel rows are tests (beyond the admins): a
+   * comma-separated list of whole addresses. Read-time only; nothing is
+   * hidden from the product, only separated in the funnel report.
+   */
+  testAccountEmails: read("TEST_ACCOUNT_EMAILS") ?? "",
   quotaTimezone: read("QUOTA_TIMEZONE") ?? "Asia/Jerusalem",
   sessionSweepIntervalSeconds: int("SESSION_SWEEP_INTERVAL_S", 60),
   purgeGraceHours: int("PURGE_GRACE_HOURS", 24),

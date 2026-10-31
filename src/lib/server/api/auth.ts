@@ -2,6 +2,8 @@ import "server-only";
 import { normalizeIsraeliPhone, isPhoneAccountEmail, phoneProven } from "../../phoneAuth";
 import { cookies } from "next/headers";
 import { confirmedRegistrationEvent } from "../marketingRegistration";
+import { attachSignupAttribution } from "../funnel";
+import { parseEncodedAttribution } from "../../growth/attribution";
 import { NextResponse } from "next/server";
 import type { EmailOtpType, User } from "@supabase/supabase-js";
 import {
@@ -616,8 +618,35 @@ export const GET_me = route(async ({ principal }) => {
   const me = await withUser(principal.userId, (db) => readMe(db, principal.userId));
   await syncAccountCookies(me.user, principal.authUserId);
   const marker = (await cookies()).get("wiss_registration")?.value;
-  return { ...me, registration_event: confirmedRegistrationEvent(principal.userId, marker) };
+  return {
+    ...me,
+    registration_event: confirmedRegistrationEvent(principal.userId, marker),
+    trial_event: await unreportedTrialEvent(principal.workspaceId),
+  };
 });
+
+/**
+ * [growth] The workspace's webhook-recorded trial that no browser has
+ * reported to Meta yet, by its funnel row id (also the pixel's event id, so
+ * Meta deduplicates too). Live trials only. Null until the migration runs.
+ */
+async function unreportedTrialEvent(workspaceId: string): Promise<string | null | undefined> {
+  try {
+    // Tenant predicate: the caller's own workspace.
+    const row = await withService((db) =>
+      db.maybe<{ id: string }>(
+        `select id from app.funnel_events
+          where event = 'trial_activated' and workspace_id = $1 and livemode and meta_reported_at is null`,
+        [workspaceId],
+      ),
+    );
+    return row?.id ?? null;
+  } catch {
+    // Undefined (omitted from /me), not null: the browser then falls back to
+    // the pre-migration subscription check instead of reporting nothing.
+    return undefined;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Onboarding. FR-ONB-001–014
@@ -834,7 +863,13 @@ const NO_ONBOARDING_PROGRESS = `onboarding_done_at is null
 export const POST_onboardingAdopt = route(async ({ principal, request }) => {
   const body = await readJson(request);
   const step = field.int(body, "step", { min: 1, max: 12 });
-  return { adopted: await adoptOnboardingAnswers(principal.userId, step, body.answers), step };
+  const adopted = await adoptOnboardingAnswers(principal.userId, step, body.answers);
+  // [growth] The visitor's first-touch labels go on the signup row of the
+  // account that took their draft — never onto an existing account's.
+  if (adopted && typeof body.attr === "string" && body.attr.length <= 2048) {
+    await attachSignupAttribution(principal.userId, parseEncodedAttribution(body.attr));
+  }
+  return { adopted, step };
 });
 
 /**

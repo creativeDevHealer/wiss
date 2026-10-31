@@ -27,9 +27,11 @@ import {
   browserDraftStorage,
   DraftStore,
   draftToServer,
+  EMPTY_GUEST_ANSWERS,
   sanitizeGuestAnswers,
   type GuestDraft,
 } from "@/lib/onboarding-draft";
+import { VisitBeacon, currentAttribution, newFlowId, sendFunnelEvent } from "@/components/growth/Funnel";
 
 /**
  * First run. FR-ONB-001–014.
@@ -458,6 +460,10 @@ function OnboardingFlow({
 
   const step = steps[index];
   const [trialQuote, setTrialQuote] = useState<TrialDisclosure | null | undefined>(undefined);
+  // [growth] Reached the paywall: once per account (the server deduplicates).
+  useEffect(() => {
+    if (step === "trial" && !guest) sendFunnelEvent("paywall_viewed");
+  }, [step, guest]);
   useEffect(() => {
     if (step !== "trial") return;
     let active = true;
@@ -1128,6 +1134,20 @@ function OnboardingGate() {
   // Read once per mount for the visitor's flow; the flow writes from then on.
   const [guestDraft] = useState<GuestDraft | null>(() => drafts.read());
 
+  // [growth] A visitor's onboarding run: one random id and the first-touch
+  // campaign labels, kept in the run's own draft (no other storage), and
+  // reported once (the server deduplicates by run id, so reloads don't count).
+  useEffect(() => {
+    if (!ready || signedIn) return;
+    const current = drafts.read();
+    const flowId = current?.flowId ?? newFlowId();
+    const attr = current?.attr ?? currentAttribution() ?? undefined;
+    if (!current?.flowId) {
+      drafts.write({ ...(current ?? { step: 0, answers: EMPTY_GUEST_ANSWERS, savedAt: Date.now() }), flowId, attr });
+    }
+    sendFunnelEvent("onboarding_started", { flow_id: flowId, attr: attr ?? null });
+  }, [ready, signedIn, drafts]);
+
   // An account that has finished onboarding does not do it again, however it
   // arrived here — a stale link, the back button, a new device (where /me has
   // now set the cookie middleware looks for). Any visitor's draft in this tab
@@ -1172,13 +1192,17 @@ function OnboardingGate() {
   if (!ready || onboardingDone) return <OnboardingRouteLoading />;
   if (!signedIn) {
     return (
-      <OnboardingFlow
-        me={null}
-        guest={{ store: drafts, draft: guestDraft }}
-        next={null}
-        trialPaid={false}
-        onHandOff={() => setHandingOff(true)}
-      />
+      <>
+        {/* Ads can land here directly (via /register): count the page load too. */}
+        <VisitBeacon />
+        <OnboardingFlow
+          me={null}
+          guest={{ store: drafts, draft: guestDraft }}
+          next={null}
+          trialPaid={false}
+          onHandOff={() => setHandingOff(true)}
+        />
+      </>
     );
   }
   if (!me) return <OnboardingRouteLoading />;

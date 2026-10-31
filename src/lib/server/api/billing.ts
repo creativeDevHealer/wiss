@@ -6,6 +6,7 @@ import { route, publicRoute, readJson, field, clientIp } from "../http";
 import { problem } from "../problem";
 import { requireAdmin } from "../auth";
 import { audit } from "../audit";
+import { recordFunnel, recordFunnelInTx } from "../funnel";
 import {
   consentEntry,
   recordTermsConsent,
@@ -418,6 +419,14 @@ export const POST_checkout = route(
       // parameters changed. A checkout session is only a page; no subscription
       // exists until it is paid, and the route's idempotency covers retries.
       idempotencyKey: `checkout:${principal.workspaceId}:${planCode}:${interval}:${requestedAt}`,
+    });
+    // [growth] The workspace's first payment page, once (unique index); the
+    // dialog re-requests a checkout on every open, which must not recount.
+    await recordFunnel({
+      event: "checkout_opened",
+      userId: principal.userId,
+      workspaceId: principal.workspaceId,
+      meta: { plan: planCode, interval, trial: !!q.trialEnd },
     });
     return { ...checkoutHandoff(checkout), ...quoteJson(q) };
   },
@@ -1147,6 +1156,21 @@ export async function applyPspEvent(externalEventId: string, providerName: strin
     if (workspaceId) result = await applyEvent(db, workspaceId, event, row.occurred_at, after);
     else if (event.type !== "ignored") result = "unresolved_workspace";
 
+    // [growth] The funnel's trial_activated comes from here and nowhere else:
+    // the provider itself saying this subscription is trialing. Once per
+    // workspace (unique index), in this transaction behind a savepoint, with
+    // the provider's livemode so test-mode trials are told apart.
+    const trial = workspaceId ? trialActivation(event, row.payload) : null;
+    if (workspaceId && trial) {
+      await recordFunnelInTx(db, {
+        event: "trial_activated",
+        workspaceId,
+        livemode: trial.livemode,
+        occurredAt: row.occurred_at,
+        meta: trial.meta,
+      });
+    }
+
     await db.query(
       `update app.webhook_events set applied_at = now(), apply_error = $3
         where provider = $1 and external_event_id = $2`,
@@ -1163,6 +1187,31 @@ export async function applyPspEvent(externalEventId: string, providerName: strin
     }
   }
   return outcome;
+}
+
+/**
+ * Whether a provider event reports a started trial: a subscription event
+ * whose own status is trialing with a trial end. Nothing local (a checkout
+ * click, a sync, a reconcile) ever counts.
+ */
+export function trialActivation(
+  event: PspEvent,
+  payload: unknown,
+): { livemode: boolean; meta: Record<string, unknown> } | null {
+  if (event.type !== "subscription.changed") return null;
+  const sub = event.subscription;
+  if (sub.status !== "trialing" || !sub.trialEnd) return null;
+  const object = (payload as { data?: { object?: { livemode?: unknown; trial_start?: unknown } } } | null)?.data?.object;
+  const start = typeof object?.trial_start === "number" ? object.trial_start : null;
+  return {
+    livemode: object?.livemode !== false,
+    meta: {
+      subscription_id: sub.id || null,
+      plan_code: sub.metadata.plan_code ?? null,
+      interval: sub.metadata.interval ?? null,
+      trial_days: start ? Math.round(((sub.trialEnd - start) / 86400) * 100) / 100 : null,
+    },
+  };
 }
 
 async function applyEvent(

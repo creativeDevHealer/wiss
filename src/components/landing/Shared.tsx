@@ -1,5 +1,6 @@
 "use client";
 
+import { useSourceSuffix } from "@/components/growth/Funnel";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useT } from "@/lib/i18n/client";
@@ -137,7 +138,9 @@ export function CtaLink({
   children: ReactNode;
 }) {
   const t = useT();
-  const destination = href.startsWith("/") ? `https://app.wiss.co.il${href}?lang=${t.locale}` : href;
+  // The app is another origin: only the link can carry the campaign labels.
+  const sourceSuffix = useSourceSuffix();
+  const destination = href.startsWith("/") ? `https://app.wiss.co.il${href}?lang=${t.locale}${sourceSuffix}` : href;
   const solid = variant === "solid";
   return (
     <Link data-reveal

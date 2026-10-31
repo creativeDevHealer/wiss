@@ -34,6 +34,9 @@ const ROUTES = {
   "onboarding":           ["api/auth", { POST: "POST_onboarding" }],
   // A visitor's pre-sign-up answers, adopted only onto an account with no progress.
   "onboarding/adopt":     ["api/auth", { POST: "POST_onboardingAdopt" }],
+  // [growth] Browser-seen funnel milestones, and the Meta pixel's once-only ack.
+  "funnel/event":         ["api/funnel", { POST: "POST_funnelEvent" }],
+  "funnel/meta-reported": ["api/funnel", { POST: "POST_funnelMetaReported" }],
   "tour":                 ["api/auth", { POST: "POST_tourDone" }],
   // Two-step verification, §20. publicRoute: reachable at aal1, before the code.
   "auth/mfa":             ["api/mfa", { GET: "GET_mfa" }],
@@ -289,6 +292,7 @@ const ROUTES = {
   // --- [admin] platform-admin dashboard (/admin). Read-only, cross-tenant,
   // gated per-request by the ADMIN_EMAILS allowlist (api/admin.ts).
   "admin/overview":                    ["api/admin", { GET: "GET_adminOverview" }],
+  "admin/funnel":                      ["api/admin", { GET: "GET_adminFunnel" }],
   "admin/onboarding":                  ["api/admin", { GET: "GET_adminOnboarding" }],
   "admin/series":                      ["api/admin", { GET: "GET_adminSeries" }],
   "admin/users":                       ["api/admin", { GET: "GET_adminUsers" }],

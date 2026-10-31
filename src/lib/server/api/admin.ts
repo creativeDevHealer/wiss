@@ -6,6 +6,7 @@ import { route, type Ctx } from "../http";
 import type { Principal } from "../auth";
 import { audit } from "../audit";
 import { adminEmailAllowed, parseAdminEmails } from "../admin/access";
+import { parseEmailList } from "../../funnel-rules";
 import { resolveAdminRange, RangeError_, addDays, todayIn, ADMIN_TZ, type AdminRange } from "../admin/range";
 
 /**
@@ -244,6 +245,63 @@ interface OnboardingFunnelRow {
   first_meeting: number;
   card_trial: number;
 }
+
+// ---------------------------------------------------------------------------
+// GET /admin/funnel — the first-party acquisition funnel (app.funnel_events):
+// page loads -> onboarding started -> signups -> paywall -> checkout ->
+// trial activated (payment webhook only). Each stage is counted once per
+// load / flow / account / workspace by the table's unique indexes; tests
+// (provider test mode, or ADMIN_EMAILS / TEST_ACCOUNT_EMAILS accounts) are
+// separated, never mixed in. Until the migration runs: available false, and
+// the dashboard says so instead of showing zeros.
+// ---------------------------------------------------------------------------
+export const FUNNEL_STAGES = [
+  "visit",
+  "onboarding_started",
+  "signup",
+  "paywall_viewed",
+  "checkout_opened",
+  "trial_activated",
+] as const;
+
+export const GET_adminFunnel = adminRoute(async (_ctx, range) => {
+  const testEmails = parseEmailList([env.adminEmails, env.testAccountEmails].filter(Boolean).join(","));
+  try {
+    // tenancy: exempt — platform-admin dashboard; funnel aggregates across tenants, gated by requirePlatformAdmin.
+    const { rows } = await withService((db) =>
+      db.query<{ event: string; is_test: boolean; key: string | null; n: number }>(
+        `select f.event,
+                (not f.livemode or lower(coalesce(u.email::text, o.email::text)) = any($3::text[])) as is_test,
+                coalesce(f.source, f.referrer_host) as key,
+                count(*)::int as n
+           from app.funnel_events f
+           left join app.users u on u.id = f.user_id
+           left join app.workspaces w on w.id = f.workspace_id
+           left join app.users o on o.id = w.owner_user_id
+          where f.occurred_at >= ${START} and f.occurred_at < ${END}
+          group by 1, 2, 3`,
+        [range.fromDay, range.toDay, testEmails],
+      ),
+    );
+    const stages = FUNNEL_STAGES.map((event) => {
+      const own = rows.filter((r) => r.event === event);
+      const real = own.filter((r) => !r.is_test);
+      return {
+        event,
+        count: real.reduce((n, r) => n + r.n, 0),
+        tests: own.filter((r) => r.is_test).reduce((n, r) => n + r.n, 0),
+        by_source: real
+          .map((r) => ({ key: r.key, count: r.n }))
+          .sort((x, y) => y.count - x.count)
+          .slice(0, 10),
+      };
+    });
+    return { range, available: true, stages };
+  } catch (err) {
+    if ((err as { code?: string }).code === "42P01") return { range, available: false, reason: "not_migrated" };
+    throw err;
+  }
+});
 
 export const GET_adminOnboarding = adminRoute(async (_ctx, range) => {
   // tenancy: exempt — platform-admin dashboard; onboarding-funnel aggregates across tenants, gated by requirePlatformAdmin.
