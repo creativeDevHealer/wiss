@@ -581,6 +581,10 @@ async function appUserIdFor(authUser: User): Promise<string> {
     // [growth] The server-side copy of the pixel's CompleteRegistration (same
     // event id). Queued only while the Conversions API is switched on; sent
     // only if this user has explicitly allowed measurement (lib/server/metaCapi).
+    // By design that never happens for a new signup: consent is recorded only
+    // from the signed-in privacy settings, which cannot exist before the
+    // account does, and an event older than the consent is never sent. The row
+    // stays skipped (no_consent), which is what the counts report.
     await queueMetaConversion({
       eventName: "CompleteRegistration",
       eventId: registrationEventId(result.userId),

@@ -106,6 +106,6 @@ describe("Meta pixel: consent-gated, once, with the server's event id", () => {
     assert.equal(url.searchParams.get("eid"), null, "a malformed id is dropped, never forwarded");
     const allowed = new Set(["id", "ev", "dl", "noscript", "ts", "fbp", "fbc", "eid"]);
     for (const k of url.searchParams.keys()) assert.ok(allowed.has(k), `unexpected parameter ${k}`);
-    assert.equal(url.searchParams.get("dl"), "https://wiss.co.il/onboarding");
+    assert.equal(url.searchParams.get("dl"), "https://app.wiss.co.il/onboarding");
   });
 });

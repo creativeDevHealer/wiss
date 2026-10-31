@@ -65,7 +65,7 @@ create table if not exists app.meta_capi_events (
   constraint meta_capi_event_id_shape check (
     event_id ~ '^(registration-[0-9a-f]{64}|[0-9A-Z]{26})$'),
   constraint meta_capi_source_url check (
-    source_url in ('https://wiss.co.il/register', 'https://wiss.co.il/onboarding'))
+    source_url in ('https://app.wiss.co.il/register', 'https://app.wiss.co.il/onboarding'))
 );
 
 create index if not exists meta_capi_events_user_idx on app.meta_capi_events (user_id, status);

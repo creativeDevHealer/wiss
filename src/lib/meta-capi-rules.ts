@@ -11,10 +11,14 @@ export type CapiEventName = "CompleteRegistration" | "StartTrial";
 /** Meta rejects website events older than seven days. */
 export const CAPI_MAX_EVENT_AGE_MS = 7 * 86_400_000;
 
-/** The public page each conversion belongs to, the same one the pixel reports. */
+/**
+ * The page each conversion happens on, on the app origin that serves it, and
+ * the same `dl` the pixel reports (marketingPageUrl in lib/marketing; a unit
+ * test holds the two equal). Pinned by a check constraint on meta_capi_events.
+ */
 export const CAPI_SOURCE_URL: Record<CapiEventName, string> = {
-  CompleteRegistration: "https://wiss.co.il/register",
-  StartTrial: "https://wiss.co.il/onboarding",
+  CompleteRegistration: "https://app.wiss.co.il/register",
+  StartTrial: "https://app.wiss.co.il/onboarding",
 };
 
 const FBP = /^fb\.1\.\d{10,16}\.\d{1,20}$/;

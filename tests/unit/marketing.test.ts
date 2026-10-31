@@ -17,7 +17,9 @@ test("private routes, query strings and tokens cannot enter the pixel URL", () =
   assert.equal(url.origin, "https://www.facebook.com");
   assert.equal(url.searchParams.get("id"), "3473514812844970");
   assert.deepEqual([...url.searchParams.keys()].sort(), ["dl", "ev", "id", "noscript", "ts"]);
-  assert.equal(url.searchParams.get("dl"), "https://wiss.co.il/register");
+  assert.equal(url.searchParams.get("dl"), "https://app.wiss.co.il/register");
+  // The landing alone is served from the bare domain.
+  assert.equal(new URL(metaEventUrl("PageView", "/", now)!).searchParams.get("dl"), "https://wiss.co.il/");
 });
 test("a click, failed payment, active subscription or expired trial is not StartTrial", () => {
   for (const subscription of [null, undefined, {}, {status:"active",trial_end:new Date(now+86400000).toISOString()}, {status:"incomplete"}, {status:"trialing",trial_end:new Date(now-1000).toISOString()}]) assert.equal(isConfirmedTrial(subscription, now), false);

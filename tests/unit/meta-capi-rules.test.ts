@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildCapiBody,
   CAPI_MAX_EVENT_AGE_MS,
+  CAPI_SOURCE_URL,
   classifyCapiResponse,
   cleanFbc,
   cleanFbp,
@@ -10,6 +11,8 @@ import {
   type CapiCandidate,
   type CapiConsent,
 } from "../../src/lib/meta-capi-rules";
+import { readFile } from "node:fs/promises";
+import { metaEventUrl } from "../../src/lib/marketing";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const REG = `registration-${"ab".repeat(32)}`;
@@ -103,7 +106,7 @@ describe("Meta CAPI: the request carries the pixel's id, the original time, and 
     assert.equal(e.event_id, TRIAL);
     assert.equal(e.event_time, Math.floor(at.getTime() / 1000));
     assert.equal(e.action_source, "website");
-    assert.equal(e.event_source_url, "https://wiss.co.il/onboarding");
+    assert.equal(e.event_source_url, "https://app.wiss.co.il/onboarding");
     assert.ok(!("test_event_code" in body));
   });
 
@@ -119,7 +122,7 @@ describe("Meta CAPI: the request carries the pixel's id, the original time, and 
       "user_data",
     ]);
     assert.deepEqual(Object.keys(body.data[0].user_data).sort(), ["client_user_agent", "fbc", "fbp"]);
-    assert.equal(body.data[0].event_source_url, "https://wiss.co.il/register");
+    assert.equal(body.data[0].event_source_url, "https://app.wiss.co.il/register");
   });
 
   it("browser ids are accepted only in Meta's own shapes", () => {
@@ -168,5 +171,38 @@ describe("Meta CAPI: consent is recorded only from the settings buttons", () => 
     await walk("src/app");
     await walk("src/lib");
     assert.deepEqual(callers.filter((p) => !p.includes(join("lib", "server"))), [join("src", "components", "shell", "ConsentBanner.tsx")]);
+  });
+});
+
+describe("the source URL is the page's real address, the same for browser, server and database", () => {
+  const PAGE = { CompleteRegistration: "/register", StartTrial: "/onboarding" } as const;
+
+  it("is on app.wiss.co.il, where middleware serves /register and /onboarding", () => {
+    for (const url of Object.values(CAPI_SOURCE_URL)) assert.equal(new URL(url).origin, "https://app.wiss.co.il");
+  });
+
+  it("matches the dl the browser pixel reports for the same event", () => {
+    for (const [name, page] of Object.entries(PAGE) as [keyof typeof PAGE, string][]) {
+      const dl = new URL(metaEventUrl(name, page, now)!).searchParams.get("dl");
+      assert.equal(CAPI_SOURCE_URL[name], dl, name);
+    }
+  });
+
+  it("is exactly what the table's check constraint allows", async () => {
+    const sql = await readFile("supabase/migrations/20261101120000_meta_capi.sql", "utf8");
+    const allowed = /source_url in \(([^)]*)\)/.exec(sql)?.[1].match(/'[^']*'/g)?.map((v) => v.slice(1, -1)).sort();
+    assert.deepEqual(allowed, Object.values(CAPI_SOURCE_URL).sort());
+  });
+});
+
+describe("a new signup's CompleteRegistration is never sent by the server (documented limit)", () => {
+  it("at signup there is no consent yet, and any consent given afterwards is later than the event", () => {
+    const signup = { ...event, eventTime: new Date(now - 5 * 60_000) };
+    assert.equal(decideCapiSend(signup, null, off, now).send, false);
+    for (const minutesLater of [0.001, 1, 60, 24 * 60]) {
+      const afterwards = { ...consent, decidedAt: new Date(signup.eventTime.getTime() + minutesLater * 60_000) };
+      if (afterwards.decidedAt.getTime() > now) continue;
+      assert.deepEqual(decideCapiSend(signup, afterwards, off, now), { send: false, status: "skipped", reason: "before_consent" });
+    }
   });
 });
